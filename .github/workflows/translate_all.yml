@@ -303,6 +303,7 @@ jobs:
           cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
           cp scripts/render_localized_error.py scripts/translation_matrix.py /tmp/
+          cp scripts/seo_postprocess.py /tmp/seo_postprocess.py
           git checkout --detach "$source_ref"
           python3 scripts/check_summary.py
 
@@ -313,7 +314,6 @@ jobs:
 
           cp scripts/get_and_save_refs.py /tmp/get_and_save_refs.py
           cp scripts/compare_and_fix_refs.py /tmp/compare_and_fix_refs.py
-          cp scripts/seo_postprocess.py /tmp/seo_postprocess.py
           cp scripts/mark_unchanged_s3_files.py /tmp/mark_unchanged_s3_files.py
           cp scripts/upload_immutable_images.sh /tmp/upload_immutable_images.sh
           cp .github/build_compact_search_index.py /tmp/build_compact_search_index.py

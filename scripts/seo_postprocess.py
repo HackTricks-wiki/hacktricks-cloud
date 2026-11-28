@@ -39,6 +39,25 @@ SITE_DESCRIPTIONS = {
         "Kubernetes, CI/CD, and workspace pentesting techniques."
     ),
 }
+LOCALIZED_SITE_DESCRIPTIONS = {
+    "af": "HackTricks Cloud is ’n praktiese wolksekuriteitskennisbasis oor penetrasietoetsing vir AWS, GCP, Azure, Kubernetes, CI/CD en digitale werkruimtes.",
+    "de": "HackTricks Cloud ist eine praxisorientierte Wissensdatenbank zur Cloud-Sicherheit mit Penetrationstests für AWS, GCP, Azure, Kubernetes, CI/CD und digitale Arbeitsumgebungen.",
+    "el": "Το HackTricks Cloud είναι μια πρακτική βάση γνώσεων για την ασφάλεια στο νέφος και τις δοκιμές διείσδυσης σε AWS, GCP, Azure, Kubernetes, CI/CD και ψηφιακούς χώρους εργασίας.",
+    "es": "HackTricks Cloud es una base de conocimientos práctica sobre seguridad en la nube, con pruebas de penetración para AWS, GCP, Azure, Kubernetes, CI/CD y entornos de trabajo.",
+    "fr": "HackTricks Cloud est une base de connaissances pratique sur la sécurité du cloud et les tests d’intrusion pour AWS, GCP, Azure, Kubernetes, les chaînes CI/CD et les espaces de travail.",
+    "hi": "HackTricks Cloud क्लाउड सुरक्षा का व्यावहारिक ज्ञानकोश है, जिसमें AWS, GCP, Azure, Kubernetes, CI/CD और डिजिटल कार्यस्थलों की पेनेट्रेशन टेस्टिंग शामिल है।",
+    "it": "HackTricks Cloud è una base di conoscenze pratica sulla sicurezza nel cloud e sui test di penetrazione per AWS, GCP, Azure, Kubernetes, CI/CD e ambienti di lavoro digitali.",
+    "ja": "HackTricks Cloudは、AWS、GCP、Azure、Kubernetes、CI/CD、デジタルワークスペースのペネトレーションテストを扱う実践的なクラウドセキュリティ知識ベースです。",
+    "ko": "HackTricks Cloud는 AWS, GCP, Azure, Kubernetes, CI/CD, 디지털 업무 환경의 침투 테스트를 다루는 실용적인 클라우드 보안 지식 기반입니다.",
+    "pl": "HackTricks Cloud to praktyczna baza wiedzy o bezpieczeństwie chmury, obejmująca testy penetracyjne AWS, GCP, Azure, Kubernetes, CI/CD i cyfrowych środowisk pracy.",
+    "pt": "O HackTricks Cloud é uma base prática de conhecimento em segurança na nuvem que aborda testes de invasão em AWS, GCP, Azure, Kubernetes, CI/CD e ambientes de trabalho digitais.",
+    "sr": "HackTricks Cloud је практична база знања о безбедности облака која обухвата пенетрационо тестирање за AWS, GCP, Azure, Kubernetes, CI/CD и дигиталне радне просторе.",
+    "sw": "HackTricks Cloud ni hazina ya maarifa ya vitendo kuhusu usalama wa wingu na majaribio ya kupenya mifumo ya AWS, GCP, Azure, Kubernetes, CI/CD na mazingira ya kazi ya kidijitali.",
+    "tr": "HackTricks Cloud, AWS, GCP, Azure, Kubernetes, CI/CD ve dijital çalışma ortamlarında sızma testlerini ele alan pratik bir bulut güvenliği bilgi tabanıdır.",
+    "uk": "HackTricks Cloud — практична база знань із безпеки хмар, що охоплює тестування на проникнення в AWS, GCP, Azure, Kubernetes, CI/CD і цифрових робочих середовищах.",
+    "vi": "HackTricks Cloud là kho kiến thức thực hành về bảo mật đám mây, bao gồm kiểm thử xâm nhập AWS, GCP, Azure, Kubernetes, CI/CD và môi trường làm việc số.",
+    "zh": "HackTricks Cloud 是一个实用的云安全知识库，涵盖 AWS、GCP、Azure、Kubernetes、CI/CD 和数字工作空间的渗透测试。",
+}
 SITE_ALTERNATE_NAMES = {
     "HackTricks Cloud": ["HT Cloud", "HackTricks Wiki Cloud"],
 }
@@ -177,7 +196,9 @@ def extract_description(document, fallback):
     return trim_description(clean_text(scope), fallback)
 
 
-def homepage_description(site_name):
+def homepage_description(site_name, lang="en"):
+    if site_name == "HackTricks Cloud" and lang in LOCALIZED_SITE_DESCRIPTIONS:
+        return LOCALIZED_SITE_DESCRIPTIONS[lang]
     return SITE_DESCRIPTIONS.get(site_name, f"{site_name}: practical cloud security guides and references.")
 
 
@@ -260,7 +281,7 @@ def build_structured_data(site_url, lang, rel_path, title, description, site_nam
                     "name": site_name,
                     "alternateName": SITE_ALTERNATE_NAMES.get(site_name, []),
                     "url": site_root,
-                    "description": homepage_description(site_name),
+                    "description": description,
                     "logo": {"@type": "ImageObject", "url": image_url},
                     "sameAs": SITE_SAME_AS.get(site_name, []),
                 },
@@ -271,7 +292,7 @@ def build_structured_data(site_url, lang, rel_path, title, description, site_nam
                     "url": site_root,
                     "name": site_name,
                     "alternateName": SITE_ALTERNATE_NAMES.get(site_name, []),
-                    "description": homepage_description(site_name),
+                    "description": description,
                     "inLanguage": [LANGUAGE_TAGS.get(code, code) for code in languages],
                     "publisher": {"@id": f"{site_root}/#organization"},
                 },
@@ -371,7 +392,7 @@ def update_document(document, site_url, lang, rel_path, languages, default_lang,
     title_match = re.search(r"<title>(.*?)</title>", document, flags=re.I | re.S)
     page_title = clean_text(title_match.group(1)) if title_match else site_name
     fallback_description = f"{site_name}: {page_title}"
-    description = homepage_description(site_name) if is_homepage(rel_path) else extract_description(document, fallback_description)
+    description = homepage_description(site_name, lang) if is_homepage(rel_path) else extract_description(document, fallback_description)
     seo_block = build_seo_block(
         site_url, lang, rel_path, languages, default_lang, page_title, description, site_name, lastmod
     )
