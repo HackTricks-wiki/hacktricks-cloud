@@ -22,7 +22,7 @@ from translation_backlog import (
 )
 from translation_quality import (
     MARKDOWN, markdown_line_offsets,
-    copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
+    copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
 )
 
@@ -575,10 +575,6 @@ Also don't add any extra stuff in your response that is not part of the translat
         return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
 
     return response_message
-
-
-def fenced_code_blocks(text):
-    return [text[start:end].rstrip("\r\n") for start, end in fenced_code_spans(text)]
 
 
 def split_text(text, model):

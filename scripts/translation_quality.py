@@ -74,6 +74,10 @@ def fallback_fence_spans(text):
     return spans
 
 
+def fenced_code_blocks(text):
+    return [text[start:end].rstrip("\r\n") for start, end in fenced_code_spans(text)]
+
+
 SUMMARY_LINE = re.compile(
     r"(?P<prefix>^[ \t]*(?:(?:[-*+] |[0-9]+\. )?\[))(?P<label>.+?)"
     r"(?P<suffix>\]\(.*\)[ \t]*(?:<!--.*-->[ \t]*)?)$|"

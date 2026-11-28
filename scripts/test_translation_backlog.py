@@ -224,6 +224,44 @@ class TranslationBacklogTests(unittest.TestCase):
             },
         })
 
+    def test_audit_distinguishes_source_drift_from_fence_rendering_changes(self):
+        page = "src/old.md"
+        path = self.root / page
+        original = '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n```\n</details>\n'
+        path.write_text(original, encoding="utf-8")
+        self.git("commit", "-am", "Document Saturday hours")
+        baseline = self.git("rev-parse", "HEAD")
+        old_source = backlog.markdown_blobs(baseline)
+        path.write_text(original.replace("Saturday", "Sunday"), encoding="utf-8")
+        self.git("commit", "-am", "Change reading room hours")
+        self.git("checkout", "af")
+        localized = original.replace("Reading room", "Leeskamer")
+        path.write_text(localized, encoding="utf-8")
+        self.git("commit", "-am", "Publish the translated Saturday hours")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "current_english", "source_blob": source[page],
+            "literal_fences_match": False,
+        })
+
+        backlog.record_translations(baseline, [page], {})
+        self.git("add", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record the exact source revision")
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"], {})
+        self.assertIn(page, result["source_advanced"])
+
+        path.write_text(localized.replace("</summary>\n\n", "</summary>\n"), encoding="utf-8")
+        self.git("commit", "-am", "Break the localized fence")
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": old_source[page],
+            "literal_fences_match": True,
+        })
+
     def test_checkpoint_does_not_record_the_inferred_legacy_baseline_as_translated(self):
         self.git("checkout", "af")
         state, baseline = backlog.checkpoint_for_update("af")
