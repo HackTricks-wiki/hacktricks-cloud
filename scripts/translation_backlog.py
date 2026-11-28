@@ -411,26 +411,34 @@ def reusable_chapter_labels(summary, source_files, branch):
     return {label: next(iter(titles)) for label, titles in candidates.items() if len(titles) == 1}
 
 
-def restore_anchors(branch, source_ref):
-    """Restore bookmarks in the build workspace from recorded source revisions."""
+def restore_anchors(branch, source_ref, *, normalize_footers=False):
+    """Restore source bookmarks and, when requested, reference block spacing."""
     if git("rev-parse", "HEAD") != git("rev-parse", branch):
         raise ValueError("The translation branch must be checked out before restoring anchors")
     if git("status", "--porcelain", "--untracked-files=no", "--", "src"):
         raise ValueError("The source directory must be clean before restoring anchors")
 
     existing = markdown_blobs(branch)
+    source = markdown_blobs(source_ref)
     checkpoints = verified_source_blobs(
-        branch, markdown_blobs(source_ref), existing, english_history(source_ref)
+        branch, source, existing, english_history(source_ref)
     )
     checkpoints.pop(SUMMARY_PATH, None)
-    originals = read_blobs(checkpoints.values())
+    comparisons = checkpoints
+    if normalize_footers:
+        current = {path: source[path] for path in source.keys() & existing.keys() if path != SUMMARY_PATH}
+        comparisons = current | checkpoints
+    originals = read_blobs(comparisons.values())
     updated = []
-    for path, blob in sorted(checkpoints.items()):
+    for path, blob in sorted(comparisons.items()):
         page = Path(path)
         if page.is_symlink():
             continue
         localized = page.read_bytes().decode("utf-8")
-        restored = preserve_source_heading_anchors(originals[blob], localized)
+        original = originals[blob]
+        restored = normalize_reference_footer(original, localized) if normalize_footers else localized
+        if path in checkpoints:
+            restored = preserve_source_heading_anchors(original, restored)
         if restored != localized:
             page.write_bytes(restored.encode("utf-8"))
             updated.append(path)
@@ -466,6 +474,8 @@ def main() -> None:
         "localize-welcome-links", "localize-installation",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
+    parser.add_argument("--reference-footers", action="store_true",
+                        help="Restore reference footer spacing while preparing localized Markdown")
     parser.add_argument("--source-ref", default="master")
     parser.add_argument("--initial-source-ref", help="English baseline for legacy language branches")
     parser.add_argument("--output", help="Newline-delimited output for plan")
@@ -489,8 +499,13 @@ def main() -> None:
             english_history(args.source_ref), detailed=args.detailed,
         ), indent=2, ensure_ascii=False))
     elif args.action == "restore-anchors":
-        updated, eligible = restore_anchors(args.language, args.source_ref)
-        print(f"{args.language}: restored source bookmarks in {len(updated)} of {eligible} checkpointed pages")
+        updated, eligible = restore_anchors(
+            args.language, args.source_ref, normalize_footers=args.reference_footers,
+        )
+        if args.reference_footers:
+            print(f"{args.language}: restored Markdown in {len(updated)} pages, with {eligible} recorded sources for bookmarks")
+        else:
+            print(f"{args.language}: restored source bookmarks in {len(updated)} of {eligible} checkpointed pages")
     elif args.action == "localize-welcome-links":
         for filepath, localize in (
             (SUMMARY_PATH, localize_cloud_welcome_links), ("src/README.md", localize_cloud_landing_faq),

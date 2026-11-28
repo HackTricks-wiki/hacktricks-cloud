@@ -424,7 +424,7 @@ jobs:
           if [ "$NAVIGATION_ONLY" = true ] && [ "$LANDING_ONLY" != true ]; then
             export MDBOOK_OUTPUT__HTML__SEARCH__ENABLE=false
           else
-            python /tmp/translation_backlog.py restore-anchors --language "$BRANCH" --source-ref "$SOURCE_REF"
+            python /tmp/translation_backlog.py restore-anchors --language "$BRANCH" --source-ref "$SOURCE_REF" --reference-footers
             python /tmp/render_localized_error.py --language "$BRANCH"
           fi
           python /tmp/translation_backlog.py localize-welcome-links --language "$BRANCH"

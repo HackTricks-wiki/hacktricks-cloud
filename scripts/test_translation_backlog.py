@@ -374,6 +374,38 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), published)
         self.assertNotEqual(published, before)
 
+    def test_build_restores_reference_footer_spacing_using_the_right_english_source(self):
+        recorded = Path("src/old.md")
+        legacy = Path("src/new.md")
+        footer = "{{#include ./banners/hacktricks-training.md}}\n"
+        reference = "- [1] [Library guide](https://example.org/guide)\n"
+        for page in (recorded, legacy):
+            page.write_text(f"# Reading room\n\n## References\n\n{reference}\n{footer}", encoding="utf-8")
+        self.git("commit", "-am", "Add standalone footer after references")
+        original = self.git("rev-parse", "HEAD")
+        recorded.write_text("# Revised reading room\n", encoding="utf-8")
+        self.git("commit", "-am", "Revise English page and remove its footer")
+        self.git("checkout", "af")
+        translated_reference = reference.replace("Library guide", "Biblioteekgids")
+        localized = f"# Leeskamer\n\n## References\n\n{translated_reference}{footer}"
+        for page in (recorded, legacy):
+            page.write_text(localized, encoding="utf-8")
+        backlog.record_translations(original, [str(recorded)], {})
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Translate pages with connected footers")
+        revision = self.git("rev-parse", "HEAD")
+        checkpoint = backlog.STATE_PATH.read_bytes()
+
+        self.assertEqual(backlog.restore_anchors("af", "master", normalize_footers=True),
+                         (["src/new.md", "src/old.md"], 1))
+        repaired = localized.replace(footer, "\n" + footer)
+        self.assertEqual(legacy.read_text(), repaired)
+        self.assertEqual(recorded.read_text(), repaired.replace(
+            "# Leeskamer", '# <span class="translation-source-anchor" id="reading-room"></span>Leeskamer',
+        ))
+        self.assertEqual(backlog.STATE_PATH.read_bytes(), checkpoint)
+        self.assertEqual(self.git("rev-parse", "HEAD"), revision)
+
     def test_restore_anchors_leaves_dirty_working_source_alone(self):
         self.git("checkout", "af")
         page = self.root / "src" / "old.md"
