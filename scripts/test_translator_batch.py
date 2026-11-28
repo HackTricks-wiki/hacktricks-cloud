@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import translator
 from translation_quality import (
-    check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, markdown_problems, preserve_source_heading_anchors,
+    check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, suspected_english_blocks,
 )
 
@@ -489,6 +489,19 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn("missing figure caption or disclosure label", markdown_problems(
             source, localized.replace('Soutenir <strong>HackTricks</strong>', ''),
         ))
+
+    def test_markdown_identifies_disclosures_swallowed_by_a_misparsed_fence(self):
+        source = (
+            '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n\n```\n\n</details>\n\n'
+            '<details>\n<summary>Borrowing</summary>\n\nBring your library card.\n\n</details>\n'
+        )
+        translated = source.replace('Reading room', 'Salle de lecture').replace('Borrowing', 'Emprunt')
+        broken = translated.replace('</summary>\n\n```text', '</summary>\n```text', 1)
+        self.assertEqual(fenced_reader_label_deficit(source, translated), {})
+        self.assertEqual(fenced_reader_label_deficit(source, broken), {"summary": 1})
+        self.assertIn("figure caption or disclosure label moved into a code fence", markdown_problems(source, broken))
+        example = '```html\n<summary>Sample HTML</summary>\n```\n'
+        self.assertEqual(fenced_reader_label_deficit(source, translated + example), {})
 
     def test_markdown_allows_adjacent_emphasis_to_merge_without_losing_formatting(self):
         source = "Give the **ORIGINAL** **AUTHORS** all the **credit**.\n\n*Read* *more*.\n"

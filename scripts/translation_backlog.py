@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 
 from translation_quality import (
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
-    copied_heading_count, copied_reader_labels, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+    copied_heading_count, copied_reader_labels, fenced_reader_label_deficit, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
 )
 
 
@@ -190,6 +190,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     english_review = {}
     reader_label_review = {}
     heading_review = {}
+    fenced_label_review = {}
     footer_spacing = []
     for path in paths:
         original, localized = texts[source[path]], texts[existing[path]]
@@ -230,6 +231,9 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             problems = markdown_problems(review_source, normalized, allow_source_aliases=True)
             if problems:
                 structural_review[path] = problems
+                fenced_labels = fenced_reader_label_deficit(review_source, normalized)
+                if fenced_labels:
+                    fenced_label_review[path] = fenced_labels
                 missing_blocks = missing_markdown_blocks(review_source, normalized)
                 if missing_blocks:
                     missing_block_details[path] = {
@@ -249,6 +253,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             english_prose_review=english_review,
             untranslated_reader_labels=reader_label_review,
             untranslated_headings=heading_review,
+            reader_labels_in_fences=fenced_label_review,
             reference_footer_spacing=footer_spacing,
             structural_review=structural_review,
             missing_block_details=missing_block_details,

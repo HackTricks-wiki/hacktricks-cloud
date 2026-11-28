@@ -299,6 +299,7 @@ PAIRED_HTML_TAGS = frozenset({
     "i", "kbd", "pre", "s", "span", "strong", "sub", "summary", "sup",
 })
 HTML_TEXT_LABEL_TAGS = frozenset({"figcaption", "summary"})
+HTML_TEXT_LABEL_OPEN = re.compile(r"<(?:figcaption|summary)\b", re.I)
 
 
 class ChapterHTML(HTMLParser):
@@ -452,6 +453,7 @@ class MarkdownInventory(NamedTuple):
     adjacent_emphasis: Counter
     visible_bold_markers: int
     reader_labels: dict
+    fenced_reader_labels: Counter
     open_tags: Counter
     unmatched_closing: Counter
     crossed_tags: Counter
@@ -472,6 +474,7 @@ def markdown_inventory(text):
     adjacent_emphasis = Counter()
     visible_bold_markers = 0
     reader_labels = defaultdict(list)
+    fenced_reader_labels = Counter()
     inline_block = 0
     html = ChapterHTML()
     tokens = MARKDOWN.parse(text, env)
@@ -497,6 +500,12 @@ def markdown_inventory(text):
             literals[("indented code", token.content)] += 1
         elif token.type == "html_block":
             html.feed(token.content)
+        elif token.type == "fence" and HTML_TEXT_LABEL_OPEN.search(token.content):
+            fenced_html = ChapterHTML()
+            fenced_html.feed(token.content)
+            fenced_html.close()
+            fenced_reader_labels.update({key: len(labels) for key, labels in fenced_html.reader_labels.items()
+                                         if key[2] in HTML_TEXT_LABEL_TAGS})
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -562,7 +571,8 @@ def markdown_inventory(text):
     reader_labels.update(html.reader_labels)
     return MarkdownInventory(
         blocks, tuple(heading_levels), tuple(heading_labels), tuple(nested_blocks), tuple(callouts), targets, literals,
-        tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels, Counter(html.tag_stack),
+        tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
+        fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
     )
 
@@ -604,11 +614,26 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("missing image alternative text, tooltip, or accessible label")
     if missing_labels & HTML_TEXT_LABEL_TAGS:
         problems.append("missing figure caption or disclosure label")
+        if fenced_reader_label_deficit(source, translated):
+            problems.append("figure caption or disclosure label moved into a code fence")
     if localized.open_tags - original.open_tags or localized.unmatched_closing - original.unmatched_closing:
         problems.append("introduced unmatched HTML tags")
     if localized.crossed_tags - original.crossed_tags:
         problems.append("introduced incorrectly nested HTML tags")
     return problems
+
+
+def fenced_reader_label_deficit(source, localized):
+    """Count missing rendered labels with corresponding new labels inside code fences."""
+    original = markdown_inventory(source)
+    translated = markdown_inventory(localized)
+    new_fenced = translated.fenced_reader_labels - original.fenced_reader_labels
+    counts = Counter()
+    for key, count in new_fenced.items():
+        missing = len(original.reader_labels.get(key, ())) - len(translated.reader_labels.get(key, ()))
+        if missing > 0:
+            counts[key[2]] += min(count, missing)
+    return dict(counts)
 
 
 def copied_reader_labels(source, localized, language):
