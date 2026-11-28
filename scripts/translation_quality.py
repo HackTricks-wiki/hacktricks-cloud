@@ -453,6 +453,7 @@ class MarkdownInventory(NamedTuple):
     adjacent_emphasis: Counter
     visible_bold_markers: int
     reader_labels: dict
+    rendered_fences: tuple[tuple[str, str], ...]
     fenced_reader_labels: Counter
     open_tags: Counter
     unmatched_closing: Counter
@@ -474,6 +475,7 @@ def markdown_inventory(text):
     adjacent_emphasis = Counter()
     visible_bold_markers = 0
     reader_labels = defaultdict(list)
+    rendered_fences = []
     fenced_reader_labels = Counter()
     inline_block = 0
     html = ChapterHTML()
@@ -500,12 +502,14 @@ def markdown_inventory(text):
             literals[("indented code", token.content)] += 1
         elif token.type == "html_block":
             html.feed(token.content)
-        elif token.type == "fence" and HTML_TEXT_LABEL_OPEN.search(token.content):
-            fenced_html = ChapterHTML()
-            fenced_html.feed(token.content)
-            fenced_html.close()
-            fenced_reader_labels.update({key: len(labels) for key, labels in fenced_html.reader_labels.items()
-                                         if key[2] in HTML_TEXT_LABEL_TAGS})
+        elif token.type == "fence":
+            rendered_fences.append((token.info, token.content))
+            if HTML_TEXT_LABEL_OPEN.search(token.content):
+                fenced_html = ChapterHTML()
+                fenced_html.feed(token.content)
+                fenced_html.close()
+                fenced_reader_labels.update({key: len(labels) for key, labels in fenced_html.reader_labels.items()
+                                             if key[2] in HTML_TEXT_LABEL_TAGS})
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -572,7 +576,7 @@ def markdown_inventory(text):
     return MarkdownInventory(
         blocks, tuple(heading_levels), tuple(heading_labels), tuple(nested_blocks), tuple(callouts), targets, literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
-        fenced_reader_labels, Counter(html.tag_stack),
+        tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
     )
 
@@ -598,6 +602,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed link, image, or HTML anchor targets")
     if original.literals != localized.literals:
         problems.append("changed inline or indented code")
+    if original.rendered_fences != localized.rendered_fences:
+        problems.append("changed rendered Markdown code fences")
     if (old_targets == new_targets and original.literals == localized.literals
             and original.inline_positions != localized.inline_positions):
         problems.append("moved Markdown links, images, or inline code")

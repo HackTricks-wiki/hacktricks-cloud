@@ -490,6 +490,14 @@ class TranslationBatchTests(unittest.TestCase):
             source, localized.replace('Soutenir <strong>HackTricks</strong>', ''),
         ))
 
+    def test_markdown_rejects_a_literal_fence_that_stops_rendering_as_code(self):
+        source = '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n```\n</details>\n'
+        translated = source.replace('Reading room', 'Salle de lecture')
+        broken = translated.replace('</summary>\n\n', '</summary>\n', 1)
+        self.assertEqual(translator.fenced_code_blocks(source), translator.fenced_code_blocks(broken))
+        self.assertEqual(markdown_problems(source, translated), [])
+        self.assertEqual(markdown_problems(source, broken), ["changed rendered Markdown code fences"])
+
     def test_markdown_identifies_disclosures_swallowed_by_a_misparsed_fence(self):
         source = (
             '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n\n```\n\n</details>\n\n'
