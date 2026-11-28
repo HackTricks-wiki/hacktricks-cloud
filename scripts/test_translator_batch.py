@@ -498,6 +498,24 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(markdown_problems(source, translated), [])
         self.assertEqual(markdown_problems(source, broken), ["changed rendered Markdown code fences"])
 
+    def test_markdown_rejects_fences_moved_between_list_items_quotes_or_sections(self):
+        for before, after, fence in (
+            ("- Read on site.\n", "- Borrow a copy.\n", "  ```text\n  Saturday\n  ```\n"),
+            ("> Read on site.\n", "> Borrow a copy.\n", "> ```text\n> Saturday\n> ```\n"),
+            ("## Reading room\n", "## Borrowing\n", "```text\nSaturday\n```\n"),
+        ):
+            with self.subTest(before=before):
+                # A prefixed blank line keeps a fenced block inside its quote.
+                separator = ">\n" if before.startswith(">") else "\n"
+                source = f"{before}{separator}{fence}\n{after}"
+                localized = source.replace("Read on site.", "Consultez sur place.").replace(
+                    "Borrow a copy.", "Empruntez un exemplaire."
+                ).replace("Reading room", "Salle de lecture").replace("Borrowing", "Emprunt")
+                broken = localized.replace(separator + fence + "\n", "\n") + separator + fence
+                self.assertEqual(translator.fenced_code_blocks(source), translator.fenced_code_blocks(broken))
+                self.assertEqual(markdown_problems(source, localized), [])
+                self.assertEqual(markdown_problems(source, broken), ["changed rendered Markdown code fences"])
+
     def test_markdown_identifies_disclosures_swallowed_by_a_misparsed_fence(self):
         source = (
             '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n\n```\n\n</details>\n\n'

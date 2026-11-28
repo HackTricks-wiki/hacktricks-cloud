@@ -367,6 +367,7 @@ NESTED_BLOCK_TYPES = frozenset({
     "table_open", "table_close", "thead_open", "thead_close", "tbody_open", "tbody_close",
     "tr_open", "tr_close", "th_open", "td_open", "hr",
 })
+FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
 LOCALIZED_HEADING_LABELS = frozenset({
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
@@ -457,7 +458,7 @@ class MarkdownInventory(NamedTuple):
     adjacent_emphasis: Counter
     visible_bold_markers: int
     reader_labels: dict
-    rendered_fences: tuple[tuple[str, str], ...]
+    rendered_fences: tuple[tuple[str, str, int, tuple[tuple[str, int], ...]], ...]
     fenced_reader_labels: Counter
     open_tags: Counter
     unmatched_closing: Counter
@@ -480,6 +481,8 @@ def markdown_inventory(text):
     visible_bold_markers = 0
     reader_labels = defaultdict(list)
     rendered_fences = []
+    fence_containers = []
+    container_counts = Counter()
     fenced_reader_labels = Counter()
     inline_block = 0
     html = ChapterHTML()
@@ -507,7 +510,7 @@ def markdown_inventory(text):
         elif token.type == "html_block":
             html.feed(token.content)
         elif token.type == "fence":
-            rendered_fences.append((token.info, token.content))
+            rendered_fences.append((token.info, token.content, len(heading_levels), tuple(fence_containers)))
             if HTML_TEXT_LABEL_OPEN.search(token.content):
                 fenced_html = ChapterHTML()
                 fenced_html.feed(token.content)
@@ -524,6 +527,13 @@ def markdown_inventory(text):
         if token.type in NESTED_BLOCK_TYPES:
             attribute = token.attrGet("start") if token.type == "ordered_list_open" else token.attrGet("style")
             nested_blocks.append((token.type, attribute))
+            container, _, boundary = token.type.rpartition("_")
+            if container in FENCE_CONTAINER_TYPES:
+                if boundary == "open":
+                    container_counts[container] += 1
+                    fence_containers.append((container, container_counts[container]))
+                else:
+                    fence_containers.pop()
         if token.type == "inline":
             inline_block += 1
             if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":
