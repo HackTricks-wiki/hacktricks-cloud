@@ -653,6 +653,38 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("Chinese", source, output, "gpt-4o", None, "zh")
             self.assertEqual(output.read_text(encoding="utf-8"), "请先**打开指南**。然后开始。\n")
 
+    def test_page_retries_an_english_sentence_inside_a_partially_translated_callout(self):
+        sentence = "Before you visit the library, make sure that you\n> bring the card that we sent."
+        source_text = f"> [!NOTE]\n> The reading room closes on Fridays. {sentence}\n"
+        partial = source_text.replace("The reading room closes on Fridays.", "La salle de lecture ferme le vendredi.")
+        complete = partial.replace(
+            sentence, "Avant de venir à la bibliothèque, pensez à apporter la carte que nous vous avons envoyée.",
+        )
+        self.assertFalse(translator.copied_prose(source_text, partial))
+        self.assertTrue(copied_sentence(source_text, partial))
+        self.assertFalse(copied_sentence(source_text, complete))
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "output.md"
+            source.write_text(source_text, encoding="utf-8")
+            with patch.object(translator, "reportTokens", return_value=1), patch.object(
+                translator, "translate_text", side_effect=[partial, complete],
+            ) as translate:
+                translator.translate_file("French", source, target, "gpt-4o", None, "fr")
+            self.assertEqual(translate.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), complete)
+
+    def test_copied_sentence_excludes_plain_quotes_and_code_inside_callouts(self):
+        sentence = "Before you visit the library, make sure that you bring the card that we sent."
+        for example in (
+            f"> {sentence}\n",
+            f"> [!WARNING]\n> Introduction.\n>\n> > {sentence}\n",
+            f"> [!TIP]\n> Introduction.\n>\n> ```text\n> {sentence}\n> ```\n",
+        ):
+            with self.subTest(example=example):
+                self.assertFalse(copied_sentence(example, example))
+
     def test_markdown_checks_preserve_callout_type_and_position(self):
         source = (
             "> [!NOTE]\n> The reading room is inside.\n\n"

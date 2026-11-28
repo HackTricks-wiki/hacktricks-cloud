@@ -232,14 +232,19 @@ def copied_prose(source, translated, *, majority=False):
 
 def copied_sentence(source, translated):
     """Find substantial English sentences embedded inside otherwise translated prose."""
-    def sentences(text):
-        prose = reader_text(text, include_quotes=False)
+    def sentences(prose):
         for sentence in re.split(r"(?<=[.!?])\s+|\n", prose):
             words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
             if len(words) >= 12 and len(ENGLISH_FUNCTION_WORDS.intersection(words)) >= 3:
                 yield words
 
-    return not set(sentences(source)).isdisjoint(sentences(translated))
+    if not set(sentences(reader_text(source, include_quotes=False))).isdisjoint(
+        sentences(reader_text(translated, include_quotes=False))
+    ):
+        return True
+    return not set(sentences(authored_callout_text(source))).isdisjoint(
+        sentences(authored_callout_text(translated)),
+    )
 
 
 def expected_script(text, branch):
@@ -490,6 +495,29 @@ class MarkdownInventory(NamedTuple):
     crossed_tags: Counter
 
 
+def callout_start(tokens, index):
+    if tokens[index + 1].type == "paragraph_open":
+        return CALLOUT_MARKER.match(tokens[index + 2].content)
+    return None
+
+
+def authored_callout_text(text):
+    """Collect reader instructions inside callouts, excluding ordinary quotations."""
+    if "[!" not in text:
+        return ""
+    tokens = MARKDOWN.parse(text)
+    scopes = []
+    paragraphs = []
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            scopes.append(bool(callout_start(tokens, index)))
+        elif token.type == "blockquote_close":
+            scopes.pop()
+        elif token.type == "inline" and scopes and all(scopes):
+            paragraphs.append(CALLOUT_MARKER.sub("", token.content).replace("\n", " "))
+    return reader_text("\n\n".join(paragraphs), include_quotes=False)
+
+
 @lru_cache(maxsize=128)
 def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
@@ -561,10 +589,8 @@ def markdown_inventory(text):
 
         if token.type == "blockquote_open":
             quote_number += 1
-            if tokens[index + 1].type == "paragraph_open":
-                marker = CALLOUT_MARKER.match(tokens[index + 2].content)
-                if marker:
-                    callouts.append((quote_number, marker[1].lower()))
+            if marker := callout_start(tokens, index):
+                callouts.append((quote_number, marker[1].lower()))
         if token.type in NESTED_BLOCK_TYPES:
             attribute = token.attrGet("start") if token.type == "ordered_list_open" else token.attrGet("style")
             nested_blocks.append((token.type, attribute))
