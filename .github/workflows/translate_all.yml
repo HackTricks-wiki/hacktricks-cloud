@@ -102,7 +102,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0
+          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 regex==2026.11.25
           python -m unittest discover -s scripts -p 'test_translat*.py'
           python scripts/translation_matrix.py --check-menu theme/index.hbs
           node --test scripts/test_navigation_l10n.js scripts/test_search.js
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0
+          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 regex==2026.11.25
           python scripts/audit_translation_editions.py --output "$RUNNER_TEMP/translation-audit.json"
       - uses: actions/upload-artifact@v7
         with:
@@ -299,7 +299,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           source_ref=$(git rev-parse refs/remotes/origin/master)
           echo "SOURCE_REF=$source_ref" >> "$GITHUB_ENV"
-          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0
+          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 regex==2026.11.25
           cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
           cp scripts/render_localized_error.py scripts/translation_matrix.py /tmp/

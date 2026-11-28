@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
+import regex
 from markdown_it import MarkdownIt
 
 
@@ -935,6 +936,10 @@ HEADING_LINK_TAGS = re.compile(
     r"""(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)*""",
     re.I,
 )
+# mdBook uses Rust's Unicode Alphabetic, Numeric, and White_Space properties.
+HEADING_EDGE_SPACES = regex.compile(r"\A\p{White_Space}+|\p{White_Space}+\Z")
+HEADING_ID_EXCLUDED = regex.compile(r"[^\p{Alphabetic}\p{Number}\p{White_Space}_-]")
+HEADING_ID_SPACES = regex.compile(r"\p{White_Space}")
 
 
 class ChapterHeading(NamedTuple):
@@ -974,8 +979,8 @@ def chapter_headings(text):
                 text_parts.append(child.content)
             elif child.type in {"softbreak", "hardbreak"}:
                 text_parts.append(" ")
-        plain = "".join(text_parts).strip().lower()
-        base = re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", plain))
+        plain = HEADING_EDGE_SPACES.sub("", "".join(text_parts)).lower()
+        base = HEADING_ID_SPACES.sub("-", HEADING_ID_EXCLUDED.sub("", plain))
         anchor = base
         suffix = 1
         while anchor in generated:

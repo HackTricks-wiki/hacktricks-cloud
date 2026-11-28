@@ -5,13 +5,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import translator
 from translation_quality import (
-    check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
+    chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, suspected_english_blocks,
 )
 
@@ -741,6 +742,37 @@ class TranslationBatchTests(unittest.TestCase):
         preserved = preserve_source_heading_anchors(source, localized)
         self.assertNotIn('id="introduction"', preserved)
         self.assertIn('id="details"', preserved)
+
+    @unittest.skipUnless(shutil.which("mdbook"), "mdBook is required to verify heading IDs")
+    def test_translation_matches_mdbook_ids_with_unicode_alphabetic_marks(self):
+        source = "# कतब\n\n## Reading room\n\n## Reading area\n\n## Reading area again\n"
+        localized = "# किताब\n\n## पढ़ने की जगह\n\n## पढ़ने की जगह\n\n## A\u0301Z\n"
+        preserved = preserve_source_heading_anchors(source, localized)
+        self.assertIn('id="कतब"', preserved)
+
+        class HeadingIDs(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.ids = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag in {"h1", "h2"}:
+                    self.ids.append(dict(attrs).get("id"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src = root / "src"
+            src.mkdir()
+            (root / "book.toml").write_text('[book]\ntitle = "Guide"\n', encoding="utf-8")
+            (src / "SUMMARY.md").write_text("# Summary\n\n- [Guide](guide.md)\n", encoding="utf-8")
+            (src / "guide.md").write_text(preserved, encoding="utf-8")
+            subprocess.run(["mdbook", "build", directory], check=True, capture_output=True)
+            html = (root / "book/guide.html").read_text(encoding="utf-8")
+            rendered = HeadingIDs()
+            rendered.feed(html.split("<main>", 1)[1])
+            self.assertEqual([heading.anchor for heading in chapter_headings(localized)], rendered.ids)
+            self.assertEqual(rendered.ids, ["किताब", "पढने-की-जगह", "पढने-की-जगह-1", "az"])
+            self.assertIn('id="कतब"', html)
 
     def test_translation_preserves_setext_bookmarks_and_line_endings(self):
         source = "Reader guide\n============\n\nWhere to find receipts\n----------------------\n"
