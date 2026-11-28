@@ -472,6 +472,29 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.localize_cloud_landing_faq(source, "pt"), expected)
         self.assertEqual(backlog.localize_cloud_landing_faq(expected, "pt"), expected)
 
+    def test_landing_installation_localizes_only_instructional_comments(self):
+        code = (
+            '```bash\r\n# Download latest version of hacktricks cloud\r\n'
+            'git clone https://github.com/HackTricks-wiki/hacktricks-cloud\r\n\r\n'
+            '# Select the language you want to use\r\nexport HT_LANG="master" # Leave master for English\r\n'
+            '# "de" for German\r\n# "pt" for Portuguese\r\n\r\n'
+            '# Run the docker container indicating the path to the hacktricks-cloud folder\r\n'
+            'echo "# This is a quoted argument"\r\n```\r\n'
+        )
+        unrelated = code.replace("https://github.com/HackTricks-wiki/hacktricks-cloud", "https://example.org/guide")
+        expected = (
+            code.replace("Download latest version of hacktricks cloud", "Baixe a versão mais recente")
+            .replace("Select the language you want to use", "Escolha seu idioma")
+            .replace("Leave master for English", "Mantenha master para usar o inglês")
+            .replace('"de" for German', '"de" — Deutsch')
+            .replace('"pt" for Portuguese', '"pt" — Português (Brasil)')
+            .replace("Run the docker container indicating the path to the hacktricks-cloud folder",
+                     "Inicie o contêiner informando o caminho do repositório")
+        )
+        localized = backlog.localize_landing_installation(unrelated + "\r\n" + code, "pt")
+        self.assertEqual(localized, unrelated + "\r\n" + expected)
+        self.assertEqual(backlog.localize_landing_installation(localized, "pt"), localized)
+
     def test_missing_language_page_is_pending_even_if_english_is_unchanged(self):
         self.git("checkout", "af")
         self.git("rm", "src/old.md")

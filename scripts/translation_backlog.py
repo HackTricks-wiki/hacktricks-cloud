@@ -16,10 +16,59 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from translation_matrix import MENU_LABELS
 from translation_quality import (
     CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
-    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_reader_label_deficit, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+)
+
+INSTALLATION_COMMENTS = {
+    "af": ("Laai die jongste weergawe af", "Kies jou taal", "Behou master vir Engels",
+           "Begin die houer met die pad na die bewaarplek"),
+    "de": ("Lade die neueste Version herunter", "Wähle deine Sprache", "Lass master für Englisch unverändert",
+           "Starte den Container mit dem Pfad zum Repository"),
+    "el": ("Κατέβασε την τελευταία έκδοση", "Επίλεξε τη γλώσσα σου", "Διατήρησε το master για τα αγγλικά",
+           "Εκτέλεσε το κοντέινερ με τη διαδρομή προς το αποθετήριο"),
+    "es": ("Descarga la última versión", "Elige tu idioma", "Deja master para usar el inglés",
+           "Inicia el contenedor con la ruta al repositorio"),
+    "fr": ("Téléchargez la dernière version", "Choisissez votre langue", "Gardez master pour l’anglais",
+           "Démarrez le conteneur en indiquant le chemin du dépôt"),
+    "hi": ("नवीनतम संस्करण डाउनलोड करें", "अपनी भाषा चुनें", "अंग्रेज़ी के लिए master रहने दें",
+           "रिपॉज़िटरी का पथ देकर कंटेनर शुरू करें"),
+    "it": ("Scarica l’ultima versione", "Scegli la tua lingua", "Lascia master per l’inglese",
+           "Avvia il contenitore specificando il percorso del repository"),
+    "ja": ("最新版をダウンロードする", "使用する言語を選ぶ", "英語を使う場合は master のままにする",
+           "リポジトリへのパスを指定してコンテナを起動する"),
+    "ko": ("최신 버전 다운로드", "사용할 언어 선택", "영어를 사용하려면 master를 그대로 둡니다",
+           "저장소 경로를 지정해 컨테이너를 실행합니다"),
+    "pl": ("Pobierz najnowszą wersję", "Wybierz język", "Pozostaw master, aby używać angielskiego",
+           "Uruchom kontener, podając ścieżkę do repozytorium"),
+    "pt": ("Baixe a versão mais recente", "Escolha seu idioma", "Mantenha master para usar o inglês",
+           "Inicie o contêiner informando o caminho do repositório"),
+    "sr": ("Преузмите најновију верзију", "Изаберите језик", "За енглески оставите master",
+           "Покрените контејнер и наведите путању до репозиторијума"),
+    "sw": ("Pakua toleo jipya zaidi", "Chagua lugha yako", "Acha master ili kutumia Kiingereza",
+           "Anzisha kontena kwa kutaja njia ya hazina ya msimbo"),
+    "tr": ("En son sürümü indirin", "Dilinizi seçin", "İngilizce için master değerini koruyun",
+           "Depo yolunu belirterek kapsayıcıyı başlatın"),
+    "uk": ("Завантажте останню версію", "Виберіть мову", "Для англійської залиште master",
+           "Запустіть контейнер, указавши шлях до репозиторію"),
+    "vi": ("Tải phiên bản mới nhất", "Chọn ngôn ngữ", "Giữ nguyên master để dùng tiếng Anh",
+           "Khởi động vùng chứa và chỉ định đường dẫn đến kho mã"),
+    "zh": ("下载最新版本", "选择要使用的语言", "使用英语时保留 master",
+           "指定仓库路径并启动容器"),
+}
+LANDING_CLONE_COMMAND = re.compile(
+    r"^git clone https://github\.com/HackTricks-wiki/hacktricks(?:-cloud)?\r?$", re.M,
+)
+LANDING_LANGUAGE_COMMENT = re.compile(r'^# "(?P<locale>[a-z]{2})" for [^\r\n]+', re.M)
+INSTALLATION_COMMENT = re.compile(
+    r'^(?:# (?:(?P<download>Download latest version of hacktricks(?: cloud)?)'
+    r'|(?P<choose>Select the language you want to use)'
+    r'|(?P<start>Run the docker container indicating the path to the hacktricks(?:-cloud)? folder))'
+    r'|(?P<export>export HT_LANG="master"[ \t]+# )Leave master for English)(?=\r?$)',
+    re.M,
 )
 
 
@@ -85,6 +134,25 @@ def localize_cloud_landing_faq(landing: str, branch: str) -> str:
         else f"{match['label']}{destination})",
         landing,
     )
+
+
+def localize_landing_installation(landing: str, branch: str) -> str:
+    """Translate comments in the landing page's own installation example."""
+    comments = dict(zip(("download", "choose", "export", "start"), INSTALLATION_COMMENTS[branch]))
+
+    def comment(match):
+        return (match["export"] or "# ") + comments[match.lastgroup]
+
+    def language_name(match):
+        locale = match["locale"]
+        return f'# "{locale}" — {MENU_LABELS[locale]}' if locale in LANGUAGE_CODES else match[0]
+
+    for begin, end in fenced_code_spans(landing):
+        code = landing[begin:end]
+        if re.match(r"^```bash\r?\n", code) and LANDING_CLONE_COMMAND.search(code):
+            translated = LANDING_LANGUAGE_COMMENT.sub(language_name, INSTALLATION_COMMENT.sub(comment, code))
+            return landing[:begin] + translated + landing[end:]
+    return landing
 
 
 def summary_issue(source, localized, language):
@@ -394,7 +462,8 @@ def file_list(path: str) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=(
-        "audit", "plan", "mark", "verify", "verify-navigation", "verify-render", "restore-anchors", "localize-welcome-links",
+        "audit", "plan", "mark", "verify", "verify-navigation", "verify-render", "restore-anchors",
+        "localize-welcome-links", "localize-installation",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
     parser.add_argument("--source-ref", default="master")
@@ -431,6 +500,12 @@ def main() -> None:
             localized = localize(original, args.language)
             if localized != original:
                 path.write_bytes(localized.encode("utf-8"))
+    elif args.action == "localize-installation":
+        path = Path("src/README.md")
+        original = path.read_bytes().decode("utf-8")
+        localized = localize_landing_installation(original, args.language)
+        if localized != original:
+            path.write_bytes(localized.encode("utf-8"))
     elif args.action == "verify-navigation":
         source = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
         summary = Path(SUMMARY_PATH).read_bytes().decode("utf-8")

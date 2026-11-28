@@ -428,6 +428,7 @@ jobs:
             python /tmp/render_localized_error.py --language "$BRANCH"
           fi
           python /tmp/translation_backlog.py localize-welcome-links --language "$BRANCH"
+          python /tmp/translation_backlog.py localize-installation --language "$BRANCH"
           MDBOOK_BOOK__LANGUAGE=$BRANCH mdbook build || (echo "Error logs" && cat hacktricks-preprocessor-error.log && echo "" && echo "" && echo "Debug logs" && (cat hacktricks-preprocessor.log | tail -n 20) && exit 1)
           python /tmp/translation_backlog.py verify-render --language "$BRANCH" --toc book/toc.html --toc-script book/toc.js
           if [ "$NAVIGATION_ONLY" != true ] && [ "$LANDING_ONLY" != true ]; then
