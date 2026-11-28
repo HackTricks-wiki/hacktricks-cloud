@@ -383,6 +383,8 @@ MARKDOWN_BLOCK_NAMES = {
     "th_open": "table_header_cells",
     "td_open": "table_data_cells",
 }
+TABLE_CELL_TYPES = frozenset({"th_open", "td_open"})
+VISIBLE_TABLE_HTML = re.compile(r"<(?:img|input|svg|video|audio|iframe|canvas|math)\b", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
@@ -455,6 +457,7 @@ class RenderedFence(NamedTuple):
 
 class MarkdownInventory(NamedTuple):
     blocks: Counter
+    table_cells: tuple[tuple[tuple[bool, ...], ...], ...]
     heading_levels: tuple[str, ...]
     heading_labels: tuple[str, ...]
     nested_blocks: tuple[tuple[str, str | None], ...]
@@ -478,6 +481,7 @@ def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
     env = {}
     blocks, targets, literals = Counter(), Counter(), Counter()
+    table_cells = []
     heading_levels = []
     heading_labels = []
     nested_blocks = []
@@ -527,6 +531,19 @@ def markdown_inventory(text):
                 fenced_html.close()
                 fenced_reader_labels.update({key: len(labels) for key, labels in fenced_html.reader_labels.items()
                                              if key[2] in HTML_TEXT_LABEL_TAGS})
+
+        if token.type == "table_open":
+            table_cells.append([])
+        elif token.type == "tr_open":
+            table_cells[-1].append([])
+        elif token.type in TABLE_CELL_TYPES:
+            children = tokens[index + 1].children or ()
+            table_cells[-1][-1].append(any(
+                child.type == "image"
+                or child.type in {"text", "code_inline"} and child.content.strip()
+                or child.type == "html_inline" and VISIBLE_TABLE_HTML.match(child.content)
+                for child in children
+            ))
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -598,10 +615,23 @@ def markdown_inventory(text):
     targets.update(html.targets)
     reader_labels.update(html.reader_labels)
     return MarkdownInventory(
-        blocks, tuple(heading_levels), tuple(heading_labels), tuple(nested_blocks), tuple(callouts), targets, literals,
+        blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
+        tuple(heading_levels), tuple(heading_labels), tuple(nested_blocks), tuple(callouts), targets, literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
+    )
+
+
+def emptied_table_cells(original, localized):
+    if original.table_cells == localized.table_cells or len(original.table_cells) != len(localized.table_cells):
+        return 0
+    return sum(
+        before and not after
+        for old_table, new_table in zip(original.table_cells, localized.table_cells)
+        if tuple(map(len, old_table)) == tuple(map(len, new_table))
+        for old_row, new_row in zip(old_table, new_table)
+        for before, after in zip(old_row, new_row)
     )
 
 
@@ -612,6 +642,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     problems = []
     if original.blocks - localized.blocks:
         problems.append("missing Markdown sections, paragraphs, list entries, or table cells")
+    if emptied_table_cells(original, localized):
+        problems.append("emptied Markdown table cells")
     if original.heading_levels != localized.heading_levels:
         problems.append("changed Markdown heading order or nesting")
     if original.nested_blocks != localized.nested_blocks:
@@ -740,12 +772,17 @@ def copied_heading_count(source, localized, language):
 
 
 def missing_markdown_blocks(source, translated):
-    """Return counts of missing Markdown block types without exposing the text."""
-    deficit = markdown_inventory(source).blocks - markdown_inventory(translated).blocks
-    return {
+    """Return counts of missing Markdown blocks and cell contents without exposing the text."""
+    original = markdown_inventory(source)
+    localized = markdown_inventory(translated)
+    deficit = original.blocks - localized.blocks
+    missing = {
         MARKDOWN_BLOCK_NAMES.get(kind, f"{kind}_headings"): count
         for kind, count in sorted(deficit.items())
     }
+    if emptied := emptied_table_cells(original, localized):
+        missing["emptied_table_cells"] = emptied
+    return missing
 
 
 class RenderedSidebar(HTMLParser):

@@ -192,6 +192,32 @@ class TranslationBacklogTests(unittest.TestCase):
         other = localized.replace("banners/hacktricks-training.md", "banners/other.md")
         self.assertEqual(backlog.normalize_reference_footer(source, other), other)
 
+    def test_detailed_audit_reports_lost_table_cell_content(self):
+        page = "src/old.md"
+        path = self.root / page
+        path.write_text(
+            "| Room | Availability |\n| --- | --- |\n| Reading room | Open |\n| Archive | |\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Document the reading room schedule")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        self.git("checkout", "-b", "fr")
+        path.write_text(
+            "| Salle | Disponibilité |\n| --- | --- |\n| Salle de lecture | |\n| Archives | |\n",
+            encoding="utf-8",
+        )
+        backlog.record_translations("master", [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record a translation that omitted one table entry")
+
+        result = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(result["structural_review"][page], ["emptied Markdown table cells"])
+        self.assertEqual(result["missing_block_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": source[page],
+            "missing": {"emptied_table_cells": 1},
+        })
+
     def test_detailed_audit_checks_structure_against_recorded_source(self):
         path = self.root / "src/old.md"
         path.write_text("Read [the guide](guide.md).\n\n## Checklist\n\n- Date\n")

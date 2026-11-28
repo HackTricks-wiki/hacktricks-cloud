@@ -687,6 +687,26 @@ class TranslationBatchTests(unittest.TestCase):
                     markdown_problems(original, localized.replace(old, new)),
                 )
 
+    def test_markdown_rejects_emptying_a_populated_table_cell(self):
+        source = (
+            "| Room | Availability |\n| --- | --- |\n"
+            "| Lending room | Open |\n| Archive | |\n"
+            "| Map | <img src='map.svg'> |\n"
+        )
+        translated = (
+            "| Salle | Disponibilité |\n| --- | --- |\n"
+            "| Permanence | Ouverte |\n| Archives | &nbsp; |\n"
+            "| Plan | <img src='map.svg'> |\n"
+        )
+        self.assertEqual(markdown_problems(source, translated), [])
+        for blank in ("", "&nbsp;", "<!-- no translation -->", "<br>"):
+            with self.subTest(blank=blank):
+                broken = translated.replace("Ouverte", blank)
+                self.assertEqual(markdown_problems(source, broken), ["emptied Markdown table cells"])
+        self.assertEqual(markdown_problems(source, translated.replace(
+            "| Permanence | Ouverte |", "| Permanence |",
+        )), ["emptied Markdown table cells"])
+
     def test_translation_preserves_distinct_source_and_localized_heading_ids(self):
         source = (
             "# Reader guide\n\n## Find your receipt\n\n## Find your receipt\n\n"
