@@ -456,6 +456,22 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported translated edition"):
             backlog.localize_cloud_welcome_links(summary, "../pt")
 
+    def test_cloud_landing_faq_uses_the_matching_translation_outside_code(self):
+        old = "https://app.gitbook.com/s/-L_2uGJGU7AVNRcqRvEi/welcome/hacktricks-values-and-faq"
+        english = "https://book.hacktricks.wiki/en/welcome/hacktricks-values-and-faq.html"
+        portuguese = english.replace("/en/", "/pt/")
+        link = f"[Valores e perguntas frequentes]({old})\r\n"
+        citation = f"- [13] [Valores e perguntas frequentes]({english})\r\n"
+        code = f"```markdown\r\n{link}```\r\n"
+        unrelated = "[Guia](https://example.org/hacktricks-values-and-faq)\r\n"
+        source = link + "\r\n" + citation + "\r\n" + code + "\r\n" + unrelated
+        expected = (
+            link.replace(old, portuguese) + "\r\n" + citation.replace(english, portuguese)
+            + "\r\n" + code + "\r\n" + unrelated
+        )
+        self.assertEqual(backlog.localize_cloud_landing_faq(source, "pt"), expected)
+        self.assertEqual(backlog.localize_cloud_landing_faq(expected, "pt"), expected)
+
     def test_missing_language_page_is_pending_even_if_english_is_unchanged(self):
         self.git("checkout", "af")
         self.git("rm", "src/old.md")

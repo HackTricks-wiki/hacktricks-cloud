@@ -33,6 +33,12 @@ CLOUD_WELCOME_LINK = re.compile(
     r"\$\$external:https://book\.hacktricks\.wiki/en/welcome/"
     r"(?P<page>about-the-author|hacktricks-values-and-faq)\.html\$\$"
 )
+CLOUD_LANDING_FAQ = re.compile(
+    r"^(?P<label>(?:- \[\d+\] )?\[[^\]\r\n]+\]\()"
+    r"https://(?:app\.gitbook\.com/s/-L_2uGJGU7AVNRcqRvEi|book\.hacktricks\.wiki/en)"
+    r"/welcome/hacktricks-values-and-faq(?:\.html)?\)",
+    flags=re.MULTILINE,
+)
 REFERENCE_FOOTER = re.compile(
     r"^- \[\d+\] \[[^\]\r\n]+\]\([^\r\n]+\)[ \t]*(?P<newline>\r?\n)"
     r"(?P<gap>(?:[ \t]*\r?\n)*)(?P<include>\{\{#include (?:\./|(?:\.\./)*)banners/hacktricks-training\.md\}\})"
@@ -65,6 +71,19 @@ def localize_cloud_welcome_links(summary: str, branch: str) -> str:
     return "".join(
         prefix + label + CLOUD_WELCOME_LINK.sub(destination, suffix, count=1) if label is not None else prefix
         for prefix, label, suffix in summary_parts(summary)
+    )
+
+
+def localize_cloud_landing_faq(landing: str, branch: str) -> str:
+    """Point the Cloud landing page and its citation at the matching FAQ."""
+    if branch not in LANGUAGE_CODES:
+        raise ValueError(f"Unsupported translated edition: {branch}")
+    code, _ = ignored_prose_spans(landing)
+    destination = f"https://book.hacktricks.wiki/{branch}/welcome/hacktricks-values-and-faq.html"
+    return CLOUD_LANDING_FAQ.sub(
+        lambda match: match[0] if any(start <= match.start() < end for start, end in code)
+        else f"{match['label']}{destination})",
+        landing,
     )
 
 
@@ -404,11 +423,14 @@ def main() -> None:
         updated, eligible = restore_anchors(args.language, args.source_ref)
         print(f"{args.language}: restored source bookmarks in {len(updated)} of {eligible} checkpointed pages")
     elif args.action == "localize-welcome-links":
-        path = Path(SUMMARY_PATH)
-        summary = path.read_bytes().decode("utf-8")
-        localized = localize_cloud_welcome_links(summary, args.language)
-        if localized != summary:
-            path.write_bytes(localized.encode("utf-8"))
+        for filepath, localize in (
+            (SUMMARY_PATH, localize_cloud_welcome_links), ("src/README.md", localize_cloud_landing_faq),
+        ):
+            path = Path(filepath)
+            original = path.read_bytes().decode("utf-8")
+            localized = localize(original, args.language)
+            if localized != original:
+                path.write_bytes(localized.encode("utf-8"))
     elif args.action == "verify-navigation":
         source = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
         summary = Path(SUMMARY_PATH).read_bytes().decode("utf-8")
