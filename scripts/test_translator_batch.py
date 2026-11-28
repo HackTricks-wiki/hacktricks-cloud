@@ -893,6 +893,19 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(translate.call_count, 2)
             self.assertEqual(target.read_text(encoding="utf-8"), localized)
 
+    def test_linked_sponsor_headings_keep_brands_but_translate_descriptions(self):
+        source = (
+            "### [Beaki — Food that fits you](https://example.org/food)\n"
+            "### [8kSec Academy – In-Depth Mobile & AI Security Courses](https://example.org/courses)\n"
+            "### [STM Cyber](https://example.org/partner)\n"
+        )
+        localized = source.replace("Food that fits you", "Chakula kinachokufaa").replace(
+            "In-Depth Mobile & AI Security Courses", "Kozi za kina za usalama wa vifaa vya mkononi na akili bandia"
+        )
+        self.assertEqual(copied_heading_count(source, source, "sw"), 2)
+        self.assertEqual(copied_heading_count(source, localized, "sw"), 0)
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'

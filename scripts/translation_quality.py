@@ -375,6 +375,8 @@ INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"
 LOCALIZED_HEADING_LABELS = frozenset({
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
+    "naxusai autonomous offensive security", "modern security ai application security training platform",
+    "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*\*(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
