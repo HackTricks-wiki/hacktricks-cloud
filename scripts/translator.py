@@ -341,10 +341,13 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     Get the translated files from the temp folder and copy them to the repo directory in the expected branch.
     Also remove all the files that are not in the master branch.
     """
+    for path in translate_files:
+        staged = Path(temp_folder, path)
+        if not staged.is_file():
+            raise RuntimeError(f"Selected {path} is missing from the staged translation")
+
     staged_summary = Path(temp_folder, SUMMARY_PATH)
     if SUMMARY_PATH in translate_files:
-        if not staged_summary.is_file():
-            raise RuntimeError("Selected SUMMARY.md is missing from the staged translation")
         english = subprocess.check_output(["git", "show", f"{source_ref}:{SUMMARY_PATH}"]).decode("utf-8")
         summary = staged_summary.read_bytes().decode("utf-8")
         issue = summary_issue(english, summary, branch)

@@ -146,10 +146,21 @@ class TranslationBatchTests(unittest.TestCase):
                         translator.cp_translation_to_repo_dir_and_check_gh_branch(
                             "fr", stage, ["src/SUMMARY.md"], revision, {},
                         )
+                    with self.assertRaisesRegex(
+                        RuntimeError, "Selected src/guide.md is missing from the staged translation",
+                    ):
+                        translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                            "fr", stage, ["src/guide.md"], revision, {},
+                        )
+                    self.assertEqual(git("branch", "--show-current"), "master")
+                    self.assertEqual(git("rev-parse", "fr"), revision)
+                    self.assertEqual(git("rev-parse", "origin/fr"), revision)
+                    self.assertEqual(git("status", "--porcelain"), "")
+                    self.assertFalse((repo / ".translation-source-blobs.json").exists())
                     staged.write_text(summary, encoding="utf-8")
                     with self.assertRaisesRegex(RuntimeError, "unexpectedly staged SUMMARY.md"):
                         translator.cp_translation_to_repo_dir_and_check_gh_branch(
-                            "fr", stage, ["src/guide.md"], revision, {},
+                            "fr", stage, [], revision, {},
                         )
                     with self.assertRaisesRegex(RuntimeError, "sidebar check \\(untranslated\\)"):
                         translator.cp_translation_to_repo_dir_and_check_gh_branch(
