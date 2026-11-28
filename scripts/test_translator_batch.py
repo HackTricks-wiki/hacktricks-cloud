@@ -514,7 +514,23 @@ class TranslationBatchTests(unittest.TestCase):
                 broken = localized.replace(separator + fence + "\n", "\n") + separator + fence
                 self.assertEqual(translator.fenced_code_blocks(source), translator.fenced_code_blocks(broken))
                 self.assertEqual(markdown_problems(source, localized), [])
-                self.assertEqual(markdown_problems(source, broken), ["changed rendered Markdown code fences"])
+                self.assertEqual(markdown_problems(source, broken), ["moved rendered Markdown code fences"])
+
+    def test_markdown_attributes_shifted_fence_ordinals_to_changed_structure(self):
+        section = "## Horaires\n\n"
+        item = "- Ouverture\n\n  ```text\n  Saturday\n  ```\n"
+        source = section + item
+        for addition, expected in (
+            ("## Informations\n\n", "changed Markdown heading order or nesting"),
+            ("- Fermeture\n\n", "changed Markdown lists, block quotes, tables, or thematic breaks"),
+        ):
+            with self.subTest(addition=addition):
+                localized = section + addition + item
+                self.assertEqual(translator.fenced_code_blocks(source), translator.fenced_code_blocks(localized))
+                problems = markdown_problems(source, localized)
+                self.assertIn(expected, problems)
+                self.assertNotIn("moved rendered Markdown code fences", problems)
+                self.assertNotIn("changed rendered Markdown code fences", problems)
 
     def test_markdown_identifies_disclosures_swallowed_by_a_misparsed_fence(self):
         source = (

@@ -262,6 +262,27 @@ class TranslationBacklogTests(unittest.TestCase):
             "literal_fences_match": True,
         })
 
+    def test_audit_reports_a_fence_moved_between_unchanged_sections(self):
+        page = "src/old.md"
+        path = self.root / page
+        fence = "```text\nSaturday\n```\n"
+        path.write_text(f"## Reading room\n\n{fence}\n## Borrowing\n", encoding="utf-8")
+        self.git("commit", "-am", "Document the reading room hours")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        self.git("checkout", "-b", "fr")
+        path.write_text(f"## Salle de lecture\n\n## Emprunt\n\n{fence}", encoding="utf-8")
+        backlog.record_translations("master", [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record a translation that moved the fence")
+
+        result = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(result["structural_review"][page], ["moved rendered Markdown code fences"])
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": source[page],
+            "literal_fences_match": True,
+        })
+
     def test_checkpoint_does_not_record_the_inferred_legacy_baseline_as_translated(self):
         self.git("checkout", "af")
         state, baseline = backlog.checkpoint_for_update("af")

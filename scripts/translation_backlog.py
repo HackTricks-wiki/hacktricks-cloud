@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from translation_quality import (
+    CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_reader_label_deficit, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
 )
@@ -232,7 +233,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             problems = markdown_problems(review_source, normalized, allow_source_aliases=True)
             if problems:
                 structural_review[path] = problems
-                if "changed rendered Markdown code fences" in problems:
+                if CHANGED_RENDERED_FENCES in problems or MOVED_RENDERED_FENCES in problems:
                     rendered_fence_details[path] = {
                         "comparison_source": "recorded_english" if path in comparable else "current_english",
                         "source_blob": comparable.get(path, source[path]),

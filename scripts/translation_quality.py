@@ -368,6 +368,8 @@ NESTED_BLOCK_TYPES = frozenset({
     "tr_open", "tr_close", "th_open", "td_open", "hr",
 })
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
+CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
+MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
 INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
 LOCALIZED_HEADING_LABELS = frozenset({
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
@@ -445,6 +447,12 @@ def repair_cjk_bold_boundaries(text):
     return repaired
 
 
+class RenderedFence(NamedTuple):
+    payload: tuple[str, str]
+    section: int
+    containers: tuple[tuple[str, int], ...]
+
+
 class MarkdownInventory(NamedTuple):
     blocks: Counter
     heading_levels: tuple[str, ...]
@@ -458,7 +466,7 @@ class MarkdownInventory(NamedTuple):
     adjacent_emphasis: Counter
     visible_bold_markers: int
     reader_labels: dict
-    rendered_fences: tuple[tuple[str, str, int, tuple[tuple[str, int], ...]], ...]
+    rendered_fences: tuple[RenderedFence, ...]
     fenced_reader_labels: Counter
     open_tags: Counter
     unmatched_closing: Counter
@@ -510,7 +518,9 @@ def markdown_inventory(text):
         elif token.type == "html_block":
             html.feed(token.content)
         elif token.type == "fence":
-            rendered_fences.append((token.info, token.content, len(heading_levels), tuple(fence_containers)))
+            rendered_fences.append(RenderedFence(
+                (token.info, token.content), len(heading_levels), tuple(fence_containers),
+            ))
             if HTML_TEXT_LABEL_OPEN.search(token.content):
                 fenced_html = ChapterHTML()
                 fenced_html.feed(token.content)
@@ -617,7 +627,18 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if original.literals != localized.literals:
         problems.append("changed inline or indented code")
     if original.rendered_fences != localized.rendered_fences:
-        problems.append("changed rendered Markdown code fences")
+        if [fence.payload for fence in original.rendered_fences] != [
+            fence.payload for fence in localized.rendered_fences
+        ]:
+            problems.append(CHANGED_RENDERED_FENCES)
+        # Section and container ordinals only identify the same positions
+        # when their respective document structures agree.
+        elif any(
+            (original.heading_levels == localized.heading_levels and old.section != new.section)
+            or (original.nested_blocks == localized.nested_blocks and old.containers != new.containers)
+            for old, new in zip(original.rendered_fences, localized.rendered_fences)
+        ):
+            problems.append(MOVED_RENDERED_FENCES)
     if (old_targets == new_targets and original.literals == localized.literals
             and original.inline_positions != localized.inline_positions):
         problems.append("moved Markdown links, images, or inline code")
