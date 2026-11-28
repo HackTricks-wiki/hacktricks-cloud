@@ -906,6 +906,19 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(source, localized, "sw"), 0)
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_copied_welcome_link_labels_are_distinct_from_brand_names(self):
+        english = (
+            "[HackTricks Cloud repository](https://github.com/HackTricks-wiki/hacktricks-cloud)\n\n"
+            "- [1] [**HackTricks-wiki/hacktricks** — GitHub repository](https://github.com/HackTricks-wiki/hacktricks)\n"
+            "- [2] [GitHub Sponsors — Carlos Polop](https://github.com/sponsors/carlospolop)\n"
+        )
+        localized = english.replace("HackTricks Cloud repository", "HackTricks Cloudのリポジトリ").replace(
+            "GitHub repository", "GitHubリポジトリ",
+        )
+        self.assertEqual(copied_reader_labels(english, english, "ja"), {"link_labels": 2})
+        self.assertEqual(copied_reader_labels(english, localized, "ja"), {})
+        self.assertEqual(markdown_problems(english, localized), [])
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'

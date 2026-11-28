@@ -7,6 +7,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from functools import lru_cache
 from html.parser import HTMLParser
+from itertools import takewhile
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
@@ -378,6 +379,16 @@ LOCALIZED_HEADING_LABELS = frozenset({
     "naxusai autonomous offensive security", "modern security ai application security training platform",
     "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })
+WELCOME_LINK_LABELS = {
+    "https://github.com/HackTricks-wiki/hacktricks": {
+        "hacktricks repository", "hacktricks-wiki/hacktricks — github repository",
+    },
+    "https://github.com/HackTricks-wiki/hacktricks-cloud": {
+        "hacktricks cloud repository", "hacktricks-wiki/hacktricks-cloud — github repository",
+    },
+    "https://github.com/HackTricks-wiki/hacktricks/blob/master/src/LICENSE.md": {"hacktricks license"},
+    "https://creativecommons.org/licenses/by-nc/4.0/": {"creative commons cc by-nc 4.0 deed"},
+}
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*\*(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
@@ -598,6 +609,14 @@ def markdown_inventory(text):
                 inline_positions.append((inline_block, "link", href))
                 if (inline.attrGet("title") or "").strip():
                     reader_labels[("Markdown link", href, "title")].append(inline.attrGet("title"))
+                if href in WELCOME_LINK_LABELS:
+                    label = "".join(
+                        part.content for part in takewhile(
+                            lambda part: part.type != "link_close", inline_tokens[position + 1:],
+                        ) if part.type in {"text", "code_inline"}
+                    )
+                    if " ".join(label.casefold().split()) in WELCOME_LINK_LABELS[href]:
+                        reader_labels[("Markdown link", href, "link_label")].append(label)
             elif inline.type == "image":
                 src = inline.attrGet("src")
                 targets[("image", src)] += 1
@@ -684,8 +703,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed Markdown emphasis, strikethrough, or hard line breaks")
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append("introduced visible Markdown bold markers")
-    missing_labels = {key[2] for key, labels in original.reader_labels.items()
-                      if len(localized.reader_labels.get(key, ())) < len(labels)}
+    missing_labels = {key[2] for key, labels in original.reader_labels.items() if key[2] != "link_label"
+                      and len(localized.reader_labels.get(key, ())) < len(labels)}
     if missing_labels - HTML_TEXT_LABEL_TAGS:
         problems.append("missing image alternative text, tooltip, or accessible label")
     if missing_labels & HTML_TEXT_LABEL_TAGS:
@@ -719,6 +738,7 @@ def copied_reader_labels(source, localized, language):
     categories = {
         "alt": "image_alternative_text", "title": "tooltips", "aria-label": "accessible_labels",
         "figcaption": "figure_captions", "summary": "disclosure_labels",
+        "link_label": "link_labels",
     }
     label_starts = {"diagram", "download", "image", "list", "map", "open", "photo", "see", "show", "view"}
     counts = Counter()
@@ -751,7 +771,7 @@ def copied_reader_labels(source, localized, language):
             english_support_label = attribute == "summary" and phrase in {
                 ("support", "hacktricks"), ("support", "hacktricks", "cloud"),
             }
-            if substantial_english or english_image_description or english_support_label:
+            if attribute == "link_label" or substantial_english or english_image_description or english_support_label:
                 counts[categories[attribute]] += count
     return dict(counts)
 
