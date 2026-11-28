@@ -274,6 +274,40 @@ class TranslationBatchTests(unittest.TestCase):
             "  - [Como começar](loc(al).md#start) <!-- editorial (note) -->\n\n[Guia externo]()\n"
         ))
 
+    def test_scoped_sidebar_reorders_existing_chapters_and_translates_only_the_renamed_label(self):
+        old_source = (
+            "# Summary\n\n- [Welcome](README.md)\n"
+            "- [About the author](author.md)\n- [Reading room](room.md)\n"
+            "- [Visit the library$$external:https://example.org/library$$]()\n"
+        )
+        old_target = (
+            "# Summary\n\n- [Bienvenue](README.md)\n"
+            "- [À propos de l’auteur](author.md)\n- [Salle de lecture](room.md)\n"
+            "- [Visiter la bibliothèque$$external:https://example.org/library$$]()\n"
+        )
+        source = (
+            "# Summary\n\n- [Welcome](README.md)\n"
+            "- [Reading room hours](room.md)\n- [About the author](author.md)\n"
+            "- [Visit the library$$external:https://example.org/library$$]()\n"
+        )
+        self.assertTrue(translator.same_summary_targets(old_target, source))
+        for proposed in (
+            source + "- [New chapter](new.md)\n",
+            source.replace("- [About the author](author.md)\n", ""),
+            source.replace("https://example.org/library", "https://example.org/other"),
+            source.replace("- [Welcome](README.md)\n- [Reading room hours](room.md)\n",
+                           "- [Reading room hours](room.md)\n- [Welcome](README.md)\n"),
+        ):
+            with self.subTest(proposed=proposed):
+                self.assertFalse(translator.same_summary_targets(old_target, proposed))
+        with patch.object(translator, "translate_text", return_value="# 1. Horaires de la salle de lecture") as translate:
+            result = translator.translate_summary(
+                "French", source, (old_source, old_target), "fixture", None, "fr",
+            )
+        self.assertEqual(translate.call_args.args[1], "# 1. Reading room hours")
+        self.assertIn("- [Horaires de la salle de lecture](room.md)\n- [À propos de l’auteur](author.md)", result)
+        self.assertTrue(translator.same_summary_targets(old_target, result))
+
     def test_summary_translates_only_remaining_labels_when_current_title_is_reusable(self):
         source = "# Summary\n\n# Welcome!\n- [Read the guide](guide.md)\n"
         with patch.object(translator, "translate_text", return_value="# 1. Bienvenue !") as translate:

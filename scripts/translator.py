@@ -23,7 +23,7 @@ from translation_backlog import (
 from translation_quality import (
     MARKDOWN, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
-    summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
+    same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
 )
 
 
@@ -820,7 +820,7 @@ if __name__ == "__main__":
     parser.add_argument('-f', '--file-paths', help='If this is set, only the indicated files will be translated (" , " separated).')
     parser.add_argument('--source-ref', default=MASTER_BRANCH, help='English source commit checked out for this batch.')
     parser.add_argument('--initial-source-ref', help='English baseline for legacy language branches.')
-    parser.add_argument('--navigation-only', action='store_true', help='Update only sidebar labels.')
+    parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
     parser.add_argument('--record-source', action='store_true', help='Commit translation coverage with the translated pages.')
     parser.add_argument('--file-list', help='Newline-delimited file of pages to translate.')
@@ -885,8 +885,8 @@ if __name__ == "__main__":
         committed = subprocess.check_output(["git", "show", f"{branch}:{SUMMARY_PATH}"], text=True)
         with open(SUMMARY_PATH, encoding="utf-8", newline="") as resource:
             proposed = resource.read()
-        if summary_structure(summary_parts(committed)) != summary_structure(summary_parts(proposed)):
-            raise SystemExit("Navigation-only translation requires the published chapter layout to match the source")
+        if not same_summary_targets(committed, proposed):
+            raise SystemExit("Navigation-only translation requires the same published links and landing page")
 
     with tempfile.TemporaryDirectory() as dest_folder:
         if translate_files:

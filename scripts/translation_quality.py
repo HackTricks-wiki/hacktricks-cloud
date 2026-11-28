@@ -131,6 +131,17 @@ def summary_structure(parts):
     return [(prefix, label is None, suffix) for prefix, label, suffix in parts]
 
 
+def same_summary_targets(published, proposed):
+    """Check that a sidebar-only update preserves its landing page and destinations."""
+    def targets(summary):
+        return [suffix.rstrip() for _, label, suffix in summary_parts(summary)
+                if label is not None and suffix.startswith(("](", "$$external:"))]
+
+    old_links = targets(published)
+    new_links = targets(proposed)
+    return old_links[:1] == new_links[:1] and Counter(old_links) == Counter(new_links)
+
+
 def verified_summary_name(label, language):
     words = " ".join(re.findall(r"[a-z]+", label.lower()))
     if words not in FIXED_SUMMARY_NAMES:
