@@ -386,6 +386,27 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(copied_sentence(source, localized))
         self.assertFalse(copied_sentence(source, "Bienvenue.\n\n```text\n" + copied + "\n```"))
 
+    def test_mixed_prose_detects_a_copied_sentence_across_soft_wrapping(self):
+        first = "This guide contains the information that"
+        last = "you need before you can finish the setup."
+        plain_source = f"Welcome to our guide. {first} {last}"
+        wrapped_source = f"Welcome to our guide. {first}\n{last}"
+        plain_translation = f"Bienvenue. {first} {last}"
+        wrapped_translation = f"Bienvenue. {first}\n{last}"
+        for source, translated in (
+            (plain_source, wrapped_translation),
+            (wrapped_source, plain_translation),
+            (wrapped_source, wrapped_translation),
+        ):
+            with self.subTest(source=source, translated=translated):
+                self.assertFalse(translator.copied_prose(source, translated))
+                self.assertTrue(copied_sentence(source, translated))
+
+        self.assertFalse(copied_sentence(plain_source, f"- {first}\n- {last}"))
+        self.assertFalse(copied_sentence(plain_source, f"> {first}\n> {last}"))
+        another = f"Bienvenue. {first}  \n{last}\nSuite du guide."
+        self.assertFalse(copied_sentence(plain_source, another))
+
     def test_language_checks_ignore_indented_code_and_quotation_continuations(self):
         english = (
             "The library has a reading room where you can sit while you review the book. "

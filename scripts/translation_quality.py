@@ -238,9 +238,13 @@ def copied_sentence(source, translated):
             if len(words) >= 12 and len(ENGLISH_FUNCTION_WORDS.intersection(words)) >= 3:
                 yield words
 
-    if not set(sentences(reader_text(source, include_quotes=False))).isdisjoint(
-        sentences(reader_text(translated, include_quotes=False))
-    ):
+    english = set(sentences(reader_text(source, include_quotes=False)))
+    localized = set(sentences(reader_text(translated, include_quotes=False)))
+    if not english.isdisjoint(localized):
+        return True
+    english.update(sentences(soft_wrapped_prose(source)))
+    localized.update(sentences(soft_wrapped_prose(translated)))
+    if not english.isdisjoint(localized):
         return True
     return not set(sentences(authored_callout_text(source))).isdisjoint(
         sentences(authored_callout_text(translated)),
@@ -499,6 +503,31 @@ def callout_start(tokens, index):
     if tokens[index + 1].type == "paragraph_open":
         return CALLOUT_MARKER.match(tokens[index + 2].content)
     return None
+
+
+def soft_wrapped_prose(text):
+    """Join Markdown soft breaks inside paragraphs for sentence matching."""
+    content = text.rstrip()
+    if "\n" not in content and "\r" not in content:
+        return ""
+    tokens = MARKDOWN.parse(text)
+    quote_depth = 0
+    paragraphs = []
+    separators = {"hardbreak": "\n", "softbreak": " ", "code_inline": " ", "image": " "}
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            quote_depth += 1
+        elif token.type == "blockquote_close":
+            quote_depth -= 1
+        elif token.type == "inline" and not quote_depth and tokens[index - 1].type == "paragraph_open":
+            parts = token.children or ()
+            if any(part.type == "softbreak" for part in parts):
+                paragraphs.append("".join(
+                    part.content if part.type in {"text", "html_inline"}
+                    else separators.get(part.type, "")
+                    for part in parts
+                ))
+    return reader_text("\n\n".join(paragraphs), include_quotes=False)
 
 
 def authored_callout_text(text):
