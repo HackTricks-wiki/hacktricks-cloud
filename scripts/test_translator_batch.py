@@ -1657,6 +1657,10 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn('id="devolución"', updated)
         self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
 
+        broken_bold = previous.replace("Abra ", "Abra **")
+        self.assertIn(translator.VISIBLE_BOLD_DELIMITERS, markdown_problems(source, broken_bold))
+        self.assertEqual(preserve_legacy_heading_anchors(source, broken_bold, localized), updated)
+
         swapped = previous.replace("first block", "placeholder").replace("second block", "first block")
         swapped = swapped.replace("placeholder", "second block")
         self.assertEqual(preserve_legacy_heading_anchors(source, swapped, localized), localized)

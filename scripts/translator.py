@@ -24,7 +24,7 @@ from translation_backlog import (
 )
 from translation_quality import (
     CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
-    MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    MARKDOWN, MOVED_HTML_CONTENT, VISIBLE_BOLD_DELIMITERS, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
     markdown_inventory, markdown_problems,
@@ -948,7 +948,7 @@ def check_page_structure(content, translated_content, branch):
     problems = markdown_problems(content, translated_content)
     if branch in {"ja", "ko", "zh"} and problems:
         repaired = translated_content
-        if "introduced visible Markdown bold markers" in problems:
+        if VISIBLE_BOLD_DELIMITERS in problems:
             repaired = repair_cjk_bold_boundaries(repaired)
         if CHANGED_INLINE_FORMATTING in problems:
             repaired = repair_cjk_italic_boundaries(repaired)
@@ -1067,7 +1067,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if attempt == 1 and problems and set(problems) <= {
-            CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, "introduced visible Markdown bold markers",
+            CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS,
         }:
             repaired = retry_inline_blocks(
                 language, file_path, content, translated_content, model, client, branch, problems,
