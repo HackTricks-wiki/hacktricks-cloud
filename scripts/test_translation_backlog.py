@@ -309,6 +309,41 @@ class TranslationBacklogTests(unittest.TestCase):
             "literal_fences_match": True,
         })
 
+    def test_html_code_audit_distinguishes_matching_content_from_changed_examples(self):
+        page = "src/old.md"
+        path = Path(page)
+        path.write_text(
+            "Read `library catalog` and keep <code>your receipt</code>.\n\n"
+            "<pre>Saturday</pre>\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Document the library schedule")
+        recorded = self.git("rev-parse", "HEAD")
+        baseline = backlog.markdown_blobs(recorded)
+        path.write_text("The reading room now opens on Sunday.\n", encoding="utf-8")
+        self.git("commit", "-am", "Update the English schedule")
+        self.git("checkout", "-b", "fr")
+        path.write_text(
+            "Consultez <code>library catalog</code> et conservez <code>the note</code>.\n\n"
+            "```text\nSaturday\n```\n",
+            encoding="utf-8",
+        )
+        backlog.record_translations(recorded, [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Mix markup changes and changed code in the translation")
+
+        result = backlog.audit(
+            "fr", backlog.markdown_blobs("master"), backlog.markdown_blobs("fr"),
+            backlog.english_history("master"), detailed=True,
+        )
+        self.assertIn("changed HTML code", result["structural_review"][page])
+        self.assertEqual(result["html_code_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": baseline[page],
+            "source_only_html": {"inline": 1, "block": 1},
+            "localized_only_html": {"inline": 2},
+            "matching_markup_changes": {"html_to_markdown": {"block": 1}, "markdown_to_html": {"inline": 1}},
+        })
+
     def test_checkpoint_does_not_record_the_inferred_legacy_baseline_as_translated(self):
         self.git("checkout", "af")
         state, baseline = backlog.checkpoint_for_update("af")

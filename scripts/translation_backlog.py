@@ -18,9 +18,9 @@ from urllib.parse import unquote, urlsplit
 
 from translation_matrix import MENU_LABELS
 from translation_quality import (
-    CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
+    CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
-    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
 )
 
 INSTALLATION_COMMENTS = {
@@ -280,6 +280,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     heading_review = {}
     fenced_label_review = {}
     rendered_fence_details = {}
+    html_code_details = {}
     footer_spacing = []
     for path in paths:
         original, localized = texts[source[path]], texts[existing[path]]
@@ -320,22 +321,22 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             problems = markdown_problems(review_source, normalized, allow_source_aliases=True)
             if problems:
                 structural_review[path] = problems
+                reference = {
+                    "comparison_source": "recorded_english" if path in comparable else "current_english",
+                    "source_blob": comparable.get(path, source[path]),
+                }
                 if CHANGED_RENDERED_FENCES in problems or MOVED_RENDERED_FENCES in problems:
-                    rendered_fence_details[path] = {
-                        "comparison_source": "recorded_english" if path in comparable else "current_english",
-                        "source_blob": comparable.get(path, source[path]),
+                    rendered_fence_details[path] = reference | {
                         "literal_fences_match": fenced_code_blocks(review_source) == fenced_code_blocks(normalized),
                     }
+                if CHANGED_HTML_CODE in problems:
+                    html_code_details[path] = reference | html_code_differences(review_source, normalized)
                 fenced_labels = fenced_reader_label_deficit(review_source, normalized)
                 if fenced_labels:
                     fenced_label_review[path] = fenced_labels
                 missing_blocks = missing_markdown_blocks(review_source, normalized)
                 if missing_blocks:
-                    missing_block_details[path] = {
-                        "comparison_source": "recorded_english" if path in comparable else "current_english",
-                        "source_blob": comparable.get(path, source[path]),
-                        "missing": missing_blocks,
-                    }
+                    missing_block_details[path] = reference | {"missing": missing_blocks}
     report = {
         "missing": missing, "untranslated": copied, "wrong_language": language_mismatches,
         "navigation_structure": navigation,
@@ -350,6 +351,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             untranslated_headings=heading_review,
             reader_labels_in_fences=fenced_label_review,
             rendered_fence_details=rendered_fence_details,
+            html_code_details=html_code_details,
             reference_footer_spacing=footer_spacing,
             structural_review=structural_review,
             missing_block_details=missing_block_details,

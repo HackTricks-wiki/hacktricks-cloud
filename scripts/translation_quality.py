@@ -424,6 +424,7 @@ NESTED_BLOCK_TYPES = frozenset({
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
 MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
+CHANGED_HTML_CODE = "changed HTML code"
 INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
 LOCALIZED_HEADING_LABELS = frozenset({
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
@@ -810,7 +811,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if original.literals != localized.literals:
         problems.append("changed inline or indented code")
     if original.html_code != localized.html_code:
-        problems.append("changed HTML code")
+        problems.append(CHANGED_HTML_CODE)
     if original.rendered_fences != localized.rendered_fences:
         if [fence.payload for fence in original.rendered_fences] != [
             fence.payload for fence in localized.rendered_fences
@@ -847,6 +848,47 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if localized.crossed_tags - original.crossed_tags:
         problems.append("introduced incorrectly nested HTML tags")
     return problems
+
+
+def html_code_differences(source, localized):
+    """Count changed HTML code and matching Markdown code without exposing text."""
+    def block_text(text):
+        return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+    def html_text(literals):
+        counts = Counter()
+        for (tag, text), count in literals.items():
+            key = ("inline", text) if tag == "code" else ("block", block_text(text))
+            counts[key] += count
+        return counts
+
+    def markdown_text(inventory):
+        counts = Counter()
+        for (kind, text), count in inventory.literals.items():
+            key = ("inline", text) if kind == "inline code" else ("block", block_text(text))
+            counts[key] += count
+        counts.update(("block", block_text(fence.payload[1])) for fence in inventory.rendered_fences)
+        return counts
+
+    def by_kind(entries):
+        counts = Counter()
+        for (kind, _), count in entries.items():
+            counts[kind] += count
+        return dict(counts)
+
+    original = markdown_inventory(source)
+    translated = markdown_inventory(localized)
+    old_html = html_text(original.html_code - translated.html_code)
+    new_html = html_text(translated.html_code - original.html_code)
+    old_markdown, new_markdown = map(markdown_text, (original, translated))
+    return {
+        "source_only_html": by_kind(old_html),
+        "localized_only_html": by_kind(new_html),
+        "matching_markup_changes": {
+            "html_to_markdown": by_kind(old_html & (new_markdown - old_markdown)),
+            "markdown_to_html": by_kind(new_html & (old_markdown - new_markdown)),
+        },
+    }
 
 
 def fenced_reader_label_deficit(source, localized):
