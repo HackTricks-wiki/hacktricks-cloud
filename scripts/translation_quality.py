@@ -330,10 +330,7 @@ SPANISH_PROSE_MARKERS = frozenset({
 })
 
 
-def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
-    """Count distinct Spanish prose blocks in a non-Spanish edition."""
-    if branch not in LANGUAGE_CODES or branch == "es":
-        return 0
+def spanish_blocks(text, *, include_mixed_sentences=False):
     def classify(words, minimum_length, minimum_confidence):
         if len(words) < minimum_length or len(SPANISH_PROSE_MARKERS.intersection(words)) < 3:
             return False
@@ -352,7 +349,27 @@ def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
                 if classify(re.findall(r"[^\W\d_]+", sentence.lower()), 30, 0.98):
                     suspected.add(words[:180])
                     break
-    return len(suspected)
+    return suspected
+
+
+def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
+    """Count distinct Spanish prose blocks in a non-Spanish edition."""
+    if branch not in LANGUAGE_CODES or branch == "es":
+        return 0
+    return len(spanish_blocks(text, include_mixed_sentences=include_mixed_sentences))
+
+
+def introduces_spanish_prose(source, localized, branch):
+    """Detect Spanish paragraphs added during translation into another language."""
+    if branch not in LANGUAGE_CODES or branch == "es":
+        return False
+    localized_blocks = spanish_blocks(localized)
+    if not localized_blocks:
+        return False
+    new_blocks = localized_blocks - spanish_blocks(source)
+    # Closely related Romance-language prose can be misclassified in isolation.
+    minimum_blocks = 2 if branch in {"fr", "it", "pt"} else 1
+    return len(new_blocks) >= minimum_blocks
 
 
 def prose_locations(text, flagged):
