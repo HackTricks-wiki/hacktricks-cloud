@@ -1228,6 +1228,17 @@ def restore_chapter_inline_delimiters(source, localized, language):
     return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
 
 
+def restore_chapter_cjk_emphasis(source, localized, language):
+    """Repair CJK emphasis boundaries without regenerating the existing translation."""
+    if language not in {"ja", "ko", "zh"}:
+        return None
+    problems = set(markdown_problems(source, localized, allow_source_aliases=True))
+    if not problems or problems - {CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS}:
+        return None
+    updated = repair_cjk_italic_boundaries(repair_cjk_bold_boundaries(localized))
+    return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
+
+
 def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch):
     """Stage verified corrections and return pages still requiring translation."""
     existing = markdown_blobs(branch)
@@ -1249,6 +1260,9 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
         if updated is None:
             updated = restore_chapter_inline_delimiters(original, previous, branch)
             repair = "source inline code markers"
+        if updated is None:
+            updated = restore_chapter_cjk_emphasis(original, previous, branch)
+            repair = "emphasis boundaries"
         if updated is not None:
             output = Path(dest_folder, path)
             output.parent.mkdir(parents=True, exist_ok=True)
