@@ -1,9 +1,29 @@
 import unittest
 
 from translator import preserve_mdbook_directives, preserve_reference_markup
+from translation_quality import markdown_problems
 
 
 class PreserveMdbookDirectivesTests(unittest.TestCase):
+    def test_reordered_tab_selectors_are_not_reassigned_to_the_wrong_content(self):
+        source = ('{{#tabs }}\n{{#tab name="First" }}\nFirst example.\n{{#endtab }}\n'
+                  '{{#tab name="Second" }}\nSecond example.\n{{#endtab }}\n{{#endtabs }}\n')
+        reordered = (source.replace('name="First"', 'name="Second"', 1)
+                     .replace('name="Second" }}\nSecond example.', 'name="First" }}\nDeuxième exemple.'))
+        self.assertEqual(preserve_mdbook_directives(source, reordered), source)
+
+    def test_prose_can_wrap_but_must_stay_inside_its_tab(self):
+        source = ('{{#tabs }}\n{{#tab name="Guide" }}\nRead the guide, then check the schedule.\n'
+                  '{{#endtab }}\n{{#endtabs }}\n')
+        localized = source.replace('Read the guide, then check the schedule.',
+                                   'Lisez le guide,\npuis vérifiez les horaires.')
+        moved = localized.replace('Lisez le guide,\npuis vérifiez les horaires.\n{{#endtab }}',
+                                  '{{#endtab }}\nLisez le guide,\npuis vérifiez les horaires.')
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(markdown_problems(source, moved), ['changed mdBook tab boundaries or selectors'])
+        literal = f'\n```text\n{source}```\n'
+        self.assertEqual(markdown_problems(source + literal, localized + literal), [])
+
     def test_restores_translated_directive_and_attribute_names(self):
         source = '''{{#tabs }}
 {{#tab name="API" }}

@@ -204,6 +204,14 @@ def preserve_mdbook_directives(source: str, translated: str) -> str:
         )
         return source
 
+    known_directives = set(source_directives)
+    if any(actual in known_directives and actual != expected
+           for expected, actual in zip(source_directives, translated_directives)):
+        # Reassigning directives by ordinal here would bind the wrong prose
+        # or code to an existing tab, even though the final strings match.
+        print("Known mdBook directives were reordered; returning the source chunk unchanged.")
+        return source
+
     directives = iter(source_directives)
     restored = MDBOOK_DIRECTIVE_RE.sub(lambda _match: next(directives), translated)
 

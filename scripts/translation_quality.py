@@ -536,6 +536,9 @@ MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
 HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
 TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
 CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
+TAB_DIRECTIVE_LINE = re.compile(
+    r"^[ \t]*(\{\{#(?:tabs?|endtabs?)(?:[ \t]+[^{}\r\n]*)?\}\})[ \t]*$", re.M,
+)
 NESTED_BLOCK_TYPES = frozenset({
     "blockquote_open", "blockquote_close", "bullet_list_open", "bullet_list_close",
     "ordered_list_open", "ordered_list_close", "list_item_open", "list_item_close",
@@ -716,6 +719,7 @@ class MarkdownInventory(NamedTuple):
     paragraph_prose: tuple[ParagraphProse, ...]
     nested_blocks: tuple[tuple[str, str | None], ...]
     callouts: tuple[tuple[int, str], ...]
+    tab_positions: tuple[tuple[int, bool, str], ...]
     targets: Counter
     empty_links: Counter
     literals: Counter
@@ -831,6 +835,7 @@ def markdown_inventory(text):
     paragraphs = []
     nested_blocks = []
     callouts = []
+    tab_positions = []
     quote_number = 0
     inline_positions = []
     prose_blocks = set()
@@ -903,6 +908,11 @@ def markdown_inventory(text):
                     fence_containers.pop()
         if token.type == "inline":
             inline_block += 1
+            cursor = 0
+            for directive in TAB_DIRECTIVE_LINE.finditer(token.content):
+                follows_prose = bool(token.content[cursor:directive.start()].strip())
+                tab_positions.append((inline_block, follows_prose, directive[1]))
+                cursor = directive.end()
             if tokens[index - 1].type == "paragraph_open":
                 prose = paragraph_prose(token.children or ())
                 paragraphs.append(prose)
@@ -984,7 +994,7 @@ def markdown_inventory(text):
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
-        tuple(nested_blocks), tuple(callouts), targets, empty_links, literals, html.code_literals,
+        tuple(nested_blocks), tuple(callouts), tuple(tab_positions), targets, empty_links, literals, html.code_literals,
         tuple(inline_positions), frozenset(prose_blocks), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
@@ -1061,6 +1071,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed Markdown lists, block quotes, tables, or thematic breaks")
     if original.callouts != localized.callouts:
         problems.append("changed Markdown callout types or positions")
+    if original.tab_positions != localized.tab_positions:
+        problems.append("changed mdBook tab boundaries or selectors")
     old_targets, new_targets = original.targets, localized.targets
     if allow_source_aliases:
         old_targets = {key: count for key, count in old_targets.items() if key[1] != "translation alias"}
