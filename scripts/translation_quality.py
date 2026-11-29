@@ -549,6 +549,7 @@ ARTICLE_BEFORE_INLINE_ELEMENT = re.compile(r"\bthe[ \t]+(?=\x00)", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
+CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:。！？、；：，…"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
@@ -568,15 +569,21 @@ def repair_cjk_bold_boundaries(text):
                 continue
             for match in PLAIN_BOLD_SPAN.finditer(token.content):
                 original, phrase = match[0], match[1]
-                body = phrase.strip(CJK_BOLD_BOUNDARIES)
-                if (
-                    not body or body == phrase or not CJK_TEXT.search(body)
-                    or raw_block.count(original) != 1
-                ):
+                if raw_block.count(original) != 1:
                     continue
-                prefix_length = len(phrase) - len(phrase.lstrip(CJK_BOLD_BOUNDARIES))
+                location = raw_block.index(original)
+                boundaries = CJK_BOLD_BOUNDARIES
+                if not CJK_TEXT.search(phrase):
+                    # Keep punctuation such as the closing parenthesis in "Query (Q)".
+                    if not CJK_TEXT.match(raw_block, location + len(original)):
+                        continue
+                    boundaries = CJK_BOLD_LABEL_END
+                body = phrase.strip(boundaries)
+                if not body or body == phrase:
+                    continue
+                prefix_length = len(phrase) - len(phrase.lstrip(boundaries))
                 replacement = f"{phrase[:prefix_length]}**{body}**{phrase[prefix_length + len(body):]}"
-                position = start + raw_block.index(original)
+                position = start + location
                 if position > 0 and text[position - 1] in {"\\", "*"}:
                     continue
                 if text.startswith("*", position + len(original)):

@@ -802,6 +802,14 @@ class TranslationBatchTests(unittest.TestCase):
         code = "`**[도서관](https://example.org/library)**에서`\n"
         self.assertEqual(repair_cjk_bold_boundaries(code), code)
 
+    def test_cjk_bold_repair_handles_english_technical_labels(self):
+        source = "**Query (Q)**: The input vector is computed for each token.\n"
+        japanese = "**Query (Q):**各トークンの入力ベクトルを計算します。\n"
+        repaired = "**Query (Q)**:各トークンの入力ベクトルを計算します。\n"
+        self.assertEqual(repair_cjk_bold_boundaries(japanese), repaired)
+        self.assertEqual(markdown_problems(source, repaired), [])
+        self.assertEqual(repair_cjk_bold_boundaries("**Query (Q):** example\n"), "**Query (Q):** example\n")
+
     def test_page_retries_invalid_markdown_with_the_quality_model(self):
         source = "See **[the guide](guide.md)** and bring your library card.\n"
         broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"
