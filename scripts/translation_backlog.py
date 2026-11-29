@@ -25,7 +25,7 @@ from translation_quality import (
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, spanish_prose_locations, suspected_spanish_blocks,
-    ChapterHTML, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
+    ChapterHTML, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
 )
 
 INSTALLATION_COMMENTS = {
@@ -302,6 +302,26 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
+VERBATIM_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "yaml", "yml", "json", "toml", "python", "text"})
+
+
+def check_rendered_code(source, main):
+    # These plain fences have no renderer options that hide or rewrite lines.
+    expected = Counter(token.content.rstrip("\n") for token in parsed_markdown(source).tokens
+                       if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
+    if not expected:
+        return
+    parser = ChapterHTML(capture_code=True)
+    parser.feed(main)
+    parser.close()
+    rendered = Counter()
+    for (tag, text), count in parser.code_literals.items():
+        if tag == "pre":
+            rendered[text.rstrip("\n")] += count
+    if missing := expected - rendered:
+        raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
+
+
 def rendered_chapter_paths(chapters, book_dir, branch):
     paths = {}
     for chapter in chapters:
@@ -328,7 +348,12 @@ def rendered_chapter_paths(chapters, book_dir, branch):
         html.close()
         if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
             raise SystemExit(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
-        title = chapter_title(Path(chapter).read_text(encoding="utf-8"))
+        source = Path(chapter).read_text(encoding="utf-8")
+        try:
+            check_rendered_code(source, main)
+        except ValueError as exc:
+            raise SystemExit(f"{page}: {exc}") from exc
+        title = chapter_title(source)
         if title:
             heading = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", main, re.I | re.S)
             if not heading or heading_text(heading[1]) != heading_text(MARKDOWN.renderInline(title)):

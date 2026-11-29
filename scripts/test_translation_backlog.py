@@ -218,6 +218,23 @@ class TranslationBacklogTests(unittest.TestCase):
         path.write_text('<html lang="pt"><main><h1><a href="#acervo">Guia de <strong>leitura</strong> &amp; notas</a></h1></main></html>')
         self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
 
+    def test_requested_render_rejects_changed_or_missing_literal_code_examples(self):
+        book = self.root / "book"
+        book.mkdir()
+        path = book / "guide.html"
+        chapter = "src/guide.md"
+        sample = "settings:\n  label: A & B\n"
+        fence = f"```yaml\n{sample}```\n"
+        Path(chapter).write_text("# Guide\n\n" + fence + "\n" + fence, encoding="utf-8")
+        example = '<pre><code class="language-yaml">settings:\n  label: A &amp; B\n</code></pre>'
+        for content in (example, 2 * example.replace("  label", "label"),
+                        2 * example.replace("<pre>", "<div>").replace("</pre>", "</div>")):
+            path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{content}</main></html>', encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "fenced code examples are missing or changed"):
+                backlog.rendered_chapter_paths([chapter], book, "fr")
+        path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{example * 2}</main></html>', encoding="utf-8")
+        self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guide.html")])
+
     def test_requested_render_accepts_typographic_apostrophes_in_a_heading(self):
         book = self.root / "book"
         book.mkdir()
