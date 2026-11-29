@@ -814,7 +814,26 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("French", english, output, "gpt-4o", None, "fr",
                                           fallback_model=lambda: "gpt-4.1")
             self.assertEqual([call.args[3] for call in translate.call_args_list], ["gpt-4o", "gpt-4.1"])
+            self.assertEqual([call.kwargs["protect_inline"] for call in translate.call_args_list], [False, True])
             self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
+    def test_inline_retry_masks_literals_and_destinations_without_masking_labels(self):
+        source = "Read [the guide](guide(v2).md), then open `draft.json`.<sup>[[1]](#references)</sup>\n"
+        expected = source.replace("Read [the guide", "Consultez [le guide").replace(", then open", ", puis ouvrez")
+
+        def translate(language, text, file_path, model, *, client, masked):
+            self.assertTrue(masked)
+            self.assertIn("Read [the guide", text)
+            self.assertNotIn("guide(v2).md", text)
+            self.assertNotIn("draft.json", text)
+            self.assertNotIn("#references", text)
+            return text.replace("Read [the guide", "Consultez [le guide").replace(", then open", ", puis ouvrez")
+
+        with patch.object(translator, "translate_text", side_effect=translate):
+            result = translator.translate_page_chunks("French", "src/page.md", [source], "gpt-4o", None, "fr",
+                                                      protect_inline=True)
+        self.assertEqual(result, expected)
+        self.assertEqual(markdown_problems(source, result), [])
 
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"

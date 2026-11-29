@@ -61,6 +61,15 @@ HTML_CODE_BODY_RE = re.compile(
     re.I | re.S,
 )
 MARKUP_PLACEHOLDER_RE = re.compile(r"__HTC_STRUCT_\d+__")
+INLINE_CODE_RE = re.compile(r"(?<![\\`])(?P<ticks>`+)(?!`)[\s\S]+?(?<!`)(?P=ticks)(?!`)")
+UNTITLED_LINK_TARGET_RE = re.compile(
+    r"(?<!\\)\]\((?:<[^<>\r\n]*>|(?:\\[^\r\n]|[^\s()\\]|\([^()\r\n]*\))*)\)"
+)
+INLINE_RETRY_PROBLEMS = frozenset({
+    "changed link, image, or HTML anchor targets",
+    "changed inline or indented code",
+    "moved Markdown links, images, or inline code",
+})
 
 MODEL_PREFIX_ENCODINGS = [
     ("gpt-6", "o200k_base"),
@@ -258,18 +267,40 @@ def protected_markup_is_intact(source, translated):
     )
 
 
+def protected_markup_spans(text):
+    spans = []
+    for match in PROTECTED_MARKUP_RE.finditer(text):
+        if match["reference"]:
+            # Keep the numbering and destination while leaving the title translatable.
+            reference = REFERENCE_LINE_RE.fullmatch(match[0])
+            start, end = reference.span(2)
+            spans.extend(((match.start(), match.start() + start), (match.start() + end, match.end())))
+        else:
+            spans.append(match.span())
+    return spans
+
+
+def retry_inline_markup_spans(text, html_code):
+    existing = []
+    for start, end in sorted(protected_markup_spans(text) + html_code):
+        if existing and start < existing[-1][1]:
+            existing[-1] = (existing[-1][0], max(end, existing[-1][1]))
+        else:
+            existing.append((start, end))
+    code_blocks = fenced_code_spans(text, include_unfenced=True)
+    spans = []
+    for pattern in (INLINE_CODE_RE, UNTITLED_LINK_TARGET_RE):
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if not any(start < stop and end > begin for begin, stop in existing + spans + code_blocks):
+                spans.append((start, end))
+    return sorted(existing + spans) if spans else html_code
+
+
 def translate_around_protected_markup(language, text, file_path, model, client, *, spans=None):
     """Translate Markdown while keeping selected source ranges out of model output."""
     if spans is None:
-        spans = []
-        for match in PROTECTED_MARKUP_RE.finditer(text):
-            if match["reference"]:
-                # Protect numbering, delimiters, and the URL. The reader still needs the title.
-                reference = REFERENCE_LINE_RE.fullmatch(match[0])
-                start, end = reference.span(2)
-                spans.extend(((match.start(), match.start() + start), (match.start() + end, match.end())))
-            else:
-                spans.append(match.span())
+        spans = protected_markup_spans(text)
     if not spans:
         raise RuntimeError(f"Cannot isolate changed Markdown structure in {file_path}")
 
@@ -509,6 +540,12 @@ Translate all English prose, headings, navigation labels, link labels, and table
 Also don't add any extra stuff in your response that is not part of the translation and markdown syntax."""},
         {"role": "user", "content": text},
     ]
+    if masked:
+        messages.insert(2, {"role": "system", "content": (
+            "Each __HTC_STRUCT_ placeholder stands for existing Markdown or code. Keep the placeholders "
+            "in their original paragraphs and order. Do not add brackets, backticks, or a replacement URL "
+            "around a placeholder. Translate the text between them, including any visible link or image label."
+        )})
     if file_path == SUMMARY_PATH:
         messages = [
             {"role": "system", "content": (
@@ -749,7 +786,7 @@ def protected_code_blocks(text):
     return [text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)]
 
 
-def translate_page_chunks(language, file_path, content_chunks, model, client, branch):
+def translate_page_chunks(language, file_path, content_chunks, model, client, branch, *, protect_inline=False):
     translated_content = ''
     for chunk in content_chunks:
         # Don't translate code blocks
@@ -762,10 +799,11 @@ def translate_page_chunks(language, file_path, content_chunks, model, client, br
             trailing = re.search(r'\s*$', chunk).group()
             has_prose = bool(english_segments(chunk))
             html_code = [match.span("body") for match in HTML_CODE_BODY_RE.finditer(chunk) if match["body"]]
+            spans = retry_inline_markup_spans(chunk, html_code) if protect_inline else html_code
             for attempt in range(3):
-                if html_code:
+                if spans:
                     prose = translate_around_protected_markup(language, chunk, file_path, model, client,
-                                                               spans=html_code)
+                                                               spans=spans)
                 else:
                     prose = translate_text(language, chunk, file_path, model, client=client)
                 invalid_prose = (copied_prose(chunk, prose) or copied_sentence(chunk, prose)
@@ -808,8 +846,10 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
     content_chunks = split_text(content, model)
     start_time = time.time()
+    protect_inline = False
     for attempt in range(2):
-        translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch)
+        translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch,
+                                                   protect_inline=protect_inline)
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if not problems:
             if suspected_spanish_blocks(translated_content, branch) >= 2:
@@ -823,6 +863,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             break
         if attempt == 0:
             print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
+            protect_inline = fallback_model is not None and not INLINE_RETRY_PROBLEMS.isdisjoint(problems)
             if fallback_model and (alternate := fallback_model()) != model:
                 model = alternate
                 content_chunks = split_text(content, model)
