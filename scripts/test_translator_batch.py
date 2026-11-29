@@ -1142,7 +1142,7 @@ class TranslationBatchTests(unittest.TestCase):
         source = "Read [the guide](guide(v2).md), then open `draft.json`.<sup>[[1]](#references)</sup>\n"
         expected = source.replace("Read [the guide", "Consultez [le guide").replace(", then open", ", puis ouvrez")
 
-        def translate(language, text, file_path, model, *, client, masked):
+        def translate(language, text, file_path, model, *, client, masked, retry_problems=()):
             self.assertTrue(masked)
             self.assertIn("Read [the guide", text)
             self.assertNotIn("guide(v2).md", text)
@@ -1171,7 +1171,7 @@ class TranslationBatchTests(unittest.TestCase):
                 text = text.replace(english, french)
             return text
 
-        def translate(language, text, file_path, model, *, client, masked):
+        def translate(language, text, file_path, model, *, client, masked, retry_problems=()):
             self.assertTrue(masked)
             for target in ("https://example.org/original", "id=diagram", "diagram (v2).png"):
                 self.assertNotIn(target, text)
@@ -1187,7 +1187,7 @@ class TranslationBatchTests(unittest.TestCase):
         source = "Start by consulting [the guide](guide.md)_._\n"
         localized = "Commencez par consulter [le guide](guide.md)_._\n"
 
-        def translate(language, text, path, model, *, client, masked=False):
+        def translate(language, text, path, model, *, client, masked=False, retry_problems=()):
             if not masked:
                 return localized.replace("_._", ".")
             self.assertNotIn("_._", text)
@@ -1202,6 +1202,34 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("French", english, output, "gpt-4o", None, "fr",
                                           fallback_model=lambda: "gpt-4.1")
             self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
+    def test_page_retry_reports_formatting_failure_to_the_alternate_model(self):
+        english = "Please **open the guide** before your visit.\n"
+        rejected = "방문하기 전에 안내서를 열어 주세요."
+        accepted = "방문하기 전에 **안내서를 열어** 주세요."
+        requests = []
+
+        def complete(*, model, messages, **_kwargs):
+            requests.append((model, messages))
+            result = accepted if model == "alternate" else rejected
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=result))])
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "translated.md"
+            source.write_text(english, encoding="utf-8")
+            with patch.object(translator, "reportTokens", return_value=1):
+                translator.translate_file("Korean", source, target, "primary", client, "ko",
+                                          fallback_model=lambda: "alternate")
+            self.assertEqual(target.read_text(encoding="utf-8"), accepted + "\n")
+
+        self.assertEqual([model for model, _ in requests], ["primary", "alternate"])
+        self.assertNotIn("previous draft failed", requests[0][1][-2]["content"])
+        failure = requests[1][1][-2]
+        self.assertEqual(failure["role"], "system")
+        self.assertIn("changed Markdown emphasis, strikethrough, or hard line breaks", failure["content"])
+        self.assertEqual(requests[1][1][-1]["content"], english)
 
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"

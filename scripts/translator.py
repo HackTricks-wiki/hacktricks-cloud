@@ -325,7 +325,9 @@ def retry_inline_markup_spans(text, html_code):
     return sorted(existing + spans) if spans else html_code
 
 
-def translate_around_protected_markup(language, text, file_path, model, client, *, spans=None):
+def translate_around_protected_markup(
+    language, text, file_path, model, client, *, spans=None, retry_problems=(),
+):
     """Translate Markdown while keeping selected source ranges out of model output."""
     if spans is None:
         spans = protected_markup_spans(text)
@@ -347,7 +349,9 @@ def translate_around_protected_markup(language, text, file_path, model, client, 
         cursor = end
     masked.append(text[cursor:])
     masked_text = "".join(masked)
-    translated = translate_text(language, masked_text, file_path, model, client=client, masked=True)
+    translated = translate_text(
+        language, masked_text, file_path, model, client=client, masked=True, retry_problems=retry_problems,
+    )
 
     markers_preserved = MARKUP_PLACEHOLDER_RE.findall(translated) == MARKUP_PLACEHOLDER_RE.findall(masked_text)
     if markers_preserved:
@@ -364,7 +368,9 @@ def translate_around_protected_markup(language, text, file_path, model, client, 
             end = len(segment) - trailing if trailing else len(segment)
             return (
                 segment[:leading]
-                + translate_text(language, segment[leading:end], file_path, model, client=client)
+                + translate_text(
+                    language, segment[leading:end], file_path, model, client=client, retry_problems=retry_problems,
+                )
                 + segment[end:]
             )
 
@@ -539,7 +545,9 @@ def nearest_markdown_boundary(text):
     return min(boundaries, key=lambda offset: abs(offset - len(text) / 2), default=None)
 
 
-def translate_at_boundary(language, text, file_path, model, cont, client, boundary, *, masked=False):
+def translate_at_boundary(
+    language, text, file_path, model, cont, client, boundary, *, masked=False, retry_problems=(),
+):
     """Retain source whitespace when retrying a model request as two blocks."""
     parts = []
     for fragment in (text[:boundary], text[boundary:]):
@@ -548,12 +556,15 @@ def translate_at_boundary(language, text, file_path, model, cont, client, bounda
             continue
         leading = fragment[:len(fragment) - len(fragment.lstrip())]
         trailing = fragment[len(fragment.rstrip()):]
-        translated = translate_text(language, fragment, file_path, model, cont=cont + 1, client=client, masked=masked)
+        translated = translate_text(
+            language, fragment, file_path, model, cont=cont + 1, client=client,
+            masked=masked, retry_problems=retry_problems,
+        )
         parts.append(leading + translated.strip() + trailing)
     return "".join(parts)
 
 
-def translate_text(language, text, file_path, model, cont=0, client=None, *, masked=False):
+def translate_text(language, text, file_path, model, cont=0, client=None, *, masked=False, retry_problems=()):
     if not text:
         return text
     
@@ -584,6 +595,15 @@ Translate all English prose, headings, navigation labels, link labels, and table
 Also don't add any extra stuff in your response that is not part of the translation and markdown syntax."""},
         {"role": "user", "content": text},
     ]
+    if retry_problems:
+        diagnostics = "\n".join(f"- {problem}" for problem in retry_problems)
+        messages.insert(-1, {"role": "system", "content": (
+            "A previous draft failed these document checks:\n" + diagnostics
+            + "\nTranslate the supplied source again. Compare the Markdown against the source before returning it. "
+            "Keep each separately emphasized phrase separately emphasized and retain explicit line breaks. "
+            "If punctuation adjacent to a marker prevents formatting in the target language, "
+            "adjust the surrounding prose and spacing while preserving the formatted phrase."
+        )})
     if masked:
         messages.insert(2, {"role": "system", "content": (
             "Each __HTC_STRUCT_ placeholder stands for existing Markdown or code. Keep the placeholders "
@@ -634,10 +654,16 @@ Also don't add any extra stuff in your response that is not part of the translat
             if boundary is None:
                 raise RuntimeError(f"Page {file_path} has no safe Markdown boundary for splitting") from e
             print(f"Retrying {file_path} at a Markdown block boundary")
-            return translate_at_boundary(language, text, file_path, model, cont, client, boundary, masked=masked)
+            return translate_at_boundary(
+                language, text, file_path, model, cont, client, boundary,
+                masked=masked, retry_problems=retry_problems,
+            )
 
         print("Retrying translation")
-        return translate_text(language, text, file_path, model, cont=cont + 1, client=client, masked=masked)
+        return translate_text(
+            language, text, file_path, model, cont=cont + 1, client=client,
+            masked=masked, retry_problems=retry_problems,
+        )
 
     choice = next(iter(getattr(response, "choices", None) or ()), None)
     message = getattr(choice, "message", None)
@@ -652,8 +678,14 @@ Also don't add any extra stuff in your response that is not part of the translat
         if finish_reason == "length":
             boundary = nearest_markdown_boundary(text)
             if boundary is not None:
-                return translate_at_boundary(language, text, file_path, model, cont, client, boundary, masked=masked)
-        return translate_text(language, text, file_path, model, cont=cont + 1, client=client, masked=masked)
+                return translate_at_boundary(
+                    language, text, file_path, model, cont, client, boundary,
+                    masked=masked, retry_problems=retry_problems,
+                )
+        return translate_text(
+            language, text, file_path, model, cont=cont + 1, client=client,
+            masked=masked, retry_problems=retry_problems,
+        )
     if file_path == SUMMARY_PATH:
         return response_message
 
@@ -661,12 +693,16 @@ Also don't add any extra stuff in your response that is not part of the translat
     restored = preserve_ref_blocks(text, response_message)
     if restored == text and response_message != text and MDBOOK_REF_BLOCK_RE.search(text):
         print(f"Retrying {file_path} with protected reference blocks")
-        return translate_around_protected_markup(language, text, file_path, model, client)
+        return translate_around_protected_markup(
+            language, text, file_path, model, client, retry_problems=retry_problems,
+        )
     response_message = restored
     restored = preserve_mdbook_directives(text, response_message)
     if restored == text and response_message != text and MDBOOK_DIRECTIVE_RE.search(text):
         print(f"Retrying {file_path} with protected mdBook markup")
-        return translate_around_protected_markup(language, text, file_path, model, client)
+        return translate_around_protected_markup(
+            language, text, file_path, model, client, retry_problems=retry_problems,
+        )
     response_message = restored
     restored = preserve_reference_markup(text, response_message)
     if restored == text and response_message != text and (
@@ -675,7 +711,9 @@ Also don't add any extra stuff in your response that is not part of the translat
         or REFERENCE_LINE_RE.search(text)
     ):
         print(f"Retrying {file_path} with protected reference markup")
-        return translate_around_protected_markup(language, text, file_path, model, client)
+        return translate_around_protected_markup(
+            language, text, file_path, model, client, retry_problems=retry_problems,
+        )
     response_message = restored
 
     # Sometimes chatgpt modified the number of "#" at the beginning of the text, so we need to fix that. This is specially important for the first line of the MD that mucst have only 1 "#"
@@ -696,7 +734,9 @@ Also don't add any extra stuff in your response that is not part of the translat
     if not masked and not protected_markup_is_intact(text, response_message):
         if cont >= 2:
             raise RuntimeError(f"Page {file_path} changed protected markup after retries")
-        return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
+        return translate_text(
+            language, text, file_path, model, cont=cont + 1, client=client, retry_problems=retry_problems,
+        )
 
     return response_message
 
@@ -837,7 +877,8 @@ class ChunkLanguageError(RuntimeError):
 
 
 def translate_page_chunks(
-    language, file_path, content_chunks, model, client, branch, *, protect_inline=False, completed_chunks=None,
+    language, file_path, content_chunks, model, client, branch, *,
+    protect_inline=False, completed_chunks=None, retry_problems=(),
 ):
     translated_content = ''
     previous_chunks = completed_chunks.copy() if completed_chunks else {}
@@ -858,10 +899,13 @@ def translate_page_chunks(
             spans = retry_inline_markup_spans(chunk, html_code) if protect_inline else html_code
             for attempt in range(3):
                 if spans:
-                    prose = translate_around_protected_markup(language, chunk, file_path, model, client,
-                                                               spans=spans)
+                    prose = translate_around_protected_markup(
+                        language, chunk, file_path, model, client, spans=spans, retry_problems=retry_problems,
+                    )
                 else:
-                    prose = translate_text(language, chunk, file_path, model, client=client)
+                    prose = translate_text(
+                        language, chunk, file_path, model, client=client, retry_problems=retry_problems,
+                    )
                 invalid_prose = (translation_request_locations(chunk, prose)
                                  or copied_prose(chunk, prose) or copied_sentence(chunk, prose)
                                  or (has_prose and wrong_language(prose, branch)))
@@ -912,12 +956,13 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     start_time = time.time()
     protect_inline = False
     completed_chunks = {} if fallback_model else None
+    problems = ()
     for attempt in range(3):
         reusing_chunks = bool(completed_chunks)
         try:
             translated_content = translate_page_chunks(
                 language, file_path, content_chunks, model, client, branch,
-                protect_inline=protect_inline, completed_chunks=completed_chunks,
+                protect_inline=protect_inline, completed_chunks=completed_chunks, retry_problems=tuple(problems),
             )
         except ChunkLanguageError:
             if attempt != 0 or not fallback_model or (alternate := fallback_model()) == model:
