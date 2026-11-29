@@ -1148,6 +1148,13 @@ class TranslationBatchTests(unittest.TestCase):
         conflict = original + "\r\n## Referências\r\n"
         self.assertEqual(localize_reference_heading(conflict, "Referências"), conflict)
 
+    def test_reference_heading_localization_preserves_the_heading_level(self):
+        source = "### References\n\n- [1] [Library](https://example.org/library)\n"
+        expected = '### <span class="translation-source-anchor" id="references"></span>Referencias'
+        localized = localize_reference_heading(source, "Referencias")
+        self.assertTrue(localized.startswith(expected))
+        self.assertEqual(markdown_problems(source, localized, allow_source_aliases=True), [])
+
     def test_page_retries_copied_prose_before_writing_output(self):
         english = "This is the original text and it should be translated before publication.\n"
         french = "Ce texte doit être traduit avant sa publication.\n"

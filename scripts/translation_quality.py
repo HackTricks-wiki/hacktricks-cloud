@@ -1257,6 +1257,9 @@ def chapter_headings(text):
         yield ChapterHeading(line, token.tag, anchor, prefix.end() if prefix is not None else None)
 
 
+REFERENCE_HEADING_LINE = re.compile(r"(#{2,6} )References(?=[ \t]*$)")
+
+
 def localize_reference_heading(text, label):
     """Translate the visible bibliography label and retain the citation bookmark."""
     if not label or label == "References" or "## References" not in text:
@@ -1265,8 +1268,8 @@ def localize_reference_heading(text, label):
     original = list(chapter_headings(text))
     selected = [
         index for index, heading in enumerate(original)
-        if heading.anchor == "references" and heading.level == "h2" and heading.alias_offset is not None
-        and re.fullmatch(r"## References[ \t]*", lines[heading.line * 2])
+        if heading.anchor == "references" and heading.alias_offset is not None
+        and REFERENCE_HEADING_LINE.match(lines[heading.line * 2])
     ]
     if len(selected) != 1:
         return text
@@ -1275,8 +1278,9 @@ def localize_reference_heading(text, label):
         return text
     index = selected[0]
     line_number = original[index].line * 2
-    lines[line_number] = lines[line_number].replace(
-        "## References", f'## <span class="{SOURCE_ANCHOR_CLASS}" id="references"></span>{label}', 1,
+    lines[line_number] = REFERENCE_HEADING_LINE.sub(
+        lambda match: match[1] + f'<span class="{SOURCE_ANCHOR_CLASS}" id="references"></span>{label}',
+        lines[line_number], count=1,
     )
     updated = "".join(lines)
     headings = list(chapter_headings(updated))
