@@ -822,9 +822,15 @@ class ChunkLanguageError(RuntimeError):
     """A model returned copied or wrong-language prose for a chapter chunk."""
 
 
-def translate_page_chunks(language, file_path, content_chunks, model, client, branch, *, protect_inline=False):
+def translate_page_chunks(
+    language, file_path, content_chunks, model, client, branch, *, protect_inline=False, completed_chunks=None,
+):
     translated_content = ''
+    previous_chunks = completed_chunks.copy() if completed_chunks else {}
     for chunk in content_chunks:
+        if chunk in previous_chunks:
+            translated_content += previous_chunks[chunk]
+            continue
         # Don't translate code blocks
         if not chunk.strip() or fenced_code_spans(chunk, include_unfenced=True) == [(0, len(chunk))]:
             translated_content += chunk
@@ -851,7 +857,10 @@ def translate_page_chunks(language, file_path, content_chunks, model, client, br
                 print(f"Retrying untranslated or wrong-language text in {file_path} ({attempt + 1}/3)")
             else:
                 raise ChunkLanguageError(f"Page {file_path} returned untranslated or wrong-language text")
-            translated_content += leading + prose.strip() + trailing
+            localized = leading + prose.strip() + trailing
+            translated_content += localized
+            if completed_chunks is not None:
+                completed_chunks[chunk] = localized
     return translated_content
 
 
@@ -888,15 +897,23 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     content_chunks = split_text(content, model)
     start_time = time.time()
     protect_inline = False
+    completed_chunks = {} if fallback_model else None
     for attempt in range(3):
+        reusing_chunks = bool(completed_chunks)
         try:
-            translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch,
-                                                       protect_inline=protect_inline)
+            translated_content = translate_page_chunks(
+                language, file_path, content_chunks, model, client, branch,
+                protect_inline=protect_inline, completed_chunks=completed_chunks,
+            )
         except ChunkLanguageError:
             if attempt != 0 or not fallback_model or (alternate := fallback_model()) == model:
                 raise
             model = alternate
             content_chunks = split_text(content, model)
+            for chunk, localized in list(completed_chunks.items()):
+                # Only reuse a completed chunk if it keeps its structure and the new tokenizer split it the same way.
+                if chunk not in content_chunks or check_page_structure(chunk, localized, branch) != (localized, []):
+                    del completed_chunks[chunk]
             print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
@@ -912,6 +929,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                 problems.append("returned untranslated headings")
         if not problems:
             break
+        if completed_chunks is not None:
+            completed_chunks.clear()
         if attempt == 0:
             print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
             protect_inline = fallback_model is not None and (
@@ -923,9 +942,12 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                 model = alternate
                 content_chunks = split_text(content, model)
                 print(f"Retrying the page with translation model {model}")
+        elif attempt == 1 and reusing_chunks:
+            # If reassembled chunks cannot pass the full-page check, regenerate with one model.
+            protect_inline = not INLINE_RETRY_PROBLEMS.isdisjoint(problems)
+            print(f"Retrying all chunks in {file_path} after page validation failed: {', '.join(problems)}")
         elif (attempt == 1 and fallback_model and not protect_inline
               and not INLINE_RETRY_PROBLEMS.isdisjoint(problems)):
-            # The quality model can introduce an inline error that the first model did not make.
             protect_inline = True
             print(f"Retrying {file_path} with protected inline markup: {', '.join(problems)}")
         else:

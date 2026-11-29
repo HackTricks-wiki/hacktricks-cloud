@@ -1631,6 +1631,60 @@ class TranslationBatchTests(unittest.TestCase):
                              ["gpt-4o", "gpt-4o", "gpt-4o", "gpt-4.1"])
             self.assertEqual(output.read_text(encoding="utf-8"), french)
 
+    def test_chunk_language_fallback_keeps_only_a_structurally_valid_prefix(self):
+        first = "Start by reading the [library guide](guide.md) and checking your account.\n\n"
+        second = "This is the original text and it should be translated before publication.\n"
+        localized_first = "Consultez le [guide](guide.md) et vérifiez votre compte.\n\n"
+        localized_second = "Ce texte doit être traduit avant sa publication.\n"
+
+        for prefix, reused in ((localized_first, True), (localized_first.replace("guide.md", "other.md"), False)):
+            with self.subTest(reused=reused), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "source.md"
+                output = Path(directory) / "output.md"
+                source.write_text(first + second, encoding="utf-8")
+                responses = [prefix, second, second, second]
+                if not reused:
+                    responses.append(localized_first)
+                responses.append(localized_second)
+                with (patch.object(translator, "split_text", return_value=[first, second]),
+                      patch.object(translator, "translate_text", side_effect=responses) as translate):
+                    translator.translate_file("French", source, output, "gpt-4o", None, "fr",
+                                              fallback_model=lambda: "gpt-4.1")
+                expected = [(first, "gpt-4o")] + [(second, "gpt-4o")] * 3
+                if not reused:
+                    expected.append((first, "gpt-4.1"))
+                expected.append((second, "gpt-4.1"))
+                self.assertEqual([(call.args[1], call.args[3]) for call in translate.call_args_list], expected)
+                self.assertEqual(output.read_text(encoding="utf-8"), localized_first + localized_second)
+
+    def test_page_discards_reused_chunks_if_the_reassembled_page_fails_validation(self):
+        first = "Open the guide and read the notice before visiting the library.\n\n"
+        second = "This is the original text and it should be translated before publication.\n"
+        english = first + second
+        draft = "Ouvrez le guide et lisez l’avis avant votre visite.\n\n"
+        revised = "Consultez le guide et l’avis avant de visiter la bibliothèque.\n\n"
+        final = "Ce texte doit être traduit avant sa publication.\n"
+        check = translator.check_page_structure
+
+        def check_reassembled_page(source, localized, branch):
+            if source == english and localized == draft + final:
+                return localized, ["emptied prose in Markdown paragraphs"]
+            return check(source, localized, branch)
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            output = Path(directory) / "output.md"
+            source.write_text(english, encoding="utf-8")
+            with (patch.object(translator, "split_text", return_value=[first, second]),
+                  patch.object(translator, "check_page_structure", side_effect=check_reassembled_page),
+                  patch.object(translator, "translate_text", side_effect=[
+                      draft, second, second, second, final, revised, final,
+                  ]) as translate):
+                translator.translate_file("French", source, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual([call.args[1] for call in translate.call_args_list[-3:]], [second, first, second])
+            self.assertEqual(output.read_text(encoding="utf-8"), revised + final)
+
     def test_retry_rejects_a_request_for_source_in_place_of_a_short_label(self):
         source = "**Output:**\n"
         request = "**Veuillez fournir le contenu du fichier à traduire.**\n"
