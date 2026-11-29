@@ -96,6 +96,16 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [{"line": 3, "end_line": 4}])
         self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "uk"), [])
 
+    def test_reviewed_chapter_cannot_publish_unfamiliar_cyrillic_prose(self):
+        self.git("checkout", "-b", "zh", "master")
+        chapter = Path("src/old.md")
+        chapter.write_text("开始前请完成 подготовка，然后按图书馆指南操作。\n", encoding="utf-8")
+        backlog.record_translations("master", [str(chapter)], {})
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Stage a reviewed Chinese chapter")
+        with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
+            backlog.verify_requested_translations("zh", "master", {str(chapter)})
+
     def test_reference_report_schedules_mismatches_without_writing_markdown(self):
         chapter = self.root / "src" / "old.md"
         content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"

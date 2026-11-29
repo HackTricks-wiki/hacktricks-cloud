@@ -264,6 +264,8 @@ def verify_requested_translations(branch, source_ref, requested):
             problems.append("untranslated or wrong-language reader text")
         if translation_request_locations(original, localized):
             problems.append("model request for source text in reader prose")
+        if cyrillic_prose_locations(original, localized, language):
+            problems.append("unfamiliar Cyrillic text in reader prose")
         if problems:
             raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: verified {len(chapters)} requested translations for {source_ref}")

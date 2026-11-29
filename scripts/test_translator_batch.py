@@ -1532,6 +1532,20 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(suspected_spanish_blocks(mixed, "fr", include_mixed_sentences=True), 1)
         self.assertEqual(suspected_spanish_blocks("> " + mixed, "fr", include_mixed_sentences=True), 0)
 
+    def test_page_retries_unfamiliar_cyrillic_words_in_chinese_prose(self):
+        source = "Before starting, finish preparing and follow the library guide.\n"
+        mixed = "开始前请完成 подготовка，然后按图书馆指南操作。"
+        localized = "开始前请完成准备工作，然后按图书馆指南操作。"
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "source.md"
+            target = Path(directory) / "output.md"
+            original.write_text(source, encoding="utf-8")
+            with (patch.object(translator, "split_text", return_value=[source]),
+                  patch.object(translator, "translate_text", side_effect=[mixed, localized]) as request):
+                translator.translate_file("Chinese", original, target, "gpt-4o", None, "zh")
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), localized + "\n")
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'
