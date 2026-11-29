@@ -133,7 +133,7 @@ def main():
               (line.split() for line in command("git", "ls-remote", "--heads", "origin", *REVISIONS).decode().splitlines())}
     if remote != {language: spec["commit"] for language, spec in REVISIONS.items()}:
         raise RuntimeError("Language branch changed since review")
-    subprocess.run(["git", "fetch", "--no-tags", "origin", *remote.values()], check=True)
+    subprocess.run(["git", "fetch", "--depth=2", "--no-tags", "origin", *remote.values()], check=True)
     with TemporaryDirectory() as folder:
         root = Path(folder)
         src = root / "src"

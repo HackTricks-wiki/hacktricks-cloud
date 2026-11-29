@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.airflow_rbac_only && 1 || 0 }}
       - name: Render missing pages in an isolated book
         if: ${{ inputs.error_pages_only }}
         run: python3 scripts/render_localized_error.py --publish-dir "$RUNNER_TEMP/localized-errors"
@@ -172,9 +172,13 @@ jobs:
           aws-region: us-east-1
       - name: Publish only the verified Airflow RBAC chapter
         if: ${{ inputs.airflow_rbac_only && !inputs.error_pages_only && !inputs.ui_assets_only && !inputs.navigation_only && !inputs.landing_only && inputs.files == '' }}
+        shell: bash
         env:
           DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
-        run: python3 scripts/publish_airflow_rbac_once.py
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 scripts/publish_airflow_rbac_once.py
       - name: Publish only the localized error pages
         if: ${{ inputs.error_pages_only }}
         shell: bash
