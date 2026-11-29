@@ -602,9 +602,16 @@ class TranslationBacklogTests(unittest.TestCase):
         revision = self.git("rev-parse", "HEAD")
         checkpoint = backlog.STATE_PATH.read_bytes()
 
+        repaired = localized.replace(footer, "\n" + footer)
+        self.assertEqual(backlog.restore_anchors(
+            "af", "master", normalize_footers=True, requested={str(recorded)},
+        ), (["src/old.md"], 1))
+        self.assertIn('id="reading-room"', recorded.read_text())
+        self.assertEqual(legacy.read_text(), localized)
+        self.git("restore", "--", "src")
+
         self.assertEqual(backlog.restore_anchors("af", "master", normalize_footers=True),
                          (["src/new.md", "src/old.md"], 1))
-        repaired = localized.replace(footer, "\n" + footer)
         self.assertEqual(legacy.read_text(), repaired)
         self.assertEqual(recorded.read_text(), repaired.replace(
             "# Leeskamer", '# <span class="translation-source-anchor" id="reading-room"></span>Leeskamer',

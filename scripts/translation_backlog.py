@@ -530,7 +530,7 @@ def reusable_chapter_labels(summary, source_files, branch):
     return {label: next(iter(titles)) for label, titles in candidates.items() if len(titles) == 1}
 
 
-def restore_anchors(branch, source_ref, *, normalize_footers=False):
+def restore_anchors(branch, source_ref, *, normalize_footers=False, requested=None):
     """Restore source bookmarks and, when requested, reference block spacing."""
     if git("rev-parse", "HEAD") != git("rev-parse", branch):
         raise ValueError("The translation branch must be checked out before restoring anchors")
@@ -547,6 +547,9 @@ def restore_anchors(branch, source_ref, *, normalize_footers=False):
     if normalize_footers:
         current = {path: source[path] for path in source.keys() & existing.keys() if path != SUMMARY_PATH}
         comparisons = current | checkpoints
+    if requested is not None:
+        comparisons = {path: blob for path, blob in comparisons.items() if path in requested}
+        checkpoints = {path: blob for path, blob in checkpoints.items() if path in requested}
     originals = read_blobs(comparisons.values())
     updated = []
     for path, blob in sorted(comparisons.items()):
@@ -622,8 +625,8 @@ def main() -> None:
         parser.error("--detailed is only supported by audit")
     if args.landing and args.action not in {"verify-navigation", "localize-welcome-links"}:
         parser.error("--landing is only supported by verify-navigation and localize-welcome-links")
-    if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths"}:
-        parser.error("--only-requested requires plan, verify, or check-retry-paths")
+    if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths", "restore-anchors"}:
+        parser.error("--only-requested requires plan, verify, check-retry-paths, or restore-anchors")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
@@ -632,8 +635,9 @@ def main() -> None:
             english_history(args.source_ref), detailed=args.detailed,
         ), indent=2, ensure_ascii=False))
     elif args.action == "restore-anchors":
+        chapters = set(requested_chapter_paths(markdown_blobs(args.source_ref), requested)) if args.only_requested else None
         updated, eligible = restore_anchors(
-            args.language, args.source_ref, normalize_footers=args.reference_footers,
+            args.language, args.source_ref, normalize_footers=args.reference_footers, requested=chapters,
         )
         if args.reference_footers:
             print(f"{args.language}: restored Markdown in {len(updated)} pages, with {eligible} recorded sources for bookmarks")
