@@ -624,6 +624,15 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_short_english_table_headers_are_detected_without_flagging_names_or_code(self):
+        source = ('| **Shared Resources** | Billing Information | `event type` | CloudTrail |\n'
+                  '| --- | --- | --- | --- |\n| Read only | No access | Name | AWS |\n')
+        mixed = source.replace('Read only', 'केवल पठन').replace('No access', 'पहुँच नहीं')
+        localized = mixed.replace('Shared Resources', 'साझा संसाधन').replace('Billing Information', 'बिलिंग जानकारी')
+        self.assertEqual(copied_reader_labels(source, mixed, "hi"), {"table_headers": 2})
+        self.assertEqual(copied_reader_labels(source, localized, "hi"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_markdown_allows_inline_code_to_follow_translated_word_order(self):
         source = "Use `small` instead of `large` for the [preview](preview.md).\n"
         localized = "À la place de `large`, utilisez `small` pour l’[aperçu](preview.md).\n"

@@ -601,6 +601,11 @@ GERMAN_REPOSITORY_LABEL = re.compile(
 READER_ACTION_LINKS = frozenset({
     "back to top", "click here", "continue reading", "learn more", "read more", "view on github",
 })
+READER_TABLE_HEADERS = frozenset({
+    "audit log method", "billing information", "cloudtrail event", "default behavior",
+    "default state", "default visibility", "event source", "event type", "expected result",
+    "failure means", "log type", "main use", "shared resources", "team settings", "why it matters",
+})
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
@@ -906,6 +911,13 @@ def markdown_inventory(text):
         elif token.type in TABLE_CELL_TYPES:
             children = tokens[index + 1].children or ()
             table_cells[-1][-1].append(visible_inline_content(children))
+            if token.type == "th_open" and not any(
+                child.type in {"code_inline", "image", "html_inline"} for child in children
+            ):
+                label = "".join(child.content for child in children if child.type == "text").strip()
+                if label:
+                    location = (len(table_cells), len(table_cells[-1][-1]))
+                    reader_labels[("Markdown table", location, "table_header")].append(label)
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -1121,7 +1133,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed Markdown emphasis, strikethrough, or hard line breaks")
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append("introduced visible Markdown bold markers")
-    missing_labels = {key[2] for key, labels in original.reader_labels.items() if key[2] != "link_label"
+    missing_labels = {key[2] for key, labels in original.reader_labels.items() if key[2] not in {"link_label", "table_header"}
                       and len(localized.reader_labels.get(key, ())) < len(labels)}
     if missing_labels - HTML_TEXT_LABEL_TAGS:
         problems.append("missing image alternative text, tooltip, or accessible label")
@@ -1196,7 +1208,7 @@ def copied_reader_labels(source, localized, language):
         return {}
     categories = {
         "alt": "image_alternative_text", "title": "tooltips", "aria-label": "accessible_labels",
-        "figcaption": "figure_captions", "summary": "disclosure_labels",
+        "figcaption": "figure_captions", "summary": "disclosure_labels", "table_header": "table_headers",
     }
     label_starts = {"diagram", "download", "image", "list", "map", "open", "photo", "see", "show", "view"}
     counts = Counter()
@@ -1220,6 +1232,10 @@ def copied_reader_labels(source, localized, language):
         if language == "de" and attribute == "link_label" and destination in WELCOME_LINK_LABELS:
             localized_labels = [label for label in localized_labels if not GERMAN_REPOSITORY_LABEL.fullmatch(label)]
         for phrase, count in (words(labels, attribute) & words(localized_labels, attribute)).items():
+            if attribute == "table_header":
+                if " ".join(phrase) in READER_TABLE_HEADERS:
+                    counts["table_headers"] += count
+                continue
             substantial_english = (
                 len(phrase) >= 5 and (len(phrase) >= 8 or phrase[0] in label_starts)
                 and len((ENGLISH_FUNCTION_WORDS | {"of"}).intersection(phrase)) >= 2
