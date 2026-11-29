@@ -370,6 +370,43 @@ class TranslationBacklogTests(unittest.TestCase):
             self.assertIn(f'id="{bookmark}"', localized)
         self.assertEqual(backlog.chapter_title(localized), "Gids vir lesers")
 
+    def test_legacy_retry_preserves_bookmarks_only_with_matching_source_and_layout(self):
+        page = Path("src/old.md")
+        english = "# Reader guide\n\n## Reading room\n\n```text\nOriginal command\n```\n"
+        page.write_text(english, encoding="utf-8")
+        self.git("commit", "-am", "Add the English reader guide")
+        current_source = self.git("rev-parse", "master")
+        self.git("checkout", "af")
+        localized = "# Gids vir lesers\n\n## Leeslokaal\n\n```text\nOriginal command\n```\n"
+        old_fence = "```text\nOu opdrag\n```\n"
+        legacy = "# Lesersgids\n\n## Leeskamer\n\n" + old_fence
+        moved_fence = "# Lesersgids\n\n" + old_fence + "\n## Leeskamer\n"
+        cases = (
+            ("same_source", current_source, legacy, {}, True),
+            ("changed_source", self.baseline, legacy, {}, False),
+            ("moved_fence", current_source, moved_fence, {}, False),
+            ("different_recorded_source", current_source, legacy,
+             {str(page): self.git("rev-parse", f"{self.baseline}:{page}")}, False),
+        )
+        for case, baseline, previous, state, should_preserve in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                page.write_text(previous, encoding="utf-8")
+                self.git("commit", "--allow-empty", "-am", f"Publish {case}")
+                staged = Path(directory, page)
+                staged.parent.mkdir()
+                staged.write_text(localized, encoding="utf-8")
+                with patch.object(translator, "commit_and_push"):
+                    translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                        "af", directory, [str(page)], "master", state,
+                        assumed_baseline=baseline, chapters_only=True,
+                    )
+                result = page.read_text(encoding="utf-8")
+                self.assertEqual('id="lesersgids"' in result, should_preserve)
+                self.assertEqual('id="leeskamer"' in result, should_preserve)
+                self.assertIn("```text\nOriginal command\n```", result)
+                if Path(backlog.STATE_PATH).exists():
+                    Path(backlog.STATE_PATH).unlink()
+
     def test_historical_english_copy_is_pending_despite_checkpoint(self):
         path = self.root / "src/old.md"
         english = "This is the original text and it should be translated before publication.\n"

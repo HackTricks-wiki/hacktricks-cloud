@@ -18,11 +18,11 @@ from urllib.request import Request, urlopen
 
 from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
-    SUMMARY_PATH, checkpoint_for_update, markdown_blobs, normalize_reference_footer, record_translations,
+    SUMMARY_PATH, checkpoint_for_update, markdown_blobs, normalize_reference_footer, read_blobs, record_translations,
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    MARKDOWN, MOVED_HTML_CONTENT, legacy_heading_layout_matches, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
@@ -459,17 +459,24 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     else:
         subprocess.run(['git', 'checkout', branch], check=True)
 
-    if chapters_only and state:
+    if chapters_only and state is not None:
         source_blobs = markdown_blobs(source_ref)
+        baseline_blobs = markdown_blobs(assumed_baseline) if assumed_baseline and set(translate_files) - state.keys() else {}
+        legacy = {
+            path: source_blobs[path] for path in translate_files
+            if path not in state and baseline_blobs.get(path) == source_blobs[path]
+        }
+        legacy_sources = read_blobs(legacy.values()) if legacy else {}
         for path in translate_files:
             previous = Path(path)
-            if state.get(path) != source_blobs[path] or not previous.is_file():
+            if not previous.is_file() or (path not in legacy and state.get(path) != source_blobs[path]):
+                continue
+            previous_text = previous.read_bytes().decode("utf-8")
+            if path in legacy and not legacy_heading_layout_matches(legacy_sources[legacy[path]], previous_text):
                 continue
             staged = Path(temp_folder, path)
             localized = staged.read_bytes().decode("utf-8")
-            restored = preserve_source_heading_anchors(
-                previous.read_bytes().decode("utf-8"), localized, carry_aliases=True,
-            )
+            restored = preserve_source_heading_anchors(previous_text, localized, carry_aliases=True)
             if restored != localized:
                 staged.write_bytes(restored.encode("utf-8"))
 
