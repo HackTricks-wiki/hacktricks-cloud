@@ -638,6 +638,25 @@ class TranslationBatchTests(unittest.TestCase):
         )
         self.assertIn("moved HTML links, images, anchors, or code", markdown_problems(source, moved))
 
+    def test_markdown_checks_detect_missing_prose_inside_raw_html(self):
+        source = (
+            '<details><summary>Library hours</summary>\n'
+            '<p>Check your local branch for updated hours.</p>\n'
+            '<ul><li>Use <code>hours.log</code> for last week.</li></ul>\n'
+            '<p><code>hours.csv</code></p>\n'
+            '</details>\n'
+        )
+        translated = (source.replace("Library hours", "Horaires de la bibliothèque")
+                      .replace("Check your local branch for updated hours.", "Vérifiez les horaires de votre bibliothèque.")
+                      .replace("Use ", "Utilisez ").replace(" for last week.", " pour la semaine dernière."))
+        self.assertEqual(markdown_problems(source, translated), [])
+        for broken in (
+            translated.replace("Vérifiez les horaires de votre bibliothèque.", "…"),
+            translated.replace("<p>Vérifiez les horaires de votre bibliothèque.</p>\n", ""),
+            translated.replace("Utilisez ", "").replace(" pour la semaine dernière.", ""),
+        ):
+            self.assertEqual(markdown_problems(source, broken), ["missing prose in HTML paragraphs or list items"])
+
     def test_copied_action_link_labels_are_detected_in_raw_html_and_markdown(self):
         source = (
             '<div><a href="guide.html"><strong>Read</strong> more</a></div>\n\n'

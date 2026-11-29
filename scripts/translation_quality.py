@@ -461,6 +461,7 @@ HTML_TEXT_LABEL_TAGS = frozenset({"figcaption", "summary"})
 HTML_TEXT_LABEL_OPEN = re.compile(r"<(?:figcaption|summary)\b", re.I)
 HTML_CODE_TAGS = frozenset({"code", "pre"})
 HTML_DISCLOSURE_TAGS = frozenset({"details", "summary"})
+HTML_PROSE_TAGS = frozenset({"p", "li"})
 
 
 class ChapterHTML(HTMLParser):
@@ -480,11 +481,16 @@ class ChapterHTML(HTMLParser):
         self.disclosures = []
         self.section = 0
         self.protected_positions = []
+        self.prose_elements = []
+        self.open_prose_elements = []
 
     def handle_starttag(self, tag, attrs):
         if tag in PAIRED_HTML_TAGS:
             self.tag_stack.append(tag)
         attributes = dict(attrs)
+        if self.capture_code and tag in HTML_PROSE_TAGS and not self.code_tags:
+            self.open_prose_elements.append((tag, len(self.prose_elements)))
+            self.prose_elements.append((self.section, tag, False))
         if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
             options = ("open" in attributes, attributes.get("name") or "") if tag == "details" else ()
             self.disclosures.append((tag, options))
@@ -512,6 +518,11 @@ class ChapterHTML(HTMLParser):
             self.protected_positions.append((self.section, tag, tuple(sorted(protected))))
 
     def handle_data(self, data, *, literal_code=False):
+        if self.open_prose_elements and not (literal_code or self.code_tags):
+            _, index = self.open_prose_elements[-1]
+            section, tag, populated = self.prose_elements[index]
+            if not populated and any(character.isalpha() for character in data):
+                self.prose_elements[index] = (section, tag, True)
         for tag, _, parts in self.text_labels:
             if tag != "a" or not (literal_code or self.code_tags):
                 parts.append(data)
@@ -519,6 +530,8 @@ class ChapterHTML(HTMLParser):
             self.code_text.append(data)
 
     def handle_endtag(self, tag):
+        if self.open_prose_elements and self.open_prose_elements[-1][0] == tag and not self.code_tags:
+            self.open_prose_elements.pop()
         if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
             self.disclosures.append((tag, None))
         if self.code_tags and self.code_tags[-1] == tag:
@@ -790,6 +803,7 @@ class MarkdownInventory(NamedTuple):
     literals: Counter
     html_code: Counter
     html_positions: tuple[tuple[int, str, str | tuple[tuple[str, str], ...]], ...]
+    html_prose: tuple[tuple[int, str, bool], ...]
     inline_positions: tuple[tuple[int, str, str], ...]
     prose_blocks: frozenset[int]
     inline_formatting: Counter
@@ -1074,7 +1088,7 @@ def markdown_inventory(text):
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
         tuple(nested_blocks), tuple(callouts), tuple(tab_positions), targets, empty_links, literals, html.code_literals,
-        tuple(html.protected_positions), tuple(inline_positions), frozenset(prose_blocks),
+        tuple(html.protected_positions), tuple(html.prose_elements), tuple(inline_positions), frozenset(prose_blocks),
         inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, tuple(html.disclosures), Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
@@ -1114,6 +1128,16 @@ def emptied_links(original, localized):
     )
 
 
+def emptied_html_prose(original, localized):
+    original_shape = [(section, tag) for section, tag, _ in original.html_prose]
+    localized_shape = [(section, tag) for section, tag, _ in localized.html_prose]
+    if original_shape == localized_shape:
+        return any(old[2] and not new[2] for old, new in zip(original.html_prose, localized.html_prose))
+    original_populated = Counter((section, tag) for section, tag, populated in original.html_prose if populated)
+    localized_populated = Counter((section, tag) for section, tag, populated in localized.html_prose if populated)
+    return bool(original_populated - localized_populated)
+
+
 def inline_positions_changed(original, localized):
     if original.inline_positions == localized.inline_positions:
         return False
@@ -1143,6 +1167,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("emptied Markdown headings")
     if emptied_paragraph_prose(original, localized):
         problems.append("emptied prose in Markdown paragraphs")
+    if original.heading_levels == localized.heading_levels and emptied_html_prose(original, localized):
+        problems.append("missing prose in HTML paragraphs or list items")
     if emptied_links(original, localized):
         problems.append("emptied Markdown link labels")
     if original.heading_levels != localized.heading_levels:
