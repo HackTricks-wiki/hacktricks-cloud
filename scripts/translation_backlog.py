@@ -12,6 +12,7 @@ import os
 import posixpath
 import re
 import subprocess
+from collections import Counter
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -232,6 +233,58 @@ def validate_retry_paths(source, requested):
         raise SystemExit(f"Retry paths must name Markdown files in the pinned English source: {', '.join(missing)}")
 
 
+def requested_chapter_paths(source, requested):
+    validate_retry_paths(source, requested)
+    if not requested or SUMMARY_PATH in requested:
+        raise SystemExit("A chapter-only retry requires explicit chapter paths. Use navigation_only for src/SUMMARY.md.")
+    return sorted(requested)
+
+
+def summary_chapter_path(suffix):
+    if not suffix.startswith("]("):
+        return None
+    tokens = MARKDOWN.parseInline("[chapter" + suffix)[0].children or ()
+    href = next((token.attrGet("href") for token in tokens if token.type == "link_open"), "")
+    destination = urlsplit(href)
+    if destination.path and not (destination.scheme or destination.netloc or destination.query or destination.fragment):
+        return posixpath.normpath(posixpath.join("src", unquote(destination.path)))
+    return None
+
+
+def verify_requested_chapters_in_summary(chapters, branch):
+    summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+    linked = [path for _, label, suffix in summary_parts(summary)
+              if label is not None and (path := summary_chapter_path(suffix)) is not None
+              and path.startswith("src/") and path.endswith(".md")]
+    orphaned = set(chapters).difference(linked)
+    if orphaned:
+        raise SystemExit(f"Requested chapters must be linked in the localized sidebar: {', '.join(sorted(orphaned))}")
+    destinations = Counter(chapter_html_path(path) for path in linked)
+    if any(destinations[chapter_html_path(path)] != 1 for path in chapters):
+        raise SystemExit("Requested chapters must have unique rendered paths in the localized sidebar")
+
+
+def chapter_html_path(chapter):
+    relative = Path(chapter).relative_to("src")
+    return (relative.with_name("index.html") if relative.name == "README.md"
+            else relative.with_suffix(".html"))
+
+
+def rendered_chapter_paths(chapters, book_dir):
+    paths = []
+    for chapter in chapters:
+        page = chapter_html_path(chapter)
+        rendered = book_dir / page
+        if not rendered.is_file() or rendered.stat().st_size == 0 or page in paths:
+            raise SystemExit(f"Requested chapter must have a nonempty, unique rendered page: {chapter}")
+        paths.append(page)
+    try:
+        check_rendered_anchor_collisions(book_dir, paths)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    return paths
+
+
 def read_blobs(blob_ids):
     """Read many blobs with one Git process, with no checkout."""
     ids = sorted(set(blob_ids))
@@ -396,14 +449,8 @@ def reusable_chapter_labels(summary, source_files, branch):
     existing = markdown_blobs(branch)
     entries = []
     for prefix, label, suffix in summary_parts(summary):
-        if label is None or not suffix.startswith("]("):
+        if label is None or (path := summary_chapter_path(suffix)) is None:
             continue
-        tokens = MARKDOWN.parseInline("[chapter" + suffix)[0].children or ()
-        href = next((token.attrGet("href") for token in tokens if token.type == "link_open"), "")
-        destination = urlsplit(href)
-        if not destination.path or destination.scheme or destination.netloc or destination.query or destination.fragment:
-            continue
-        path = posixpath.normpath(posixpath.join("src", unquote(destination.path)))
         blob = source_files.get(path)
         if blob and recorded.get(path) == blob and path in existing:
             entries.append((prefix, label, suffix, blob, existing[path]))
@@ -492,7 +539,7 @@ def main() -> None:
     parser.add_argument("action", choices=(
         "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render",
         "verify-publish-revision", "restore-anchors",
-        "localize-welcome-links", "localize-installation",
+        "localize-welcome-links", "localize-installation", "list-rendered-chapters",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
     parser.add_argument("--reference-footers", action="store_true",
@@ -503,6 +550,8 @@ def main() -> None:
     parser.add_argument("--file-list", help="Completed batch for mark")
     parser.add_argument("--extras", help="Comma- or newline-delimited paths to retry")
     parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
+    parser.add_argument("--only-requested", action="store_true", help="Limit the operation to the requested chapters")
+    parser.add_argument("--book-dir", type=Path, default=Path("book"))
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Check that mdBook's first chapter is the landing page")
@@ -513,6 +562,9 @@ def main() -> None:
         parser.error("--detailed is only supported by audit")
     if args.landing and args.action != "verify-navigation":
         parser.error("--landing is only supported by verify-navigation")
+    if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths"}:
+        parser.error("--only-requested requires plan, verify, or check-retry-paths")
+    requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
         print(json.dumps(audit(
@@ -568,15 +620,26 @@ def main() -> None:
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
+    elif args.action == "list-rendered-chapters":
+        chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
+        for page in rendered_chapter_paths(chapters, args.book_dir):
+            print(page.as_posix())
     elif args.action in {"plan", "check-retry-paths"}:
-        requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
+        explicit = requested_chapter_paths(markdown_blobs(args.source_ref), requested) if args.only_requested else None
         if args.action == "check-retry-paths":
-            validate_retry_paths(markdown_blobs(args.source_ref), requested)
+            if explicit is None:
+                validate_retry_paths(markdown_blobs(args.source_ref), requested)
             return
         if not args.output:
             parser.error("plan requires --output")
-        extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
-        paths = pending(args.language, args.source_ref, extras, args.initial_source_ref, requested=requested)
+        if explicit is not None:
+            if args.extras:
+                parser.error("--extras cannot be combined with --only-requested")
+            verify_requested_chapters_in_summary(explicit, args.language)
+            paths = explicit
+        else:
+            extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
+            paths = pending(args.language, args.source_ref, extras, args.initial_source_ref, requested=requested)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
@@ -587,7 +650,15 @@ def main() -> None:
         state, baseline = checkpoint_for_update(args.language, args.initial_source_ref)
         record_translations(args.source_ref, file_list(args.file_list), state, assumed_baseline=baseline)
     else:
-        paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
+        if args.only_requested:
+            source = markdown_blobs(args.source_ref)
+            chapters = requested_chapter_paths(source, requested)
+            selected = {path: source[path] for path in chapters}
+            existing = markdown_blobs(args.language)
+            findings = audit(args.language, selected, existing, english_history(args.source_ref))
+            paths = planned_paths(selected, recorded_sources(args.language) or {}, findings)
+        else:
+            paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
         print(f"{args.language}: no pending translations for {args.source_ref}")

@@ -1243,9 +1243,10 @@ def check_sidebar_script(summary, script, language):
     check_rendered_sidebar(summary, f'<html lang="{language}">{markup}</html>', language)
 
 
-def check_rendered_anchor_collisions(book_dir):
+def check_rendered_anchor_collisions(book_dir, pages=None):
     # The print page intentionally combines IDs from different chapters.
-    for chapter in book_dir.rglob("*.html"):
+    chapters = book_dir.rglob("*.html") if pages is None else (book_dir / page for page in pages)
+    for chapter in chapters:
         if chapter.name == "print.html":
             continue
         markup = chapter.read_text(encoding="utf-8")

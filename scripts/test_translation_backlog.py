@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import translation_backlog as backlog
 import compare_and_fix_refs
+import translator
 
 
 class TranslationBacklogTests(unittest.TestCase):
@@ -114,6 +115,81 @@ class TranslationBacklogTests(unittest.TestCase):
         paths = output.read_text(encoding="utf-8").splitlines()
         self.assertEqual(paths.count("src/old.md"), 1)
         self.assertNotIn("src/removed.md", paths)
+
+    def test_chapter_only_retry_does_not_plan_or_verify_the_unrelated_backlog(self):
+        output = self.root / "pending.txt"
+        scope = ["--language", "af", "--only-requested", "--extra-env", "RETRY_FILES"]
+        for value, error in (("", "requires explicit chapter paths"), (backlog.SUMMARY_PATH, "navigation_only"),
+                             ("src/new.md", "must be linked in the localized sidebar")):
+            with (self.subTest(value=value), patch.dict(os.environ, {"RETRY_FILES": value}),
+                  patch.object(sys, "argv", ["backlog", "plan", *scope, "--output", str(output)])):
+                with self.assertRaisesRegex(SystemExit, error):
+                    backlog.main()
+                self.assertFalse(output.exists())
+        with patch.dict(os.environ, {"RETRY_FILES": "src/old.md"}):
+            with patch.object(sys, "argv", ["backlog", "plan", *scope, "--output", str(output)]):
+                backlog.main()
+            self.assertEqual(output.read_text(), "src/old.md\n")
+            with patch.object(sys, "argv", ["backlog", "verify", *scope]):
+                with self.assertRaisesRegex(SystemExit, "src/old.md"):
+                    backlog.main()
+                self.git("checkout", "af")
+                (self.root / "src/old.md").write_text("Die opgedateerde bladsy.\n")
+                backlog.record_translations("master", ["src/old.md"], {})
+                self.git("add", "src/old.md", str(backlog.STATE_PATH))
+                self.git("commit", "-m", "Record only the requested chapter")
+                backlog.main()
+            self.assertIn("src/new.md", backlog.pending("af", "master", set()))
+
+    def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
+        book = self.root / "book"
+        (book / "guide").mkdir(parents=True)
+        index = book / "guide/index.html"
+        chapter = book / "guide/chapter.html"
+        index.write_text("<main>Guide</main>")
+        chapter.write_text("<main>Chapter</main>")
+        (book / "unrelated.html").write_text(
+            '<h2 id="topic"><span class="translation-source-anchor" id="topic"></span>Topic</h2>'
+        )
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide/chapter.md", "src/guide/README.md"], book),
+                         [Path("guide/chapter.html"), Path("guide/index.html")])
+        with self.assertRaisesRegex(SystemExit, "nonempty, unique rendered page"):
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/index.md"], book)
+        with self.assertRaisesRegex(SystemExit, "duplicates a rendered ID"):
+            backlog.rendered_chapter_paths(["src/unrelated.md"], book)
+        chapter.unlink()
+        with self.assertRaisesRegex(SystemExit, "src/guide/chapter.md"):
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/chapter.md"], book)
+
+    def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
+        self.git("checkout", "af")
+        (self.root / "src/archived.md").write_text("Archived chapter.\n")
+        self.git("add", "src/archived.md")
+        self.git("commit", "-m", "Preserve unrelated chapter")
+        archived = self.git("rev-parse", "HEAD:src/archived.md")
+        self.git("checkout", "master")
+        with tempfile.TemporaryDirectory() as staging:
+            candidate = Path(staging, "src/old.md")
+            candidate.parent.mkdir()
+            candidate.write_text("Die opgedateerde bladsy.\n")
+            unexpected = Path(staging, "other.txt")
+            unexpected.write_text("Unrelated file\n")
+            with (patch.object(translator, "commit_and_push") as publish,
+                  self.assertRaisesRegex(RuntimeError, "outside the retry list")):
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "af", staging, ["src/old.md"], "master", {}, chapters_only=True,
+                )
+            publish.assert_not_called()
+            unexpected.unlink()
+            with patch.object(translator, "commit_and_push") as publish:
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "af", staging, ["src/old.md"], "master", {"src/archived.md": archived}, chapters_only=True,
+                )
+            publish.assert_called_once_with(["src/old.md"], "af")
+        self.assertEqual(self.git("status", "--porcelain").splitlines(),
+                         ["M src/old.md", "?? .translation-source-blobs.json"])
+        sources = json.loads(backlog.STATE_PATH.read_text())["sources"]
+        self.assertEqual(sources, {"src/archived.md": archived, "src/old.md": self.git("rev-parse", "master:src/old.md")})
 
     def test_historical_english_copy_is_pending_despite_checkpoint(self):
         path = self.root / "src/old.md"

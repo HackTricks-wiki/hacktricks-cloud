@@ -358,7 +358,7 @@ def get_unused_files(branch, source_ref=MASTER_BRANCH):
 
 def cp_translation_to_repo_dir_and_check_gh_branch(
     branch, temp_folder, translate_files, source_ref=MASTER_BRANCH, state=None, keep_removed=False,
-    *, assumed_baseline=None, navigation_only=False,
+    *, assumed_baseline=None, navigation_only=False, chapters_only=False,
 ):
     """
     Get the translated files from the temp folder and copy them to the repo directory in the expected branch.
@@ -368,6 +368,12 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
         staged = Path(temp_folder, path)
         if not staged.is_file():
             raise RuntimeError(f"Selected {path} is missing from the staged translation")
+
+    if chapters_only:
+        staged_files = {path.relative_to(temp_folder).as_posix() for path in Path(temp_folder).rglob("*")
+                        if path.is_file()}
+        if staged_files != set(translate_files):
+            raise RuntimeError("Chapter-only translation staged a file outside the retry list")
 
     staged_summary = Path(temp_folder, SUMMARY_PATH)
     if SUMMARY_PATH in translate_files:
@@ -382,12 +388,14 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     branch_exists = subprocess.run(['git', 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch])
     # If branch doesn't exist, create it
     if branch_exists.returncode != 0:
+        if chapters_only:
+            raise RuntimeError("Chapter-only translation requires an existing language branch")
         subprocess.run(['git', 'checkout', '-b', branch], check=True)
     else:
         subprocess.run(['git', 'checkout', branch], check=True)
 
     # Get files to delete
-    files_to_delete = () if keep_removed else get_unused_files(branch, source_ref)
+    files_to_delete = () if keep_removed or chapters_only else get_unused_files(branch, source_ref)
 
     # Delete files
     for file in files_to_delete:
@@ -413,7 +421,7 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     if state is not None:
         record_translations(
             source_ref, translate_files, state,
-            assumed_baseline=assumed_baseline, retain_removed=navigation_only,
+            assumed_baseline=assumed_baseline, retain_removed=navigation_only or chapters_only,
         )
     if translate_files or state is not None:
         commit_and_push(translate_files, branch)
@@ -873,6 +881,7 @@ if __name__ == "__main__":
     parser.add_argument('--source-ref', default=MASTER_BRANCH, help='English source commit checked out for this batch.')
     parser.add_argument('--initial-source-ref', help='English baseline for legacy language branches.')
     parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
+    parser.add_argument('--chapters-only', action='store_true', help='Update only the selected chapters and translation checkpoint.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
     parser.add_argument('--record-source', action='store_true', help='Commit translation coverage with the translated pages.')
     parser.add_argument('--file-list', help='Newline-delimited file of pages to translate.')
@@ -939,6 +948,8 @@ if __name__ == "__main__":
             proposed = resource.read()
         if not same_summary_targets(committed, proposed):
             raise SystemExit("Navigation-only translation requires the same published links and landing page")
+    if args.chapters_only and (not args.record_source or not translate_files or SUMMARY_PATH in translate_files):
+        parser.error("--chapters-only requires --record-source and explicit chapter files")
 
     with tempfile.TemporaryDirectory() as dest_folder:
         if translate_files:
@@ -975,11 +986,11 @@ if __name__ == "__main__":
                 with open(target, "w", encoding="utf-8", newline="") as output:
                     output.write(translated)
 
-        if not args.navigation_only:
+        if not (args.navigation_only or args.chapters_only):
             copy_files(source_folder, dest_folder)
             copy_dirs(source_folder, dest_folder, ["theme/", "src/images/"])
         cp_translation_to_repo_dir_and_check_gh_branch(
             args.branch, dest_folder, translate_files, args.source_ref, state,
             keep_removed=args.keep_removed or args.navigation_only,
-            assumed_baseline=assumed_baseline, navigation_only=args.navigation_only,
+            assumed_baseline=assumed_baseline, navigation_only=args.navigation_only, chapters_only=args.chapters_only,
         )
