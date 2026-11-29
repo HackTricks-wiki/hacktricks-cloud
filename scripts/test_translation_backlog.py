@@ -630,6 +630,32 @@ class TranslationBacklogTests(unittest.TestCase):
         (self.root / "print.html").write_text(markup)
         backlog.check_rendered_anchor_collisions(self.root)
 
+    def test_scoped_publish_requires_existing_chapter_bookmarks(self):
+        page = Path("guide.html")
+        (self.root / page).write_text('<main><h2 id="beispiel">Beispiel</h2></main>')
+
+        def get_object(args, **_kwargs):
+            self.assertEqual(args[2:7], ["get-object", "--bucket", "fixture", "--key", "de/guide.html"])
+            Path(args[-1]).write_text('<nav id="old-menu"></nav><main><h2 id="example">Example</h2></main>')
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(backlog.subprocess, "run", side_effect=get_object):
+            with self.assertRaisesRegex(SystemExit, "removed published bookmarks: example"):
+                backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+            (self.root / page).write_text(
+                '<main><h2 id="beispiel"><span class="translation-source-anchor" id="example"></span>Beispiel</h2></main>',
+            )
+            backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+
+    def test_scoped_publish_distinguishes_new_chapters_from_storage_errors(self):
+        pages = [Path("new.html")]
+        with patch.object(backlog.subprocess, "run") as read:
+            read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (NoSuchKey)")
+            backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
+            read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (AccessDenied)")
+            with self.assertRaisesRegex(SystemExit, "de/new.html: could not read the published chapter"):
+                backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
+
     def test_sidebar_script_rejects_stale_embedded_labels(self):
         localized = "# Summary\n\n# Bienvenue !\n\n- [À propos de l'auteur](author.md)\n"
         markup = (

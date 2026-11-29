@@ -666,7 +666,7 @@ jobs:
         run: |
           set -euo pipefail
           python /tmp/translation_backlog.py list-rendered-chapters --language "$BRANCH" \
-            --source-ref "$SOURCE_REF" --extra-env INPUT_FILES > /tmp/requested-html.txt
+            --source-ref "$SOURCE_REF" --extra-env INPUT_FILES --published-bucket hacktricks-cloud > /tmp/requested-html.txt
           python /tmp/translation_backlog.py verify-publish-revision --language "$BRANCH"
           paths=()
           incomplete=0

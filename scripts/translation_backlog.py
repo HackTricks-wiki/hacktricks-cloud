@@ -15,6 +15,7 @@ import subprocess
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
 from translation_matrix import MENU_LABELS
@@ -23,7 +24,7 @@ from translation_quality import (
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, spanish_prose_locations, suspected_spanish_blocks,
-    translation_request_locations,
+    rendered_chapter_bookmarks, translation_request_locations,
 )
 
 INSTALLATION_COMMENTS = {
@@ -313,6 +314,28 @@ def rendered_chapter_paths(chapters, book_dir):
     return paths
 
 
+def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
+    """Before uploading any chapter, require its published bookmarks to survive."""
+    with TemporaryDirectory() as directory:
+        published = Path(directory) / "published.html"
+        for page in pages:
+            key = f"{language}/{page.as_posix()}"
+            result = subprocess.run([
+                "aws", "s3api", "get-object", "--bucket", bucket, "--key", key, str(published),
+            ], capture_output=True, text=True)
+            if result.returncode:
+                if "(NoSuchKey)" in result.stderr:
+                    continue
+                raise SystemExit(f"{key}: could not read the published chapter: {result.stderr.strip()}")
+            try:
+                before = rendered_chapter_bookmarks(published.read_text(encoding="utf-8"))
+                after = rendered_chapter_bookmarks((book_dir / page).read_text(encoding="utf-8"))
+            except ValueError as exc:
+                raise SystemExit(f"{key}: {exc}") from exc
+            if missing := before - after:
+                raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+
+
 def read_blobs(blob_ids):
     """Read many blobs with one Git process, with no checkout."""
     ids = sorted(set(blob_ids))
@@ -588,6 +611,7 @@ def main() -> None:
     parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
     parser.add_argument("--only-requested", action="store_true", help="Limit the operation to the requested chapters")
     parser.add_argument("--book-dir", type=Path, default=Path("book"))
+    parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Check that mdBook's first chapter is the landing page")
@@ -658,7 +682,10 @@ def main() -> None:
         print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
     elif args.action == "list-rendered-chapters":
         chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
-        for page in rendered_chapter_paths(chapters, args.book_dir):
+        pages = rendered_chapter_paths(chapters, args.book_dir)
+        if args.published_bucket:
+            check_published_chapter_bookmarks(args.book_dir, pages, args.published_bucket, args.language)
+        for page in pages:
             print(page.as_posix())
     elif args.action in {"plan", "check-retry-paths"}:
         explicit = requested_chapter_paths(markdown_blobs(args.source_ref), requested) if args.only_requested else None

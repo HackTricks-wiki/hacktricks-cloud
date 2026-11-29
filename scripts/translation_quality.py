@@ -1372,6 +1372,17 @@ def check_rendered_anchor_collisions(book_dir, pages=None):
             raise ValueError(f"Generated source bookmark duplicates a rendered ID in {chapter.relative_to(book_dir)}")
 
 
+def rendered_chapter_bookmarks(markup):
+    """Extract addressable bookmarks from the chapter, excluding theme controls."""
+    main = re.search(r"<main\b[^>]*>(.*?)</main\s*>", markup, re.I | re.S)
+    if not main:
+        raise ValueError("Rendered chapter has no main content")
+    html = ChapterHTML()
+    html.feed(main[1])
+    html.close()
+    return {ident for _, kind, ident in html.targets if kind in {"id", "name", "translation alias"} and ident}
+
+
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
 SETEXT_HEADING_INDENT = re.compile(r"^ {0,3}")
 HEADING_LINK_TAGS = re.compile(
