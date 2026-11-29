@@ -786,6 +786,20 @@ class TranslationBatchTests(unittest.TestCase):
                     markdown_problems(original, localized.replace(old, new)),
                 )
 
+    def test_markdown_rejects_emptying_link_labels_while_preserving_targets(self):
+        source = (
+            "Consult the [library guide](guide.md \"Read the guide\") at the desk.\n\n"
+            "[](#optional-anchor)\n\n"
+            "[![Library icon](library.svg)](guide.md) and [`catalog`](catalog.md).\n"
+        )
+        localized = source.replace("library guide", "guide de la bibliothèque").replace("Library icon", "Icône")
+        self.assertEqual(markdown_problems(source, localized), [])
+        for replacement in ("", "&nbsp;", "<!-- empty -->", "<br>"):
+            with self.subTest(replacement=replacement):
+                broken = localized.replace("guide de la bibliothèque", replacement)
+                self.assertEqual(markdown_problems(source, broken), ["emptied Markdown link labels"])
+                self.assertEqual(missing_markdown_blocks(source, broken), {"emptied_links": 1})
+
     def test_markdown_rejects_emptying_a_heading_while_preserving_its_bookmark(self):
         source = (
             "## Opening hours {#opening-hours}\n\n"

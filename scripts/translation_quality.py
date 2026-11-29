@@ -498,6 +498,7 @@ class MarkdownInventory(NamedTuple):
     nested_blocks: tuple[tuple[str, str | None], ...]
     callouts: tuple[tuple[int, str], ...]
     targets: Counter
+    empty_links: Counter
     literals: Counter
     inline_positions: tuple[tuple[int, str, str], ...]
     inline_formatting: Counter
@@ -573,6 +574,7 @@ def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
     env = {}
     blocks, targets, literals = Counter(), Counter(), Counter()
+    empty_links = Counter()
     table_cells = []
     heading_levels = []
     heading_labels = []
@@ -680,13 +682,16 @@ def markdown_inventory(text):
                 href = inline.attrGet("href")
                 targets[("link", href)] += 1
                 inline_positions.append((inline_block, "link", href))
+                label_parts = list(takewhile(
+                    lambda part: part.type != "link_close", inline_tokens[position + 1:],
+                ))
+                if not visible_inline_content(label_parts):
+                    empty_links[href] += 1
                 if (inline.attrGet("title") or "").strip():
                     reader_labels[("Markdown link", href, "title")].append(inline.attrGet("title"))
                 if href in WELCOME_LINK_LABELS:
                     label = "".join(
-                        part.content for part in takewhile(
-                            lambda part: part.type != "link_close", inline_tokens[position + 1:],
-                        ) if part.type in {"text", "code_inline"}
+                        part.content for part in label_parts if part.type in {"text", "code_inline"}
                     )
                     if " ".join(label.casefold().split()) in WELCOME_LINK_LABELS[href]:
                         reader_labels[("Markdown link", href, "link_label")].append(label)
@@ -712,7 +717,7 @@ def markdown_inventory(text):
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings),
-        tuple(nested_blocks), tuple(callouts), targets, literals,
+        tuple(nested_blocks), tuple(callouts), targets, empty_links, literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
@@ -737,6 +742,13 @@ def emptied_headings(original, localized):
     return sum(before and not after for before, after in zip(original.populated_headings, localized.populated_headings))
 
 
+def emptied_links(original, localized):
+    return sum(
+        count for href, count in (localized.empty_links - original.empty_links).items()
+        if original.targets[("link", href)] == localized.targets[("link", href)]
+    )
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -748,6 +760,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("emptied Markdown table cells")
     if emptied_headings(original, localized):
         problems.append("emptied Markdown headings")
+    if emptied_links(original, localized):
+        problems.append("emptied Markdown link labels")
     if original.heading_levels != localized.heading_levels:
         problems.append("changed Markdown heading order or nesting")
     if original.nested_blocks != localized.nested_blocks:
@@ -889,6 +903,8 @@ def missing_markdown_blocks(source, translated):
         missing["emptied_table_cells"] = emptied
     if emptied := emptied_headings(original, localized):
         missing["emptied_headings"] = emptied
+    if emptied := emptied_links(original, localized):
+        missing["emptied_links"] = emptied
     return missing
 
 
