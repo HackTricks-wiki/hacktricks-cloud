@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import translation_backlog as backlog
+import compare_and_fix_refs
+import translator
 
 
 class TranslationBacklogTests(unittest.TestCase):
@@ -26,7 +28,7 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("config", "user.email", "test@example.com")
         (self.root / "src").mkdir()
         (self.root / "src" / "old.md").write_text("English v1\n")
-        (self.root / "src" / "SUMMARY.md").write_text("# Summary\n")
+        (self.root / "src" / "SUMMARY.md").write_text("# Summary\n\n# Welcome!\n\n- [About the author](old.md)\n")
         self.git("add", "src")
         self.git("commit", "-m", "baseline")
         self.baseline = self.git("rev-parse", "HEAD")
@@ -46,15 +48,18 @@ class TranslationBacklogTests(unittest.TestCase):
     def test_changed_and_added_pages_resume_from_recorded_blobs(self):
         self.assertEqual(
             backlog.pending("af", "master", set()),
-            ["src/new.md", "src/old.md"],
+            ["src/new.md", "src/old.md", backlog.SUMMARY_PATH],
         )
         self.git("checkout", "af")
         (self.root / "src" / "new.md").write_text("Nuwe bladsy\n")
         (self.root / "src" / "old.md").write_text("Afrikaans v2\n")
+        (self.root / backlog.SUMMARY_PATH).write_text(
+            "# Summary\n\n# Welkom!\n\n- [Oor die skrywer](old.md)\n"
+        )
         self.git("add", "src")
         self.git("commit", "-m", "translate batch")
         batch = self.root / "batch.txt"
-        batch.write_text("src/new.md\nsrc/old.md\n")
+        batch.write_text("src/new.md\nsrc/old.md\nsrc/SUMMARY.md\n")
         with patch.object(sys, "argv", ["translation_backlog.py", "mark", "--language", "af", "--file-list", str(batch)]):
             backlog.main()
         state = json.loads(backlog.STATE_PATH.read_text())
@@ -63,6 +68,839 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "record source blobs")
         self.assertEqual(backlog.pending("af", "master", set()), [])
         self.assertEqual(backlog.pending("af", "master", {"src/old.md"}), ["src/old.md"])
+
+    def test_publish_revision_detects_a_remote_update_after_build(self):
+        remote = self.root / "remote.git"
+        self.git("init", "--bare", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "origin", "af")
+        self.git("checkout", "af")
+        built = self.git("rev-parse", "HEAD")
+        with patch.object(sys, "argv", ["backlog", "verify-publish-revision", "--language", "af"]):
+            backlog.main()
+            self.git("--git-dir", str(remote), "update-ref", "refs/heads/af", self.baseline)
+            self.assertEqual(self.git("rev-parse", "origin/af"), built)
+            with self.assertRaisesRegex(SystemExit, "language branch changed after checkout"):
+                backlog.main()
+            self.assertEqual(self.git("rev-parse", "HEAD"), built)
+
+    def test_cyrillic_prose_locations_exclude_known_names_code_and_quotes(self):
+        source = "The project is named библиотека. Read the library guide before starting.\n"
+        chinese = (
+            "这个项目名为 библиотека，启动前请先阅读指南。\n\n"
+            "开始之前请先完成 подготовка\n然后按照图书馆指南操作。\n\n"
+            "这段文字保留示例中的标识符 `подготовка`。\n\n"
+            "> 引用文字中的 подготовка 无须翻译。\n\n"
+            "```text\n这里的 подготовка 来自参考示例。\n```\n"
+        )
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [{"line": 3, "end_line": 4}])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "uk"), [])
+
+    def test_reviewed_chapter_cannot_publish_unfamiliar_cyrillic_prose(self):
+        self.git("checkout", "-b", "zh", "master")
+        chapter = Path("src/old.md")
+        chapter.write_text("开始前请完成 подготовка，然后按图书馆指南操作。\n", encoding="utf-8")
+        backlog.record_translations("master", [str(chapter)], {})
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Stage a reviewed Chinese chapter")
+        with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
+            backlog.verify_requested_translations("zh", "master", {str(chapter)})
+
+    def test_detailed_audit_resolves_local_images_against_the_language_commit(self):
+        self.git("checkout", "-b", "fr")
+        self.git("checkout", "master")
+        source_page = Path("src/new.md")
+        source_page.write_text("New English page.\n\n![Map](images/map.png)\n", encoding="utf-8")
+        Path("src/images").mkdir()
+        image = Path("src/images/map.png")
+        image.write_bytes(b"committed image")
+        self.git("add", "src")
+        self.git("commit", "-m", "Add the English image")
+        self.git("checkout", "fr")
+        source_page.write_text("Nouvelle page.\n\n![Carte](/images/map.png?size=2#view)\n", encoding="utf-8")
+        self.git("add", str(source_page))
+        self.git("commit", "-m", "Localize the page")
+        Path("src/images").mkdir(exist_ok=True)
+        image.write_bytes(b"untracked local image")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        report = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(report["missing_local_images"], {"src/new.md": ["images/map.png"]})
+
+        self.git("add", str(image))
+        self.git("commit", "-m", "Add the image to the localized branch")
+        report = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(report["missing_local_images"], {})
+
+    def test_reference_report_schedules_mismatches_without_writing_markdown(self):
+        chapter = self.root / "src" / "old.md"
+        content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"
+        chapter.write_bytes(content)
+        refs = self.root / "refs.json"
+        refs.write_text(json.dumps({"old.md": ["new-guide.md"], "new.md": []}), encoding="utf-8")
+        report = self.root / "ref-mismatches.txt"
+        with (patch.object(compare_and_fix_refs, "REFS_JSON", refs),
+              patch.object(sys, "argv", ["compare_and_fix_refs", "--report-only", "--files-unmatched-paths", str(report)])):
+            compare_and_fix_refs.main()
+        self.assertEqual(chapter.read_bytes(), content)
+        self.assertEqual(report.read_text(encoding="utf-8"), "src/old.md\n")
+
+    def test_manual_retry_paths_are_checked_against_the_pinned_source(self):
+        output = self.root / "pending.txt"
+        discovered = self.root / "ref-mismatches.txt"
+        discovered.write_text("src/removed.md,src/old.md\n", encoding="utf-8")
+        arguments = ["--language", "af", "--source-ref", self.baseline, "--extra-env", "RETRY_FILES"]
+        for action, options in (("check-retry-paths", []), ("plan", ["--output", str(output)])):
+            with (self.subTest(action=action), patch.object(sys, "argv", ["backlog", action, *arguments, *options]),
+                  patch.dict(os.environ, {"RETRY_FILES": " src/old.md, src/new.md\n"})):
+                with self.assertRaisesRegex(SystemExit, "pinned English source: src/new.md"):
+                    backlog.main()
+                self.assertFalse(output.exists())
+        with (patch.object(sys, "argv", ["backlog", "plan", *arguments, "--output", str(output),
+                                        "--extras", str(discovered)]),
+              patch.dict(os.environ, {"RETRY_FILES": "src/old.md,\nsrc/old.md"})):
+            backlog.main()
+        paths = output.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(paths.count("src/old.md"), 1)
+        self.assertNotIn("src/removed.md", paths)
+
+    def test_chapter_only_retry_does_not_plan_or_verify_the_unrelated_backlog(self):
+        output = self.root / "pending.txt"
+        scope = ["--language", "af", "--only-requested", "--extra-env", "RETRY_FILES"]
+        for value, error in (("", "requires explicit chapter paths"), (backlog.SUMMARY_PATH, "navigation_only"),
+                             ("src/new.md", "must be linked in the localized sidebar")):
+            with (self.subTest(value=value), patch.dict(os.environ, {"RETRY_FILES": value}),
+                  patch.object(sys, "argv", ["backlog", "plan", *scope, "--output", str(output)])):
+                with self.assertRaisesRegex(SystemExit, error):
+                    backlog.main()
+                self.assertFalse(output.exists())
+        with patch.dict(os.environ, {"RETRY_FILES": "src/old.md"}):
+            with patch.object(sys, "argv", ["backlog", "plan", *scope, "--output", str(output)]):
+                backlog.main()
+            self.assertEqual(output.read_text(), "src/old.md\n")
+            with patch.object(sys, "argv", ["backlog", "verify", *scope]):
+                with self.assertRaisesRegex(SystemExit, "src/old.md"):
+                    backlog.main()
+                self.git("checkout", "af")
+                (self.root / "src/old.md").write_text("Die opgedateerde bladsy.\n")
+                backlog.record_translations("master", ["src/old.md"], {})
+                self.git("add", "src/old.md", str(backlog.STATE_PATH))
+                self.git("commit", "-m", "Record only the requested chapter")
+                backlog.main()
+                (self.root / "src/old.md").write_text("Die [opgedateerde bladsy](other.md).\n")
+                self.git("commit", "-am", "Corrupt a committed translation without changing its checkpoint")
+                with self.assertRaisesRegex(SystemExit, "failed chapter validation: changed link"):
+                    backlog.main()
+            self.assertIn("src/new.md", backlog.pending("af", "master", set()))
+
+    def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
+        book = self.root / "book"
+        (book / "guide").mkdir(parents=True)
+        (self.root / "src/guide").mkdir()
+        (self.root / "src/guide/README.md").write_text("Guide\n")
+        (self.root / "src/guide/chapter.md").write_text("Chapter\n")
+        index = book / "guide/index.html"
+        chapter = book / "guide/chapter.html"
+        index.write_text('<html lang="af"><main>Guide</main></html>')
+        chapter.write_text('<html lang="af"><main>Chapter</main></html>')
+        (book / "unrelated.html").write_text(
+            '<h2 id="topic"><span class="translation-source-anchor" id="topic"></span>Topic</h2>'
+        )
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide/chapter.md", "src/guide/README.md"], book, "af"),
+                         [Path("guide/chapter.html"), Path("guide/index.html")])
+        with self.assertRaisesRegex(SystemExit, "nonempty, unique rendered page"):
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/index.md"], book, "af")
+        with self.assertRaisesRegex(SystemExit, "duplicates a rendered ID"):
+            backlog.rendered_chapter_paths(["src/unrelated.md"], book, "af")
+        chapter.unlink()
+        with self.assertRaisesRegex(SystemExit, "src/guide/chapter.md"):
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/chapter.md"], book, "af")
+
+    def test_requested_chapter_render_rejects_redirects_empty_pages_and_wrong_language(self):
+        book = self.root / "book"
+        book.mkdir()
+        chapter = book / "guide.html"
+        (self.root / "src/guide.md").write_text("![Map](map.png)\n")
+        for page, error in (
+            ('<html lang="pt"><meta http-equiv="refresh" content="0; url=other.html"></html>', "no main content"),
+            ('<html lang="pt"><main> </main></html>', "no main content"),
+            ('<html lang="en"><main>Guide</main></html>', "expected rendered chapter language pt"),
+        ):
+            with self.subTest(page=page):
+                chapter.write_text(page)
+                with self.assertRaisesRegex(SystemExit, error):
+                    backlog.rendered_chapter_paths(["src/guide.md"], book, "pt")
+        chapter.write_text('<html lang="pt-BR"><main><img src="map.png"></main></html>')
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
+
+    def test_requested_render_rejects_a_different_chapter_in_the_correct_language(self):
+        book = self.root / "book"
+        book.mkdir()
+        path = book / "guide.html"
+        (self.root / "src/guide.md").write_text('# <span class="translation-source-anchor" id="guide"></span>Guia de **leitura** &amp; notas\n')
+        path.write_text('<html lang="pt"><main><h1>Acervo da biblioteca</h1></main></html>')
+        with self.assertRaisesRegex(SystemExit, "rendered heading does not match src/guide.md"):
+            backlog.rendered_chapter_paths(["src/guide.md"], book, "pt")
+        path.write_text('<html lang="pt"><main><h1><a href="#acervo">Guia de <strong>leitura</strong> &amp; notas</a></h1></main></html>')
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
+
+    def test_requested_render_rejects_changed_or_missing_literal_code_examples(self):
+        book = self.root / "book"
+        book.mkdir()
+        path = book / "guide.html"
+        chapter = "src/guide.md"
+        sample = "settings:\n  label: A & B\n"
+        fence = f"```yaml\n{sample}```\n"
+        Path(chapter).write_text("# Guide\n\n" + fence + "\n" + fence, encoding="utf-8")
+        example = '<pre><code class="language-yaml">settings:\n  label: A &amp; B\n</code></pre>'
+        for content in (example, 2 * example.replace("  label", "label"),
+                        2 * example.replace("<pre>", "<div>").replace("</pre>", "</div>")):
+            path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{content}</main></html>', encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "fenced code examples are missing or changed"):
+                backlog.rendered_chapter_paths([chapter], book, "fr")
+        path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{example * 2}</main></html>', encoding="utf-8")
+        self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guide.html")])
+
+    def test_requested_render_requires_local_images_and_their_built_files(self):
+        book = self.root / "book"
+        (book / "guides").mkdir(parents=True)
+        (book / "images").mkdir()
+        Path("src/guides").mkdir()
+        chapter = "src/guides/guide.md"
+        filename = f"diagram {'detail ' * 16}(1).png"
+        Path(chapter).write_text(
+            f"# Guide\n\n![Bibliothèque](<../images/{filename}>)\n\n"
+            '<img src="/images/map.png" alt="Carte">\n\n'
+            '![Example](https://example.org/image.png)\n',
+            encoding="utf-8",
+        )
+        page = book / "guides/guide.html"
+        diagram = f'<img src="../images/{filename.replace(" ", "%20")}" alt="Bibliothèque">'
+        correct = f'<html lang="fr"><main><h1>Guide</h1>{diagram}<img src="/images/map.png"></main></html>'
+        page.write_text(correct.replace("%20(1)", "%20(2)"), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "local image references are missing or changed"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
+        page.write_text(correct, encoding="utf-8")
+        (book / "images" / "map.png").write_bytes(b"map fixture")
+        with self.assertRaisesRegex(SystemExit, "local images are missing from the rendered book"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
+        (book / "images" / filename).write_bytes(b"diagram fixture")
+        self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guides/guide.html")])
+
+        oversized_name = "diagram-" + "a" * 256 + ".png"
+        source = Path(chapter).read_text(encoding="utf-8").replace(filename, oversized_name)
+        Path(chapter).write_text(source, encoding="utf-8")
+        page.write_text(correct.replace(filename.replace(" ", "%20"), oversized_name), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "local images are missing from the rendered book"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
+    def test_requested_render_accepts_typographic_apostrophes_in_a_heading(self):
+        book = self.root / "book"
+        book.mkdir()
+        (self.root / "src/guide.md").write_text("# Guide d'apprentissage\n", encoding="utf-8")
+        (book / "guide.html").write_text(
+            '<html lang="fr"><main><h1>Guide d&rsquo;apprentissage</h1></main></html>', encoding="utf-8",
+        )
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "fr"), [Path("guide.html")])
+
+    def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
+        self.git("checkout", "af")
+        (self.root / "src/archived.md").write_text("Archived chapter.\n")
+        self.git("add", "src/archived.md")
+        self.git("commit", "-m", "Preserve unrelated chapter")
+        archived = self.git("rev-parse", "HEAD:src/archived.md")
+        self.git("checkout", "master")
+        with tempfile.TemporaryDirectory() as staging:
+            candidate = Path(staging, "src/old.md")
+            candidate.parent.mkdir()
+            candidate.write_text("Die opgedateerde bladsy.\n")
+            unexpected = Path(staging, "other.txt")
+            unexpected.write_text("Unrelated file\n")
+            with (patch.object(translator, "commit_and_push") as publish,
+                  self.assertRaisesRegex(RuntimeError, "outside the retry list")):
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "af", staging, ["src/old.md"], "master", {}, chapters_only=True,
+                )
+            publish.assert_not_called()
+            unexpected.unlink()
+            with patch.object(translator, "commit_and_push") as publish:
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "af", staging, ["src/old.md"], "master", {"src/archived.md": archived}, chapters_only=True,
+                )
+            publish.assert_called_once_with(["src/old.md"], "af")
+        self.assertEqual(self.git("status", "--porcelain").splitlines(),
+                         ["M src/old.md", "?? .translation-source-blobs.json"])
+        sources = json.loads(backlog.STATE_PATH.read_text())["sources"]
+        self.assertEqual(sources, {"src/archived.md": archived, "src/old.md": self.git("rev-parse", "master:src/old.md")})
+
+    def test_historical_english_copy_is_pending_despite_checkpoint(self):
+        path = self.root / "src/old.md"
+        english = "This is the original text and it should be translated before publication.\n"
+        path.write_text(english)
+        self.git("commit", "-am", "Add English prose")
+        path.write_text("Here is a new version with different wording for the reader to review.\n")
+        self.git("commit", "-am", "Revise English prose")
+        self.git("checkout", "af")
+        path.write_text(english)
+        self.git("commit", "-am", "Accidentally copy original English")
+        backlog.record_translations("master", ["src/old.md"], {})
+        self.git("add", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record incorrect checkpoint")
+
+        report = backlog.audit("af", backlog.markdown_blobs("master"), backlog.markdown_blobs("af"),
+                               backlog.english_history("master"))
+        self.assertEqual(report["untranslated"], [backlog.SUMMARY_PATH, "src/old.md"])
+        self.assertIn("src/old.md", backlog.pending("af", "master", set()))
+
+    def test_sidebar_gate_checks_the_working_copy_before_building(self):
+        summary = Path(backlog.SUMMARY_PATH)
+        english = summary.read_text(encoding="utf-8")
+        localized = "# Summary\n\n# Welkom!\n\n- [Oor die skrywer](old.md)\n"
+        argv = ["translation_backlog.py", "verify-navigation", "--language", "af", "--source-ref", self.baseline]
+        with patch.object(sys, "argv", argv):
+            summary.write_text(localized, encoding="utf-8")
+            backlog.main()
+            summary.write_text(english, encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "sidebar check \\(untranslated\\)"):
+                backlog.main()
+            summary.write_text(localized.replace("old.md", "new.md"), encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "sidebar check \\(navigation_structure\\)"):
+                backlog.main()
+
+    def test_landing_gate_requires_the_landing_page_as_the_first_chapter(self):
+        summary = Path(backlog.SUMMARY_PATH)
+        english = summary.read_text(encoding="utf-8")
+        localized = "# Summary\n\n# Welkom!\n\n- [Oor die skrywer](old.md)\n"
+        argv = ["translation_backlog.py", "verify-navigation", "--language", "af", "--landing"]
+        with patch.object(sys, "argv", argv):
+            summary.write_text(localized, encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "landing page must be the first chapter"):
+                backlog.main()
+            summary.write_text(english.replace("old.md", "README.md"), encoding="utf-8")
+            self.git("commit", "-am", "Use the README as the first chapter")
+            summary.write_text(localized.replace("old.md", "README.md"), encoding="utf-8")
+            backlog.main()
+
+    def test_detailed_audit_flags_paraphrased_english_without_scheduling_a_rewrite(self):
+        page = self.root / "src/old.md"
+        english = (
+            "The reading room staff can help you after you arrive at the library. "
+            "Before you leave, ask whether any of the books can be borrowed and where "
+            "the return box is located for the end of the day."
+        )
+        paraphrase = (
+            "When you enter the library, there will be someone at the desk who can answer "
+            "your questions. If you want to take a book with you, check which books may be "
+            "borrowed and how they should be returned to the building."
+        )
+        french = (
+            "La bibliothèque municipale accueille les visiteurs du lundi au samedi. "
+            "Les personnes qui souhaitent consulter des ouvrages peuvent réserver une place "
+            "dans la salle de lecture auprès du personnel de l’accueil."
+        )
+        page.write_text(english, encoding="utf-8")
+        self.git("commit", "-am", "Write the source guide")
+        self.git("checkout", "-b", "fr")
+        french_context = (french + "\n\n") * 9
+        page.write_text(
+            f"{french_context}{paraphrase}\n\n"
+            f"> {paraphrase}\n\n```text\n{paraphrase}\n```\n\n{french_context}",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Add guide translation")
+        source = backlog.markdown_blobs("master")
+        localized = backlog.markdown_blobs("fr")
+        history = backlog.english_history("master")
+        basic = backlog.audit("fr", source, localized, history)
+        report = backlog.audit("fr", source, localized, history, detailed=True)
+        self.assertNotIn("english_prose_review", basic)
+        self.assertNotIn("src/old.md", report["partly_untranslated"])
+        self.assertEqual(report["english_prose_review"], {"src/old.md": 1})
+
+    def test_detailed_audit_reports_a_single_spanish_passage_for_review(self):
+        path = "src/old.md"
+        chapter = Path(path)
+        chapter.write_text(
+            "The library opens at noon.\n\nReaders can consult the collection with a library card. "
+            "They can also ask for more information at the front desk.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English guide")
+        source_ref = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "fr")
+        chapter.write_text(
+            "La bibliothèque ouvre à midi.\n\nLa biblioteca ofrece una colección que los lectores pueden consultar "
+            "con una tarjeta.\nTambién pueden pedir más información cuando visiten el mostrador de la entrada.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Localize the guide with one Spanish paragraph")
+        report = backlog.audit(
+            "fr", backlog.markdown_blobs(source_ref), backlog.markdown_blobs("fr"),
+            backlog.english_history(source_ref), detailed=True,
+        )
+        self.assertEqual(report["spanish_prose_review"], {path: 1})
+        self.assertEqual(report["spanish_prose_locations"], {path: [{"line": 3, "end_line": 4}]})
+        self.assertNotIn(path, report["wrong_language"])
+        self.assertNotIn(path, backlog.pending("fr", source_ref, set(), source_ref))
+
+    def test_detailed_audit_distinguishes_footer_spacing_from_missing_paragraphs(self):
+        intro = "Use the form to request a copy.\n\nKeep the receipt for your records.\n\n"
+        french_intro = "Utilisez le formulaire pour demander une copie.\n\nConservez le reçu.\n\n"
+        reference = "## References\n\n- [1] [Guide](https://example.org/guide)\n"
+        footer = "{{#include ../banners/hacktricks-training.md}}\n"
+        sources = ("src/old.md", "src/new.md")
+        for path in sources:
+            Path(path).write_text(intro + reference + "\n" + footer, encoding="utf-8")
+        self.git("commit", "-am", "Write source pages with their own reference footer")
+        self.git("checkout", "-b", "fr")
+        Path(sources[0]).write_text(french_intro + reference + footer, encoding="utf-8")
+        Path(sources[1]).write_text(french_intro.split("\n\n")[0] + "\n\n" + reference + footer, encoding="utf-8")
+        self.git("commit", "-am", "Translate pages without the footer separator")
+        report = backlog.audit(
+            "fr", backlog.markdown_blobs("master"), backlog.markdown_blobs("fr"),
+            backlog.english_history("master"), detailed=True,
+        )
+        self.assertEqual(report["reference_footer_spacing"], sorted(sources))
+        self.assertNotIn(sources[0], report["structural_review"])
+        self.assertIn("missing Markdown sections, paragraphs, list entries, or table cells",
+                      report["structural_review"][sources[1]])
+        self.assertEqual(report["missing_block_details"], {
+            sources[1]: {
+                "comparison_source": "current_english",
+                "source_blob": backlog.markdown_blobs("master")[sources[1]],
+                "missing": {"paragraphs": 1},
+            },
+        })
+        self.assertNotIn("\n\n" + footer, Path(sources[0]).read_text(encoding="utf-8"))
+
+    def test_footer_normalization_preserves_line_endings_and_ignores_code(self):
+        ref = "- [1] [Guide](https://example.org/guide)\r\n"
+        footer = "{{#include ../banners/hacktricks-training.md}}\r\n"
+        source = ref + "\r\n" + footer
+        localized = ref + footer
+        self.assertEqual(backlog.normalize_reference_footer(source, localized), source)
+        code = "```markdown\r\n" + localized
+        self.assertEqual(backlog.normalize_reference_footer(source, code), code)
+        other = localized.replace("banners/hacktricks-training.md", "banners/other.md")
+        self.assertEqual(backlog.normalize_reference_footer(source, other), other)
+
+    def test_detailed_audit_reports_lost_table_cell_content(self):
+        page = "src/old.md"
+        path = self.root / page
+        path.write_text(
+            "| Room | Availability |\n| --- | --- |\n| Reading room | Open |\n| Archive | |\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Document the reading room schedule")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        self.git("checkout", "-b", "fr")
+        path.write_text(
+            "| Salle | Disponibilité |\n| --- | --- |\n| Salle de lecture | |\n| Archives | |\n",
+            encoding="utf-8",
+        )
+        backlog.record_translations("master", [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record a translation that omitted one table entry")
+
+        result = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(result["structural_review"][page], ["emptied Markdown table cells"])
+        self.assertEqual(result["missing_block_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": source[page],
+            "missing": {"emptied_table_cells": 1},
+        })
+
+    def test_detailed_audit_checks_structure_against_recorded_source(self):
+        path = self.root / "src/old.md"
+        path.write_text("Read [the guide](guide.md).\n\n## Checklist\n\n- Date\n")
+        self.git("commit", "-am", "Add source link")
+        recorded = self.git("rev-parse", "HEAD")
+        path.write_text("Read [the updated guide](guide-v2.md).\n\nNew paragraph.\n")
+        self.git("commit", "-am", "Revise source link and add a paragraph")
+        self.git("checkout", "af")
+        path.write_text("Lees [die gids](guide.md).\n\n## Kontrolelys\n\n- Datum\n")
+        backlog.record_translations(recorded, ["src/old.md"], {})
+        self.git("add", str(backlog.STATE_PATH), "src/old.md")
+        self.git("commit", "-m", "Publish translation of the first guide")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+
+        report = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(report["source_advanced"], ["src/old.md"])
+        self.assertEqual(report["checkpoint_unverified"], [backlog.SUMMARY_PATH])
+        self.assertEqual(report["structural_review"], {})
+
+        path.write_text("Lees [die gids](verkeerd.md).\n")
+        self.git("commit", "-am", "Break a link in the localized copy")
+        report = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertIn("src/old.md", report["structural_review"])
+        self.assertEqual(report["missing_block_details"], {
+            "src/old.md": {
+                "comparison_source": "recorded_english",
+                "source_blob": backlog.markdown_blobs(recorded)["src/old.md"],
+                "missing": {"h2_headings": 1, "list_entries": 1, "paragraphs": 1},
+            },
+        })
+
+    def test_audit_distinguishes_source_drift_from_fence_rendering_changes(self):
+        page = "src/old.md"
+        path = self.root / page
+        original = '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n```\n</details>\n'
+        path.write_text(original, encoding="utf-8")
+        self.git("commit", "-am", "Document Saturday hours")
+        baseline = self.git("rev-parse", "HEAD")
+        old_source = backlog.markdown_blobs(baseline)
+        path.write_text(original.replace("Saturday", "Sunday"), encoding="utf-8")
+        self.git("commit", "-am", "Change reading room hours")
+        self.git("checkout", "af")
+        localized = original.replace("Reading room", "Leeskamer")
+        path.write_text(localized, encoding="utf-8")
+        self.git("commit", "-am", "Publish the translated Saturday hours")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "current_english", "source_blob": source[page],
+            "literal_fences_match": False,
+        })
+
+        backlog.record_translations(baseline, [page], {})
+        self.git("add", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record the exact source revision")
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"], {})
+        self.assertIn(page, result["source_advanced"])
+
+        path.write_text(localized.replace("</summary>\n\n", "</summary>\n"), encoding="utf-8")
+        self.git("commit", "-am", "Break the localized fence")
+        result = backlog.audit("af", source, backlog.markdown_blobs("af"), history, detailed=True)
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": old_source[page],
+            "literal_fences_match": True,
+        })
+
+    def test_audit_reports_a_fence_moved_between_unchanged_sections(self):
+        page = "src/old.md"
+        path = self.root / page
+        fence = "```text\nSaturday\n```\n"
+        path.write_text(f"## Reading room\n\n{fence}\n## Borrowing\n", encoding="utf-8")
+        self.git("commit", "-am", "Document the reading room hours")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        self.git("checkout", "-b", "fr")
+        path.write_text(f"## Salle de lecture\n\n## Emprunt\n\n{fence}", encoding="utf-8")
+        backlog.record_translations("master", [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record a translation that moved the fence")
+
+        result = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(result["structural_review"][page], ["moved rendered Markdown code fences"])
+        self.assertEqual(result["rendered_fence_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": source[page],
+            "literal_fences_match": True,
+        })
+
+    def test_html_code_audit_distinguishes_matching_content_from_changed_examples(self):
+        page = "src/old.md"
+        path = Path(page)
+        path.write_text(
+            "Read `library catalog` and keep <code>your receipt</code>.\n\n"
+            "<pre>Saturday</pre>\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Document the library schedule")
+        recorded = self.git("rev-parse", "HEAD")
+        baseline = backlog.markdown_blobs(recorded)
+        path.write_text("The reading room now opens on Sunday.\n", encoding="utf-8")
+        self.git("commit", "-am", "Update the English schedule")
+        self.git("checkout", "-b", "fr")
+        path.write_text(
+            "Consultez <code>library catalog</code> et conservez <code>the note</code>.\n\n"
+            "```text\nSaturday\n```\n",
+            encoding="utf-8",
+        )
+        backlog.record_translations(recorded, [page], {})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Mix markup changes and changed code in the translation")
+
+        result = backlog.audit(
+            "fr", backlog.markdown_blobs("master"), backlog.markdown_blobs("fr"),
+            backlog.english_history("master"), detailed=True,
+        )
+        self.assertIn("changed HTML code", result["structural_review"][page])
+        self.assertEqual(result["html_code_details"][page], {
+            "comparison_source": "recorded_english", "source_blob": baseline[page],
+            "source_only_html": {"inline": 1, "block": 1},
+            "localized_only_html": {"inline": 2},
+            "matching_markup_changes": {"html_to_markdown": {"block": 1}, "markdown_to_html": {"inline": 1}},
+        })
+
+    def test_checkpoint_does_not_record_the_inferred_legacy_baseline_as_translated(self):
+        self.git("checkout", "af")
+        state, baseline = backlog.checkpoint_for_update("af")
+        self.assertEqual((state, baseline), ({}, self.baseline))
+        (self.root / backlog.SUMMARY_PATH).write_text("# Summary\n\n# Welkom!\n")
+        backlog.record_translations("master", [backlog.SUMMARY_PATH], state, assumed_baseline=baseline)
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record one verified localization")
+
+        recorded = backlog.recorded_sources("af")
+        self.assertEqual(set(recorded), {backlog.SUMMARY_PATH})
+        plan = backlog.load_state("af", backlog.markdown_blobs("af").keys())
+        self.assertEqual(plan["src/old.md"], backlog.markdown_blobs(self.baseline)["src/old.md"])
+        result = backlog.audit("af", backlog.markdown_blobs("master"), backlog.markdown_blobs("af"),
+                               backlog.english_history("master"), detailed=True)
+        self.assertIn("src/old.md", result["checkpoint_unverified"])
+
+    def test_unavailable_revision_is_not_a_legacy_checkpoint(self):
+        self.assertIsNone(backlog.read_checkpoint("af"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            backlog.checkpoint_for_update("refs/remotes/origin/not-fetched")
+
+    def test_reuse_navigation_requires_the_current_exact_chapter_title(self):
+        page = self.root / "src/old.md"
+        page.write_text("# Read the guide\n")
+        self.git("commit", "-am", "Add English chapter title")
+        english = self.git("rev-parse", "HEAD")
+        self.git("checkout", "af")
+        page.write_text(
+            '# <span class="translation-source-anchor" id="read-the-guide"></span>Lees die gids\n'
+        )
+        backlog.record_translations(english, ["src/old.md"], {})
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Translate the current chapter title")
+
+        files = backlog.markdown_blobs(english)
+        summary = (
+            "# Summary\n\n- [Read the guide](old.md)\n"
+            "- [Short guide](old.md)\n- [About the guide](old.md#appendix)\n"
+            "- [Read the guide](https://example.org/old.md)\n"
+        )
+        self.assertEqual(backlog.reusable_chapter_labels(summary, files, "af"), {"Read the guide": "Lees die gids"})
+        self.git("checkout", "master")
+        page.write_text("# Read the updated guide\n")
+        self.git("commit", "-am", "Advance the English source")
+        self.assertEqual(backlog.reusable_chapter_labels(summary, backlog.markdown_blobs("master"), "af"), {})
+
+    def test_restore_anchors_uses_only_real_checkpoints_from_english_history(self):
+        page = self.root / "src" / "old.md"
+        page.write_text("# Read the guide\n")
+        self.git("commit", "-am", "English heading")
+        revision = self.git("rev-parse", "HEAD")
+        page.write_text("# Read the revised guide\n")
+        self.git("commit", "-am", "Change the source heading after translation")
+        self.git("checkout", "af")
+        page.write_text("# Lees die gids\n")
+        (self.root / "src" / "new.md").write_text("# Nuwe bladsy\n")
+        backlog.record_translations(revision, ["src/old.md"], {})
+        before = self.git("rev-parse", "HEAD")
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Translated guide plus an untracked revision")
+        published = self.git("rev-parse", "HEAD")
+
+        self.assertEqual(backlog.restore_anchors("af", "master"), (["src/old.md"], 1))
+        self.assertIn('id="read-the-guide"', page.read_text())
+        self.assertNotIn("read-the-revised-guide", page.read_text())
+        self.assertEqual((self.root / "src" / "new.md").read_text(), "# Nuwe bladsy\n")
+        self.assertEqual(self.git("rev-parse", "HEAD"), published)
+        self.assertNotEqual(published, before)
+
+    def test_build_restores_reference_footer_spacing_using_the_right_english_source(self):
+        recorded = Path("src/old.md")
+        legacy = Path("src/new.md")
+        footer = "{{#include ./banners/hacktricks-training.md}}\n"
+        reference = "- [1] [Library guide](https://example.org/guide)\n"
+        for page in (recorded, legacy):
+            page.write_text(f"# Reading room\n\n## References\n\n{reference}\n{footer}", encoding="utf-8")
+        self.git("commit", "-am", "Add standalone footer after references")
+        original = self.git("rev-parse", "HEAD")
+        recorded.write_text("# Revised reading room\n", encoding="utf-8")
+        self.git("commit", "-am", "Revise English page and remove its footer")
+        self.git("checkout", "af")
+        translated_reference = reference.replace("Library guide", "Biblioteekgids")
+        localized = f"# Leeskamer\n\n## References\n\n{translated_reference}{footer}"
+        for page in (recorded, legacy):
+            page.write_text(localized, encoding="utf-8")
+        backlog.record_translations(original, [str(recorded)], {})
+        self.git("add", "src", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Translate pages with connected footers")
+        revision = self.git("rev-parse", "HEAD")
+        checkpoint = backlog.STATE_PATH.read_bytes()
+
+        repaired = localized.replace(footer, "\n" + footer)
+        self.assertEqual(backlog.restore_anchors(
+            "af", "master", normalize_footers=True, requested={str(recorded)},
+        ), (["src/old.md"], 1))
+        self.assertIn('id="reading-room"', recorded.read_text())
+        self.assertEqual(legacy.read_text(), localized)
+        self.git("restore", "--", "src")
+
+        self.assertEqual(backlog.restore_anchors("af", "master", normalize_footers=True),
+                         (["src/new.md", "src/old.md"], 1))
+        self.assertEqual(legacy.read_text(), repaired)
+        self.assertEqual(recorded.read_text(), repaired.replace(
+            "# Leeskamer", '# <span class="translation-source-anchor" id="reading-room"></span>Leeskamer',
+        ))
+        self.assertEqual(backlog.STATE_PATH.read_bytes(), checkpoint)
+        self.assertEqual(self.git("rev-parse", "HEAD"), revision)
+
+    def test_restore_anchors_leaves_dirty_working_source_alone(self):
+        self.git("checkout", "af")
+        page = self.root / "src" / "old.md"
+        page.write_text("Unsaved derivative edit\n")
+        with self.assertRaisesRegex(ValueError, "must be clean"):
+            backlog.restore_anchors("af", "master")
+        self.assertEqual(page.read_text(), "Unsaved derivative edit\n")
+
+    def test_rendered_bookmarks_do_not_shadow_an_existing_section(self):
+        path = self.root / "guide.html"
+        markup = '<h2 id="source">Section</h2><span class="translation-source-anchor" id="source"></span>'
+        path.write_text(markup)
+        with self.assertRaisesRegex(ValueError, "duplicates a rendered ID in guide.html"):
+            backlog.check_rendered_anchor_collisions(self.root)
+        path.write_text(markup.replace('<h2 id="source">', '<h2 id="localized">'))
+        (self.root / "print.html").write_text(markup)
+        backlog.check_rendered_anchor_collisions(self.root)
+
+    def test_scoped_publish_requires_existing_chapter_bookmarks(self):
+        page = Path("guide.html")
+        (self.root / page).write_text('<main><h2 id="beispiel">Beispiel</h2></main>')
+
+        def get_object(args, **_kwargs):
+            self.assertEqual(args[2:7], ["get-object", "--bucket", "fixture", "--key", "de/guide.html"])
+            Path(args[-1]).write_text('<nav id="old-menu"></nav><main><h2 id="example">Example</h2></main>')
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(backlog.subprocess, "run", side_effect=get_object):
+            with self.assertRaisesRegex(SystemExit, "removed published bookmarks: example"):
+                backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+            (self.root / page).write_text(
+                '<main><h2 id="beispiel"><span class="translation-source-anchor" id="example"></span>Beispiel</h2></main>',
+            )
+            backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+
+    def test_scoped_publish_distinguishes_new_chapters_from_storage_errors(self):
+        pages = [Path("new.html")]
+        with patch.object(backlog.subprocess, "run") as read:
+            read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (NoSuchKey)")
+            backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
+            read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (AccessDenied)")
+            with self.assertRaisesRegex(SystemExit, "de/new.html: could not read the published chapter"):
+                backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
+
+    def test_sidebar_script_rejects_stale_embedded_labels(self):
+        localized = "# Summary\n\n# Bienvenue !\n\n- [À propos de l'auteur](author.md)\n"
+        markup = (
+            '<li class="part-title">Bienvenue !</li>'
+            '<span class="chapter-link-wrapper"><a href="author.html">À propos de l’auteur</a></span>'
+        )
+        script = "var toc = '" + markup + "';\n"
+        backlog.check_sidebar_script(localized, script, "fr")
+        with self.assertRaisesRegex(ValueError, "chapter 1 differs"):
+            backlog.check_sidebar_script(localized, script.replace("À propos de l’auteur", "About the author"), "fr")
+        with self.assertRaisesRegex(ValueError, "Cannot find the embedded sidebar"):
+            backlog.check_sidebar_script(localized, "const toc = null;", "fr")
+
+    def test_rendered_sidebar_rejects_english_fallback_with_correct_lang_tag(self):
+        summary = "# Summary\n\n# Boas-vindas!\n"
+        rendered = '<html lang="pt"><li class="part-title">Boas-vindas!</li></html>'
+        backlog.check_rendered_sidebar(summary, rendered, "pt")
+        with self.assertRaisesRegex(ValueError, "section 1 differs"):
+            backlog.check_rendered_sidebar(summary, rendered.replace("Boas-vindas!", "Welcome!"), "pt")
+        with self.assertRaisesRegex(ValueError, "language pt, got en"):
+            backlog.check_rendered_sidebar(summary, rendered.replace('lang="pt"', 'lang="en"'), "pt")
+
+    def test_rendered_sidebar_rejects_untranslated_chapter_or_changed_destination(self):
+        summary = (
+            "# Summary\n\n# Boas-vindas!\n\n"
+            "- [Guia de leitura](guide/README.md)\n"
+            "  - [Sobre o autor$$external:https://example.org/author?from=toc$$]()\n"
+        )
+        rendered = (
+            '<html lang="pt"><li class="part-title">Boas-vindas!</li>'
+            '<span class="chapter-link-wrapper"><a href="guide/index.html"><strong aria-hidden="true">1.</strong> Guia de leitura</a>'
+            '<a class="chapter-fold-toggle"><div>❱</div></a></span>'
+            '<span class="chapter-link-wrapper">'
+            '<span>Sobre o autor$$external:https://example.org/author?from=toc$$</span></span></html>'
+        )
+        backlog.check_rendered_sidebar(summary, rendered, "pt")
+        for previous, replacement, failure in (
+            ("Guia de leitura", "Reading guide", "chapter 1 differs"),
+            ("guide/index.html", "guide/other.html", "chapter 1 destination differs"),
+            ("example.org/author?from=toc", "example.org/author/from=toc", "chapter 2 external destination differs"),
+        ):
+            with self.subTest(previous=previous):
+                with self.assertRaisesRegex(ValueError, failure):
+                    backlog.check_rendered_sidebar(summary, rendered.replace(previous, replacement), "pt")
+
+    def test_cloud_welcome_links_use_the_current_locale_and_preserve_other_links(self):
+        base = "https://book.hacktricks.wiki/en/welcome/"
+        author = f"$$external:{base}about-the-author.html$$"
+        values = f"$$external:{base}hacktricks-values-and-faq.html$$"
+        summary = (
+            f"<!-- {author} -->\r\n"
+            f"- [Sobre o autor{author}]()\r\n"
+            f"- [Valores e perguntas frequentes{values}]()\r\n"
+            f"- [Política de cookies$$external:{base}cookies-policy.html$$]()\r\n"
+            "- [Guia](guide.html)\r\n"
+        )
+        expected = summary.replace(f"autor{author}", f"autor{author.replace('/en/', '/pt/')}").replace(
+            f"frequentes{values}", f"frequentes{values.replace('/en/', '/pt/')}",
+        )
+        self.assertEqual(backlog.localize_cloud_welcome_links(summary, "pt"), expected)
+        self.assertEqual(backlog.localize_cloud_welcome_links(expected, "pt"), expected)
+        with self.assertRaisesRegex(ValueError, "Unsupported translated edition"):
+            backlog.localize_cloud_welcome_links(summary, "../pt")
+
+    def test_cloud_landing_faq_uses_the_matching_translation_outside_code(self):
+        old = "https://app.gitbook.com/s/-L_2uGJGU7AVNRcqRvEi/welcome/hacktricks-values-and-faq"
+        english = "https://book.hacktricks.wiki/en/welcome/hacktricks-values-and-faq.html"
+        portuguese = english.replace("/en/", "/pt/")
+        link = f"[Valores e perguntas frequentes]({old})\r\n"
+        citation = f"- [13] [Valores e perguntas frequentes]({english})\r\n"
+        code = f"```markdown\r\n{link}```\r\n"
+        unrelated = "[Guia](https://example.org/hacktricks-values-and-faq)\r\n"
+        source = link + "\r\n" + citation + "\r\n" + code + "\r\n" + unrelated
+        expected = (
+            link.replace(old, portuguese) + "\r\n" + citation.replace(english, portuguese)
+            + "\r\n" + code + "\r\n" + unrelated
+        )
+        self.assertEqual(backlog.localize_cloud_landing_faq(source, "pt"), expected)
+        self.assertEqual(backlog.localize_cloud_landing_faq(expected, "pt"), expected)
+
+        summary = f"- [Valores e perguntas frequentes$$external:{english}$$]()\r\n".encode()
+        Path("src/SUMMARY.md").write_bytes(summary)
+        Path("src/README.md").write_bytes(source.encode())
+        with patch.object(sys, "argv", ["translation_backlog.py", "localize-welcome-links", "--language", "pt", "--landing"]):
+            backlog.main()
+        self.assertEqual(Path("src/README.md").read_bytes(), expected.encode())
+        self.assertEqual(Path("src/SUMMARY.md").read_bytes(), summary)
+
+    def test_landing_installation_localizes_only_instructional_comments(self):
+        code = (
+            '```bash\r\n# Download latest version of hacktricks cloud\r\n'
+            'git clone https://github.com/HackTricks-wiki/hacktricks-cloud\r\n\r\n'
+            '# Select the language you want to use\r\nexport HT_LANG="master" # Leave master for English\r\n'
+            '# "de" for German\r\n# "pt" for Portuguese\r\n\r\n'
+            '# Run the docker container indicating the path to the hacktricks-cloud folder\r\n'
+            'echo "# This is a quoted argument"\r\n```\r\n'
+        )
+        unrelated = code.replace("https://github.com/HackTricks-wiki/hacktricks-cloud", "https://example.org/guide")
+        expected = (
+            code.replace("Download latest version of hacktricks cloud", "Baixe a versão mais recente")
+            .replace("Select the language you want to use", "Escolha seu idioma")
+            .replace("Leave master for English", "Mantenha master para usar o inglês")
+            .replace('"de" for German', '"de" — Deutsch')
+            .replace('"pt" for Portuguese', '"pt" — Português (Brasil)')
+            .replace("Run the docker container indicating the path to the hacktricks-cloud folder",
+                     "Inicie o contêiner informando o caminho do repositório")
+        )
+        localized = backlog.localize_landing_installation(unrelated + "\r\n" + code, "pt")
+        self.assertEqual(localized, unrelated + "\r\n" + expected)
+        self.assertEqual(backlog.localize_landing_installation(localized, "pt"), localized)
 
     def test_missing_language_page_is_pending_even_if_english_is_unchanged(self):
         self.git("checkout", "af")

@@ -1,0 +1,1728 @@
+"""Check Markdown translations for common coverage and structure regressions."""
+
+import ast
+import posixpath
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from functools import lru_cache
+from html.parser import HTMLParser
+from itertools import groupby, takewhile
+from typing import NamedTuple
+from urllib.parse import unquote, urlsplit
+
+import regex
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
+
+def markdown_line_offsets(text):
+    offsets = [0, *(match.end() for match in re.finditer(r"\r\n?|\n", text))]
+    if offsets[-1] != len(text):
+        offsets.append(len(text))
+    return offsets
+
+
+HTML_PRE = re.compile(r"""^[ \t]*<pre\b(?:[^>"']|"[^"]*"|'[^']*')*>.*?</pre\s*>""", re.I | re.S)
+
+
+def standalone_html_pre(content):
+    match = HTML_PRE.match(content)
+    return match is not None and not content[match.end():].strip()
+
+
+def fenced_code_spans(text, *, tokens=None, include_unfenced=False):
+    """Locate code fences and optionally include indented and raw HTML blocks."""
+    if not include_unfenced and "```" not in text and "~~~" not in text:
+        return []
+    offsets = markdown_line_offsets(text)
+    if tokens is None:
+        tokens = parsed_markdown(text).tokens
+    native = [
+        (offsets[token.map[0]], offsets[token.map[1]]) for token in tokens
+        if token.type == "fence" or (include_unfenced and (
+            token.type == "code_block" or (token.type == "html_block" and standalone_html_pre(token.content))
+        ))
+    ]
+    spans = []
+    cursor = 0
+    for start, end in [*native, (len(text), len(text))]:
+        # Some mdBook HTML preprocessors expose fences inside raw Markdown
+        # that the CommonMark parser treats as a single HTML block.
+        spans.extend((cursor + a, cursor + b) for a, b in fallback_fence_spans(text[cursor:start]))
+        if start != end:
+            spans.append((start, end))
+        cursor = end
+    return spans
+
+
+def fallback_fence_spans(text):
+    """Locate fences that were not exposed by the CommonMark parser."""
+    spans = []
+    opened = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        logical = line.rstrip("\r\n")
+        quote = re.match(r"^[ ]{0,3}((?:> ?)+)", logical)
+        depth = quote.group(1).count(">") if quote else 0
+        if quote:
+            logical = logical[quote.end():]
+        if opened is None:
+            marker = re.match(r"^([ \t]*)(`{3,}|~{3,})(.*)$", logical)
+            if marker and not (marker.group(2)[0] == "`" and "`" in marker.group(3)):
+                indent = len(marker.group(1).expandtabs(4))
+                opened = (offset, marker.group(2)[0], len(marker.group(2)), depth, indent // 4 * 4)
+        else:
+            begin, character, length, quote_depth, base_indent = opened
+            closing = re.fullmatch(r"([ \t]*)" + re.escape(character) + "{" + str(length) + r",}[ \t]*", logical)
+            if (depth == quote_depth and closing and
+                    base_indent <= len(closing.group(1).expandtabs(4)) <= base_indent + 3):
+                spans.append((begin, offset + len(line)))
+                opened = None
+            elif quote_depth and depth < quote_depth and logical.strip():
+                # An unclosed fence in a quote ends with that blockquote.
+                spans.append((begin, offset))
+                opened = None
+        offset += len(line)
+    if opened is not None:
+        spans.append((opened[0], len(text)))
+    return spans
+
+
+def fenced_code_blocks(text):
+    return [text[start:end].rstrip("\r\n") for start, end in fenced_code_spans(text)]
+
+
+SUMMARY_LINE = re.compile(
+    r"(?P<prefix>^[ \t]*(?:(?:[-*+] |[0-9]+\. )?\[))(?P<label>.+?)"
+    r"(?P<suffix>\]\(.*\)[ \t]*(?:<!--.*-->[ \t]*)?)$|"
+    r"(?P<heading>^[ \t]*#{1,6}[ \t]+)(?P<title>\S.*?)"
+    r"(?P<heading_suffix>[ \t]*(?:<!--.*-->[ \t]*)?)$"
+)
+SUMMARY_EXTERNAL = re.compile(r"(\$\$external:([^$<>]+)\$\$)$")
+ENGLISH_FUNCTION_WORDS = frozenset(
+    "the this these those is are was were be been has have had you your their them which "
+    "who what when where how each from with without into between through before after "
+    "for and or but if can could would should will must only also".split()
+)
+ENGLISH_SHORT_SENTENCE_MARKERS = frozenset("the this these those you your their them which was were".split())
+ENGLISH_PERMISSION_ENTRY = re.compile(r"\bcan (?:read|edit|delete|create|get|list|update|view) on\b", re.I)
+NAVIGATION_WORDS = frozenset(
+    {"welcome", "introduction", "overview", "about", "getting started", "table of contents"}
+)
+FIXED_SUMMARY_NAMES = frozenset({
+    "defender for cloud", "microsoft defender for cloud", "az defender for cloud",
+})
+SHARED_SUMMARY_WORDS = {"fr": {("introduction",)}, "french": {("introduction",)}}
+LANGUAGE_CODES = frozenset("af de el es fr hi it ja ko pl pt sr sw tr uk vi zh".split())
+SCRIPTS = {
+    "el": ("GREEK",), "hi": ("DEVANAGARI",), "ja": ("HIRAGANA", "KATAKANA", "CJK"),
+    "ko": ("HANGUL",), "uk": ("CYRILLIC",), "zh": ("CJK",),
+}
+
+
+def summary_parts(text):
+    """Return one (prefix, label, suffix) tuple per line, including fixed lines."""
+    parts = []
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        eol = line[len(body):]
+        match = SUMMARY_LINE.fullmatch(body)
+        if match and body.strip() not in {"# Summary", "# SUMMARY.md"}:
+            if match["heading"]:
+                parts.append((match["heading"], match["title"], match["heading_suffix"] + eol))
+            else:
+                label, suffix = match["label"], match["suffix"]
+                external = SUMMARY_EXTERNAL.search(label)
+                if external:
+                    label, suffix = label[:external.start()], external[1] + suffix
+                parts.append((match["prefix"], label, suffix + eol))
+        else:
+            parts.append((line, None, ""))
+    return parts
+
+
+def summary_structure(parts):
+    return [(prefix, label is None, suffix) for prefix, label, suffix in parts]
+
+
+def same_summary_targets(published, proposed):
+    """Check that a sidebar-only update preserves its landing page and destinations."""
+    def targets(summary):
+        return [suffix.rstrip() for _, label, suffix in summary_parts(summary)
+                if label is not None and suffix.startswith(("](", "$$external:"))]
+
+    old_links = targets(published)
+    new_links = targets(proposed)
+    return old_links[:1] == new_links[:1] and Counter(old_links) == Counter(new_links)
+
+
+def verified_summary_name(label, language):
+    words = " ".join(re.findall(r"[a-z]+", label.lower()))
+    if words not in FIXED_SUMMARY_NAMES:
+        return None
+    locale = language.lower()
+    if locale in {"ja", "japanese", "zh", "chinese", "simplified chinese"}:
+        return label
+    if locale in {"tr", "turkish"}:
+        prefix = "Az - " if words.startswith("az ") else ""
+        return prefix + "Bulut için Microsoft Defender"
+    return None
+
+def needs_summary_translation(label):
+    words = re.findall(r"[a-z]+", label.lower())
+    return (
+        " ".join(words) in NAVIGATION_WORDS
+        or (len(words) >= 3 and bool(ENGLISH_FUNCTION_WORDS.intersection(words)))
+    )
+
+
+def unchanged_summary_label(source, translated, language=""):
+    if not needs_summary_translation(source) or verified_summary_name(source, language) == source:
+        return False
+    original = tuple(re.findall(r"[^\W\d_]+", source.casefold()))
+    if original in SHARED_SUMMARY_WORDS.get(language.lower(), ()):
+        return False
+    return original == tuple(re.findall(r"[^\W\d_]+", translated.casefold()))
+
+
+def summary_language_text(source_parts, target_parts):
+    return " ".join(localized for (_, source, _), (_, localized, _) in zip(source_parts, target_parts)
+                    if source is not None and localized and needs_summary_translation(source))
+
+
+@lru_cache(maxsize=128)
+def ignored_prose_spans(text):
+    tokens = parsed_markdown(text).tokens
+    offsets = markdown_line_offsets(text)
+    code = fenced_code_spans(text, tokens=tokens)
+    quotes = []
+    for token in tokens:
+        if token.type in {"code_block", "blockquote_open"}:
+            start, end = token.map
+            spans = code if token.type == "code_block" else quotes
+            spans.append((offsets[start], offsets[end]))
+    return tuple(code), tuple(quotes)
+
+
+@lru_cache(maxsize=128)
+def reader_text(text, *, include_quotes=True):
+    """Keep prose while removing code, reference syntax, and optional quoted text."""
+    code, quotes = ignored_prose_spans(text)
+    spans = sorted(code if include_quotes else code + quotes)
+    fragments = []
+    cursor = 0
+    for start, end in spans:
+        if start > cursor:
+            fragments.append(text[cursor:start])
+        cursor = max(cursor, end)
+    fragments.append(text[cursor:])
+    text = "\n\n".join(fragments)
+    text = re.sub(r"<!--.*?-->|<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>", "", text, flags=re.S | re.I)
+    text = re.sub(r"\{\{#ref\}\}.*?\{\{#endref\}\}|\{\{#[^{}]*\}\}", "", text, flags=re.S)
+    text = re.sub(r"(?m)^\s*## References[ \t]*$|^- \[\d+\] .*?$", "", text)
+    if not include_quotes:
+        text = re.sub(r"<blockquote\b[^>]*>.*?</blockquote\s*>", "", text, flags=re.S | re.I)
+        text = re.sub(r"(?m)^[ \t]*>.*$", "", text)
+    return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
+
+
+def prose_text_segments(text, *, include_quotes=True):
+    prose = reader_text(text, include_quotes=include_quotes)
+    for block in re.split(r"\n[ \t]*\n", prose):
+        # Separate headings, list items and table rows even without blank lines.
+        yield from re.split(r"\n(?=[ \t]*(?:#{1,6} |[-*+] |\d+\. |\|))", block)
+
+
+def prose_segments(text, *, include_quotes=True):
+    for segment in prose_text_segments(text, include_quotes=include_quotes):
+        words = re.findall(r"[^\W\d_]+", segment.lower(), flags=re.UNICODE)
+        if words:
+            yield tuple(words)
+
+
+def english_segments(text):
+    return [
+        words for words in prose_segments(text)
+        if len(words) >= 8 and len(ENGLISH_FUNCTION_WORDS.intersection(words)) >= 2
+    ]
+
+
+def copied_prose(source, translated, *, majority=False):
+    """Detect English passages carried over verbatim, ignoring Markdown punctuation."""
+    english = english_segments(source)
+    # Repeated permission labels can contain only one distinct function word.
+    if not majority and source.lower().count("can") >= 3:
+        english.extend(
+            words for words in prose_segments(source, include_quotes=False)
+            if len(ENGLISH_PERMISSION_ENTRY.findall(" ".join(words))) >= 3
+        )
+    if not english:
+        return False
+    output = set(prose_segments(translated))
+    copied = [words for words in english if words in output]
+    if majority:
+        return bool(copied) and sum(map(len, copied)) >= 0.75 * sum(map(len, english))
+    return any(len(words) >= 12 for words in copied) or (bool(copied) and len(copied) == len(english))
+
+
+def copied_sentence(source, translated):
+    """Find substantial English sentences embedded inside otherwise translated prose."""
+    terminators = (".", "!", "?", "。", "！", "？", "।", "॥")
+
+    def sentences(prose):
+        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？।॥])|\n", prose):
+            words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
+            if len(words) < 8 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
+                continue
+            if len(words) >= 12 or (
+                sentence.rstrip().endswith(terminators)
+                and not ENGLISH_SHORT_SENTENCE_MARKERS.isdisjoint(words)
+            ):
+                yield words
+
+    english = set(sentences(reader_text(source, include_quotes=False)))
+    localized = set(sentences(reader_text(translated, include_quotes=False)))
+    if not english.isdisjoint(localized):
+        return True
+    english.update(sentences(soft_wrapped_prose(source)))
+    localized.update(sentences(soft_wrapped_prose(translated)))
+    if not english.isdisjoint(localized):
+        return True
+    return not set(sentences(authored_callout_text(source))).isdisjoint(
+        sentences(authored_callout_text(translated)),
+    )
+
+
+def expected_script(text, branch):
+    """Catch clear wrong-script output for languages with distinctive scripts."""
+    scripts = SCRIPTS.get(branch)
+    if not scripts:
+        return True
+    letters = [char for words in prose_segments(text) for word in words for char in word]
+    if len(letters) < 40:
+        return True
+    return sum(unicodedata.name(char, "").startswith(scripts) for char in letters) >= 0.1 * len(letters)
+
+
+@lru_cache(maxsize=1)
+def language_identifier():
+    from py3langid.langid import LanguageIdentifier, MODEL_FILE
+
+    return LanguageIdentifier.from_model_file(MODEL_FILE, norm_probs=True)
+
+
+def suspected_english_blocks(text):
+    """Count substantial English prose blocks for review, even if paraphrased."""
+    count = 0
+    for words in prose_segments(text, include_quotes=False):
+        if len(words) < 30 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 5:
+            continue
+        language, confidence = language_identifier().classify(" ".join(words[:180]))
+        if language == "en" and confidence >= 0.995:
+            count += 1
+    return count
+
+
+SPANISH_PROSE_MARKERS = frozenset({
+    "con", "cuando", "cuenta", "del", "desde", "el", "esta", "estas", "hace",
+    "las", "los", "más", "pero", "puede", "pueden", "que", "también", "una", "unos",
+})
+
+
+def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
+    """Count distinct Spanish prose blocks in a non-Spanish edition."""
+    if branch not in LANGUAGE_CODES or branch == "es":
+        return 0
+    def classify(words, minimum_length, minimum_confidence):
+        if len(words) < minimum_length or len(SPANISH_PROSE_MARKERS.intersection(words)) < 3:
+            return False
+        language, confidence = language_identifier().classify(" ".join(words[:180]))
+        return language == "es" and confidence >= minimum_confidence
+
+    suspected = set()
+    for segment in prose_text_segments(text, include_quotes=False):
+        words = tuple(re.findall(r"[^\W\d_]+", segment.lower()))
+        if len(SPANISH_PROSE_MARKERS.intersection(words)) < 3:
+            continue
+        if classify(words, 20, 0.995):
+            suspected.add(words[:180])
+        elif include_mixed_sentences and len(words) >= 30:
+            for sentence in re.split(r"(?<=[.!?])\s+", segment):
+                if classify(re.findall(r"[^\W\d_]+", sentence.lower()), 30, 0.98):
+                    suspected.add(words[:180])
+                    break
+    return len(suspected)
+
+
+def prose_locations(text, flagged):
+    """Locate flagged reader prose without returning its contents."""
+    ranges = set()
+    quotes = 0
+    previous = None
+    for token in parsed_markdown(text).tokens:
+        if token.type == "blockquote_open":
+            quotes += 1
+        elif token.type == "blockquote_close":
+            quotes -= 1
+        elif (not quotes and token.type == "inline" and token.map
+              and previous in {"paragraph_open", "th_open", "td_open"}
+              and flagged(token.content)):
+            start, end = token.map
+            ranges.add((start + 1, end))
+        previous = token.type
+    return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
+
+
+def spanish_prose_locations(text, branch):
+    return prose_locations(text, lambda prose: suspected_spanish_blocks(prose, branch, include_mixed_sentences=True))
+
+
+def cyrillic_prose_locations(source, text, branch):
+    """Flag unfamiliar Cyrillic words embedded in an East Asian translation."""
+    if branch not in {"ja", "ko", "zh"} or not CYRILLIC_WORD.search(text):
+        return []
+    known_words = set(CYRILLIC_WORD.findall(source.casefold()))
+
+    def unfamiliar_word(block):
+        prose = reader_text(block, include_quotes=False)
+        return len(CJK_TEXT.findall(prose)) >= 8 and bool(set(CYRILLIC_WORD.findall(prose.casefold())) - known_words)
+
+    return prose_locations(text, unfamiliar_word)
+
+
+TRANSLATION_REQUESTS = frozenset(phrase.casefold() for phrase in (
+    "Please provide the Markdown content to translate",
+    "Please provide the English Markdown content to translate",
+    "Δεν παρασχέθηκε κείμενο προς μετάφραση",
+    "Veuillez fournir le contenu du fichier à traduire",
+    "कृपया अनुवाद के लिए मूल अंग्रेज़ी सामग्री साझा करें",
+    "翻訳する本文がありません",
+    "Brak treści do przetłumaczenia",
+    "Nenhum conteúdo em inglês foi fornecido para tradução",
+    "Pošaljite sadržaj fajla za prevođenje",
+    "Tafadhali tuma maudhui ya faili ili niyatafsiri",
+    "Çevrilecek İngilizce metni paylaşın",
+    "Немає тексту для перекладу",
+    "未提供待翻译的英文内容",
+))
+
+
+def translation_request_locations(source, text):
+    """Locate standalone model requests for source text found in older editions."""
+    compact = " ".join(text.casefold().split())
+    if not any(phrase in compact for phrase in TRANSLATION_REQUESTS) and "tafadhali tuma maudhui ya faili" not in compact:
+        return []
+
+    def normalized(prose):
+        return " ".join(reader_text(prose).casefold().split()).strip(" *_。।.!?")
+
+    candidate = normalized(text)
+    matches = {phrase for phrase in TRANSLATION_REQUESTS if phrase in candidate}
+    if not matches:
+        return []
+    original = normalized(source)
+    return prose_locations(text, lambda block: (phrase := normalized(block)) in matches and phrase not in original)
+
+
+def wrong_language(text, branch):
+    """Flag consistent, high-confidence evidence of a different language."""
+    if branch not in LANGUAGE_CODES:
+        return False
+    if not expected_script(text, branch):
+        return True
+    sample = " ".join(
+        " ".join(words) for words in prose_segments(text)
+        if len(words) >= 8 or any(len(word) >= 20 and not word.isascii() for word in words)
+    )
+    if len(sample) < 500:
+        return False
+
+    # Closely related Serbian/Bosnian/Croatian varieties are difficult to
+    # distinguish from short stretches of Serbian in the Latin script.
+    acceptable = {"sr", "hr", "bs"} if branch == "sr" else {branch}
+    identifier = language_identifier()
+    start, end = sample[:len(sample) // 2], sample[len(sample) // 2:]
+    first, certainty = identifier.classify(start[:1600])
+    if first in acceptable or certainty < 0.995 or first == "zxx":
+        return False
+    second, certainty = identifier.classify(end[-1600:])
+    return second == first and certainty >= 0.995
+
+
+SOURCE_ANCHOR_CLASS = "translation-source-anchor"
+
+
+PAIRED_HTML_TAGS = frozenset({
+    "a", "b", "blockquote", "code", "details", "div", "em", "figure", "figcaption",
+    "i", "kbd", "pre", "s", "span", "strong", "sub", "summary", "sup",
+})
+HTML_TEXT_LABEL_TAGS = frozenset({"figcaption", "summary"})
+HTML_TEXT_LABEL_OPEN = re.compile(r"<(?:figcaption|summary)\b", re.I)
+HTML_CODE_TAGS = frozenset({"code", "pre"})
+HTML_DISCLOSURE_TAGS = frozenset({"details", "summary"})
+HTML_PROSE_TAGS = frozenset({"p", "li"})
+
+
+class ChapterHTML(HTMLParser):
+    def __init__(self, *, capture_code=False):
+        super().__init__(convert_charrefs=True)
+        self.targets = Counter()
+        self.reader_labels = defaultdict(list)
+        self.unmatched_closing = Counter()
+        self.crossed_tags = Counter()
+        self.tag_stack = []
+        self.language = None
+        self.text_labels = []
+        self.code_tags = []
+        self.code_text = []
+        self.code_literals = Counter()
+        self.capture_code = capture_code
+        self.disclosures = []
+        self.section = 0
+        self.protected_positions = []
+        self.prose_elements = []
+        self.open_prose_elements = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in PAIRED_HTML_TAGS:
+            self.tag_stack.append(tag)
+        attributes = dict(attrs)
+        if self.capture_code and tag in HTML_PROSE_TAGS and not self.code_tags:
+            self.open_prose_elements.append((tag, len(self.prose_elements)))
+            self.prose_elements.append((self.section, tag, False))
+        if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
+            options = ("open" in attributes, attributes.get("name") or "") if tag == "details" else ()
+            self.disclosures.append((tag, options))
+        if tag == "html" and self.language is None:
+            self.language = attributes.get("lang", "")
+        if tag in HTML_TEXT_LABEL_TAGS:
+            self.text_labels.append((tag, attributes.get("id"), []))
+        elif tag == "a" and attributes.get("href"):
+            self.text_labels.append((tag, attributes["href"], []))
+        if self.capture_code and tag in HTML_CODE_TAGS:
+            self.code_tags.append(tag)
+        generated_alias = tag == "span" and attributes.get("class") == SOURCE_ANCHOR_CLASS
+        destination = attributes.get("src") or attributes.get("href")
+        protected = []
+        for name, value in attrs:
+            if value and value.strip() and (name in {"title", "aria-label"} or (name == "alt" and tag == "img")):
+                self.reader_labels[(tag, destination, name)].append(value)
+            if generated_alias and name == "id":
+                self.targets[(tag, "translation alias", value)] += 1
+            elif value is not None and (name in {"href", "src", "id"} or (tag == "a" and name == "name")):
+                self.targets[(tag, name, value)] += 1
+                if self.capture_code:
+                    protected.append((name, value))
+        if protected:
+            self.protected_positions.append((self.section, tag, tuple(sorted(protected))))
+
+    def handle_data(self, data, *, literal_code=False):
+        if self.open_prose_elements and not (literal_code or self.code_tags):
+            _, index = self.open_prose_elements[-1]
+            section, tag, populated = self.prose_elements[index]
+            if not populated and any(character.isalpha() for character in data):
+                self.prose_elements[index] = (section, tag, True)
+        for tag, _, parts in self.text_labels:
+            if tag != "a" or not (literal_code or self.code_tags):
+                parts.append(data)
+        if self.code_tags:
+            self.code_text.append(data)
+
+    def handle_endtag(self, tag):
+        if self.open_prose_elements and self.open_prose_elements[-1][0] == tag and not self.code_tags:
+            self.open_prose_elements.pop()
+        if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
+            self.disclosures.append((tag, None))
+        if self.code_tags and self.code_tags[-1] == tag:
+            self.code_tags.pop()
+            if not self.code_tags:
+                payload = "".join(self.code_text)
+                self.code_literals[(tag, payload)] += 1
+                self.protected_positions.append((self.section, tag, payload))
+                self.code_text.clear()
+        if self.text_labels and self.text_labels[-1][0] == tag:
+            label_tag, destination, parts = self.text_labels.pop()
+            label = "".join(parts).strip()
+            attribute = "link_label" if label_tag == "a" else label_tag
+            if label and (label_tag != "a" or not label.startswith(("http://", "https://"))):
+                self.reader_labels[(label_tag, destination, attribute)].append(label)
+        if tag not in PAIRED_HTML_TAGS:
+            return
+        if self.tag_stack and self.tag_stack[-1] == tag:
+            self.tag_stack.pop()
+            return
+        try:
+            index = len(self.tag_stack) - self.tag_stack[::-1].index(tag) - 1
+        except ValueError:
+            self.unmatched_closing[tag] += 1
+            return
+        self.crossed_tags[(tag, tuple(self.tag_stack[index + 1:]))] += 1
+        del self.tag_stack[index]
+
+
+MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+
+
+class ParsedMarkdown(NamedTuple):
+    tokens: tuple[Token, ...]
+    references: tuple[dict, ...]
+
+
+@lru_cache(maxsize=32)
+def parsed_markdown(text):
+    """Reuse a read-only parse across the checks on the current chapter."""
+    env = {}
+    tokens = tuple(MARKDOWN.parse(text, env))
+    return ParsedMarkdown(tokens, tuple(env.get("references", {}).values()))
+
+
+NONBREAKING_HEADING_DELIMITER = re.compile(r"^[ \t]{0,3}#{1,6}[\u00a0\u2007\u202f](?=[^\S\r\n]*\S)")
+
+
+def malformed_heading_lines(text):
+    """Return the line numbers of heading markers parsed as ordinary paragraph text."""
+    tokens = parsed_markdown(text).tokens
+    return [
+        token.map[0] + 1 for previous, token in zip(tokens, tokens[1:])
+        if previous.type == "paragraph_open" and token.map
+        and NONBREAKING_HEADING_DELIMITER.match(token.content)
+    ]
+
+
+HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
+TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
+CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
+TAB_DIRECTIVE_LINE = re.compile(
+    r"^[ \t]*(\{\{#(?:tabs?|endtabs?)(?:[ \t]+[^{}\r\n]*)?\}\})[ \t]*$", re.M,
+)
+NESTED_BLOCK_TYPES = frozenset({
+    "blockquote_open", "blockquote_close", "bullet_list_open", "bullet_list_close",
+    "ordered_list_open", "ordered_list_close", "list_item_open", "list_item_close",
+    "table_open", "table_close", "thead_open", "thead_close", "tbody_open", "tbody_close",
+    "tr_open", "tr_close", "th_open", "td_open", "hr",
+})
+FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
+CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
+MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
+CHANGED_HTML_CODE = "changed HTML code"
+MOVED_HTML_CONTENT = "moved HTML links, images, anchors, or code"
+INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
+LOCALIZED_HEADING_LABELS = frozenset({
+    "additional resources", "basic information", "examples", "further reading", "overview",
+    "assumptions and limitations", "unsupervised learning", "unsupervised learning algorithms",
+    "related reading", "related resources", "resources", "see also", "useful links",
+    "background", "conclusion", "introduction", "limitations", "summary", "protocols", "setter getter",
+    "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
+    "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
+    "classification head", "code example", "code representation", "entry length", "key components",
+    "key concepts", "mathematical definition", "parameters to tune",
+    "activation functions", "cnn code example", "cnn code training example", "example defining a cnn",
+    "neural networks", "transformer architecture",
+    "generate text functions", "loss functions", "pre train example", "text evaluation", "text generation", "training functions",
+    "naxusai autonomous offensive security", "modern security ai application security training platform",
+    "ksec academy in depth mobile ai security courses", "beaki food that fits you",
+})
+SHARED_HEADING_LABELS = {"fr": {"conclusion", "introduction", "limitations"}}
+SPANISH_SECTION_LABELS = {
+    "basic information": ("información básica", {"es"}),
+    "enumerate resources": ("enumerar recursos", {"es", "pt"}),
+    "security perspective": ("perspectiva de seguridad", {"es"}),
+}
+WELCOME_LINK_LABELS = {
+    "https://github.com/HackTricks-wiki/hacktricks": {
+        "hacktricks repository", "hacktricks-wiki/hacktricks — github repository",
+    },
+    "https://github.com/HackTricks-wiki/hacktricks-cloud": {
+        "hacktricks cloud repository", "hacktricks-wiki/hacktricks-cloud — github repository",
+    },
+    "https://github.com/HackTricks-wiki/hacktricks/blob/master/src/LICENSE.md": {"hacktricks license"},
+    "https://creativecommons.org/licenses/by-nc/4.0/": {"creative commons cc by-nc 4.0 deed"},
+}
+GERMAN_REPOSITORY_LABEL = re.compile(
+    r"(?:HackTricks(?:-Cloud)?-Repository|HackTricks-wiki/hacktricks(?:-cloud)? — GitHub-Repository)",
+    re.IGNORECASE,
+)
+READER_ACTION_LINKS = frozenset({
+    "back to top", "click here", "continue reading", "learn more", "read more", "view on github",
+})
+READER_TABLE_HEADERS = frozenset({
+    "audit log method", "audit service method", "billing information", "cloudtrail event",
+    "common manual weakening", "default behavior", "default state", "default visibility", "event source",
+    "event type", "expected result", "failure means", "log type", "logged by default", "main use",
+    "runtime platform", "shared resources", "team settings", "why it matters",
+})
+READER_TABLE_PERMISSIONS = frozenset({
+    "full access", "full access except delete", "limited read only", "no access", "read only",
+})
+EXAMPLE_DISCLOSURE_PREFIX = re.compile(r"^examples?\s*[:：–—-]", re.I)
+VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
+MARKDOWN_BLOCK_NAMES = {
+    "paragraph_open": "paragraphs",
+    "list_item_open": "list_entries",
+    "tr_open": "table_rows",
+    "th_open": "table_header_cells",
+    "td_open": "table_data_cells",
+}
+TABLE_CELL_TYPES = frozenset({"th_open", "td_open"})
+VISIBLE_INLINE_HTML = re.compile(r"<(?:img|input|svg|video|audio|iframe|canvas|math)\b", re.I)
+PARAGRAPH_DIRECTIVES = re.compile(
+    r"\{\{#ref\}\}.*?\{\{#endref\}\}|\{\{#[^{}]*\}\}|"
+    r"<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>|<!--.*?-->",
+    re.I | re.S,
+)
+ADDITIVE_LIST_SEPARATOR = re.compile(r"\s*(?:[,、，،](?:\s*and)?|and)\s*", re.I)
+ARTICLE_BEFORE_INLINE_ELEMENT = re.compile(r"\bthe[ \t]+(?=\x00)", re.I)
+CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
+CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:%()。！？、；：，％…（）「」『』《》【】〈〉〔〕［］“”‘’"
+CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:%。！？、；：，％…"
+CJK_PARENTHETICAL_END = re.compile(r".+(?:\([^()\r\n]+\)|（[^（）\r\n]+）)$")
+SLASH_PREFIXED_LABEL = re.compile(r"/[A-Za-z][A-Za-z0-9_./-]*")
+PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
+CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
+
+
+def repair_cjk_bold_boundaries(text):
+    """Repair visible CJK bold delimiters around prose, links, and inline code."""
+    offsets = markdown_line_offsets(text)
+    changes = {}
+    for block in parsed_markdown(text).tokens:
+        if block.type != "inline" or not block.map:
+            continue
+        start, end = (offsets[index] for index in block.map)
+        raw_block = text[start:end]
+        children = block.children or ()
+        for token in children:
+            if token.type != "text" or "**" not in token.content:
+                continue
+            for match in PLAIN_BOLD_SPAN.finditer(token.content):
+                original, phrase = match[0], match[1]
+                if raw_block.count(original) != 1:
+                    continue
+                location = raw_block.index(original)
+                followed_by_cjk = CJK_TEXT.match(raw_block, location + len(original)) is not None
+                boundaries = CJK_BOLD_BOUNDARIES
+                if followed_by_cjk and CJK_PARENTHETICAL_END.fullmatch(phrase.strip(CJK_BOLD_LABEL_END)):
+                    boundaries = CJK_BOLD_LABEL_END
+                if SLASH_PREFIXED_LABEL.fullmatch(phrase):
+                    # Preserve the punctuation of a path or menu label inside the bold span.
+                    prefix = " " if location and CJK_TEXT.fullmatch(raw_block[location - 1]) else ""
+                    suffix = " " if followed_by_cjk and phrase.endswith((".", "/", "-", "_")) else ""
+                    if prefix or suffix:
+                        changes[start + location] = (original, prefix + original + suffix)
+                        continue
+                if not CJK_TEXT.search(phrase):
+                    # Keep punctuation such as the closing parenthesis in "Query (Q)".
+                    if not followed_by_cjk:
+                        continue
+                    if phrase[0] == phrase[-1] and phrase[0] in "\"'":
+                        boundaries = phrase[0]
+                    else:
+                        boundaries = CJK_BOLD_LABEL_END
+                body = phrase.strip(boundaries)
+                if not body:
+                    continue
+                if body != phrase:
+                    prefix_length = len(phrase) - len(phrase.lstrip(boundaries))
+                    replacement = f"{phrase[:prefix_length]}**{body}**{phrase[prefix_length + len(body):]}"
+                elif followed_by_cjk and phrase.endswith((")", "）")):
+                    replacement = original + " "
+                else:
+                    continue
+                position = start + location
+                if position > 0 and text[position - 1] in {"\\", "*"}:
+                    continue
+                if text.startswith("*", position + len(original)):
+                    continue
+                changes[position] = (original, replacement)
+        for previous, code, suffix in zip(children, children[1:], children[2:]):
+            if ((previous.type, code.type, suffix.type) != ("text", "code_inline", "text")
+                    or not previous.content.endswith("**") or not suffix.content.startswith("**")
+                    or not CJK_TEXT.match(suffix.content[2:])):
+                continue
+            original = f"**{code.markup}{code.content}{code.markup}**"
+            if raw_block.count(original) != 1:
+                continue
+            location = raw_block.index(original)
+            if (not CJK_TEXT.match(raw_block, location + len(original))
+                    or (location > 0 and raw_block[location - 1] in {"\\", "*"})):
+                continue
+            changes[start + location] = (original, original + " ")
+        for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
+            if (
+                (previous.type, link.type, label.type, close.type, suffix.type)
+                != ("text", "link_open", "text", "link_close", "text")
+                or not previous.content.endswith("**")
+                or not suffix.content.startswith("**")
+                or not CJK_TEXT.match(suffix.content[2:])
+            ):
+                continue
+            matches = [match for match in CJK_BOLD_LINK.finditer(raw_block)
+                       if match.groups() == (label.content, link.attrGet("href"))
+                       and CJK_TEXT.match(raw_block, match.end())]
+            if len(matches) == 1:
+                match = matches[0]
+                changes[start + match.start()] = (match[0], f"[**{match[1]}**]({match[2]})")
+    if not changes:
+        return text
+    before = markdown_inventory(text)
+    repaired = text
+    for position, (original, replacement) in sorted(changes.items(), reverse=True):
+        repaired = repaired[:position] + replacement + repaired[position + len(original):]
+    after = markdown_inventory(repaired)
+    if after.visible_bold_markers >= before.visible_bold_markers or after.literals != before.literals:
+        return text
+    if after.targets != before.targets:
+        return text
+    return repaired
+
+
+ITALIC_LABEL = re.compile(r"(?<![\w\\])_[A-Za-z][A-Za-z0-9 .()/→-]*_(?!_)")
+
+
+def repair_cjk_italic_boundaries(text):
+    """Restore an italic UI label when the following CJK text obscures its closing delimiter."""
+    offsets = markdown_line_offsets(text)
+    insertions = set()
+    for token in parsed_markdown(text).tokens:
+        if token.type != "inline" or not token.map:
+            continue
+        start, end = (offsets[line] for line in token.map)
+        raw = text[start:end]
+        visible = {match[0] for child in token.children or () if child.type == "text"
+                   for match in ITALIC_LABEL.finditer(child.content)}
+        for match in ITALIC_LABEL.finditer(raw):
+            if match[0] in visible and raw.count(match[0]) == 1 and CJK_TEXT.match(raw, match.end()):
+                insertions.add(start + match.end())
+    for position in sorted(insertions, reverse=True):
+        text = text[:position] + " " + text[position:]
+    return text
+
+
+class RenderedFence(NamedTuple):
+    payload: tuple[str, str]
+    section: int
+    containers: tuple[tuple[str, int], ...]
+
+
+class ParagraphProse(NamedTuple):
+    has_letters: bool
+    additive_list: bool
+
+
+class MarkdownInventory(NamedTuple):
+    blocks: Counter
+    table_cells: tuple[tuple[tuple[bool, ...], ...], ...]
+    heading_levels: tuple[str, ...]
+    heading_labels: tuple[str, ...]
+    populated_headings: tuple[bool, ...]
+    paragraph_prose: tuple[ParagraphProse, ...]
+    nested_blocks: tuple[tuple[str, str | None], ...]
+    callouts: tuple[tuple[int, str], ...]
+    tab_positions: tuple[tuple[int, bool, str], ...]
+    targets: Counter
+    empty_links: Counter
+    literals: Counter
+    html_code: Counter
+    html_positions: tuple[tuple[int, str, str | tuple[tuple[str, str], ...]], ...]
+    html_prose: tuple[tuple[int, str, bool], ...]
+    inline_positions: tuple[tuple[int, str, str], ...]
+    prose_blocks: frozenset[int]
+    inline_formatting: Counter
+    adjacent_emphasis: Counter
+    visible_bold_markers: int
+    reader_labels: dict
+    rendered_fences: tuple[RenderedFence, ...]
+    fenced_reader_labels: Counter
+    disclosures: tuple[tuple[str, tuple[bool, str] | tuple[()] | None], ...]
+    open_tags: Counter
+    unmatched_closing: Counter
+    crossed_tags: Counter
+
+
+def callout_start(tokens, index):
+    if tokens[index + 1].type == "paragraph_open":
+        return CALLOUT_MARKER.match(tokens[index + 2].content)
+    return None
+
+
+def soft_wrapped_prose(text):
+    """Join Markdown soft breaks inside paragraphs for sentence matching."""
+    content = text.rstrip()
+    if "\n" not in content and "\r" not in content:
+        return ""
+    tokens = parsed_markdown(text).tokens
+    quote_depth = 0
+    paragraphs = []
+    separators = {"hardbreak": "\n", "softbreak": " ", "code_inline": " ", "image": " "}
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            quote_depth += 1
+        elif token.type == "blockquote_close":
+            quote_depth -= 1
+        elif token.type == "inline" and not quote_depth and tokens[index - 1].type == "paragraph_open":
+            parts = token.children or ()
+            if any(part.type == "softbreak" for part in parts):
+                paragraphs.append("".join(
+                    part.content if part.type in {"text", "html_inline"}
+                    else separators.get(part.type, "")
+                    for part in parts
+                ))
+    return reader_text("\n\n".join(paragraphs), include_quotes=False)
+
+
+def authored_callout_text(text):
+    """Collect reader instructions inside callouts, excluding ordinary quotations."""
+    if "[!" not in text:
+        return ""
+    tokens = parsed_markdown(text).tokens
+    scopes = []
+    paragraphs = []
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            scopes.append(bool(callout_start(tokens, index)))
+        elif token.type == "blockquote_close":
+            scopes.pop()
+        elif token.type == "inline" and scopes and all(scopes):
+            paragraphs.append(CALLOUT_MARKER.sub("", token.content).replace("\n", " "))
+    return reader_text("\n\n".join(paragraphs), include_quotes=False)
+
+
+def visible_inline_content(children):
+    return any(
+        child.type == "image"
+        or child.type in {"text", "code_inline"} and child.content.strip()
+        or child.type == "html_inline" and VISIBLE_INLINE_HTML.match(child.content)
+        for child in children
+    )
+
+
+def paragraph_prose(children):
+    fragments = []
+    in_link = False
+    for child in children:
+        if child.type == "link_open":
+            in_link = True
+            fragments.append("\0")
+        elif child.type == "link_close":
+            in_link = False
+        elif not in_link and child.type in {"code_inline", "image"}:
+            fragments.append("\0")
+        elif not in_link and child.type in {"text", "html_inline"}:
+            fragments.append(child.content)
+        elif not in_link and child.type in {"softbreak", "hardbreak"}:
+            fragments.append("\n")
+    rendered = PARAGRAPH_DIRECTIVES.sub("", "".join(fragments))
+    rendered = TASK_LIST_MARKER.sub("", CALLOUT_MARKER.sub("", rendered))
+    rendered = re.sub(r"<[^>]*>", "", rendered)
+    rendered = ARTICLE_BEFORE_INLINE_ELEMENT.sub("", rendered)
+    parts = rendered.split("\0")
+    # A translated enumeration may use commas for every separator, including English "and".
+    additive_list = (
+        len(parts) > 2 and not any(character.isalnum() for character in parts[0] + parts[-1])
+        and all(ADDITIVE_LIST_SEPARATOR.fullmatch(separator) for separator in parts[1:-1])
+    )
+    return ParagraphProse(any(character.isalpha() for character in rendered), additive_list)
+
+
+@lru_cache(maxsize=128)
+def markdown_inventory(text):
+    """Inventory structural blocks and protected content with a CommonMark parser."""
+    blocks, targets, literals = Counter(), Counter(), Counter()
+    empty_links = Counter()
+    table_cells = []
+    heading_levels = []
+    heading_labels = []
+    populated_headings = []
+    paragraphs = []
+    nested_blocks = []
+    callouts = []
+    tab_positions = []
+    quote_number = 0
+    inline_positions = []
+    prose_blocks = set()
+    inline_formatting = Counter()
+    adjacent_emphasis = Counter()
+    visible_bold_markers = 0
+    reader_labels = defaultdict(list)
+    rendered_fences = []
+    fence_containers = []
+    container_counts = Counter()
+    fenced_reader_labels = Counter()
+    inline_block = 0
+    html = ChapterHTML(capture_code=True)
+    tokens, references = parsed_markdown(text)
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open":
+            blocks[token.tag] += 1
+            heading_levels.append(token.tag)
+            html.section = len(heading_levels)
+            heading = tokens[index + 1]
+            attributes = HEADING_ATTRIBUTES.search(heading.content)
+            children = heading.children or ()
+            if attributes:
+                children = MARKDOWN.parseInline(heading.content[:attributes.start()])[0].children or ()
+            populated_headings.append(visible_inline_content(children))
+            text = "".join(child.content if child.type == "text" else " "
+                           for child in children if child.type in {"text", "softbreak", "hardbreak"})
+            heading_labels.append(text if not any(child.type in {"code_inline", "image"} for child in children) else "")
+            if attributes:
+                for attribute in attributes[1].split():
+                    if attribute.startswith("#") and len(attribute) > 1:
+                        targets[("heading id", attribute[1:])] += 1
+        elif token.type in {"paragraph_open", "list_item_open", "tr_open", "th_open", "td_open"}:
+            blocks[token.type] += 1
+        elif token.type == "code_block":
+            literals[("indented code", token.content)] += 1
+        elif token.type == "html_block":
+            html.feed(token.content)
+        elif token.type == "fence":
+            rendered_fences.append(RenderedFence(
+                (token.info, token.content), len(heading_levels), tuple(fence_containers),
+            ))
+            if HTML_TEXT_LABEL_OPEN.search(token.content):
+                fenced_html = ChapterHTML()
+                fenced_html.feed(token.content)
+                fenced_html.close()
+                fenced_reader_labels.update({key: len(labels) for key, labels in fenced_html.reader_labels.items()
+                                             if key[2] in HTML_TEXT_LABEL_TAGS})
+
+        if token.type == "table_open":
+            table_cells.append([])
+        elif token.type == "tr_open":
+            table_cells[-1].append([])
+        elif token.type in TABLE_CELL_TYPES:
+            children = tokens[index + 1].children or ()
+            table_cells[-1][-1].append(visible_inline_content(children))
+            if not any(
+                child.type in {"code_inline", "image", "html_inline"} for child in children
+            ):
+                label = "".join(child.content for child in children if child.type == "text").strip()
+                if token.type == "th_open" and label:
+                    location = (len(table_cells), len(table_cells[-1][-1]))
+                    reader_labels[("Markdown table", location, "table_header")].append(label)
+                elif " ".join(label.casefold().replace("-", " ").split()) in READER_TABLE_PERMISSIONS:
+                    location = (len(table_cells), len(table_cells[-1]), len(table_cells[-1][-1]))
+                    reader_labels[("Markdown table", location, "table_permission")].append(label)
+
+        if token.type == "blockquote_open":
+            quote_number += 1
+            if marker := callout_start(tokens, index):
+                callouts.append((quote_number, marker[1].lower()))
+        if token.type in NESTED_BLOCK_TYPES:
+            attribute = token.attrGet("start") if token.type == "ordered_list_open" else token.attrGet("style")
+            nested_blocks.append((token.type, attribute))
+            container, _, boundary = token.type.rpartition("_")
+            if container in FENCE_CONTAINER_TYPES:
+                if boundary == "open":
+                    container_counts[container] += 1
+                    fence_containers.append((container, container_counts[container]))
+                else:
+                    fence_containers.pop()
+        if token.type == "inline":
+            inline_block += 1
+            cursor = 0
+            for directive in TAB_DIRECTIVE_LINE.finditer(token.content):
+                follows_prose = bool(token.content[cursor:directive.start()].strip())
+                tab_positions.append((inline_block, follows_prose, directive[1]))
+                cursor = directive.end()
+            parent_type = tokens[index - 1].type
+            if parent_type == "paragraph_open" or parent_type in TABLE_CELL_TYPES:
+                prose = paragraph_prose(token.children or ())
+                if parent_type == "paragraph_open":
+                    paragraphs.append(prose)
+                if prose.has_letters:
+                    prose_blocks.add(inline_block)
+            if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":
+                marker = TASK_LIST_MARKER.match(token.content)
+                if marker:
+                    nested_blocks.append(("task list item", marker[1].lower()))
+        in_link = False
+        inline_tokens = token.children or ()
+        punctuation_bold_closings = set()
+        for position, inline in enumerate(inline_tokens):
+            if inline.type == "text":
+                visible_bold_markers += len(VISIBLE_BOLD_MARKER.findall(inline.content))
+                html.handle_data(inline.content)
+            elif inline.type in INLINE_FORMAT_TYPES:
+                if inline.type == "hardbreak":
+                    html.handle_data(" ")
+                if inline.type == "strong_open" and position + 2 < len(inline_tokens):
+                    data, closing = inline_tokens[position + 1:position + 3]
+                    if (data.type == "text" and closing.type == "strong_close"
+                            and all(char.isspace() or unicodedata.category(char).startswith("P") for char in data.content)):
+                        punctuation_bold_closings.add(position + 2)
+                        continue
+                # Adjacent emphasis on words in the same phrase can merge when
+                # the word order changes. Whitespace between them has no text
+                # that needs to remain outside the emphasis.
+                if inline.type in {"em_open", "strong_open"} and position >= 2:
+                    previous, separator = inline_tokens[position - 2:position]
+                    if (position - 2 not in punctuation_bold_closings
+                            and previous.type == inline.type.replace("_open", "_close")
+                            and previous.level == separator.level == inline.level
+                            and separator.type == "text" and not separator.content.strip()):
+                        adjacent_emphasis[(inline_block, inline.type)] += 1
+                inline_formatting[(inline_block, inline.type)] += 1
+            elif inline.type == "code_inline":
+                html.handle_data(inline.content, literal_code=True)
+                literals[("inline code", inline.content)] += 1
+                kind = "linked inline code" if in_link else "inline code"
+                inline_positions.append((inline_block, kind, inline.content))
+            elif inline.type == "link_open":
+                in_link = True
+                href = inline.attrGet("href")
+                targets[("link", href)] += 1
+                inline_positions.append((inline_block, "link", href))
+                label_parts = list(takewhile(
+                    lambda part: part.type != "link_close", inline_tokens[position + 1:],
+                ))
+                if not visible_inline_content(label_parts):
+                    empty_links[href] += 1
+                if (inline.attrGet("title") or "").strip():
+                    reader_labels[("Markdown link", href, "title")].append(inline.attrGet("title"))
+                if href in WELCOME_LINK_LABELS or all(part.type != "code_inline" for part in label_parts):
+                    label = "".join(part.content for part in label_parts if part.type in {"text", "code_inline"})
+                    if label.strip() and not label.lstrip().startswith(("http://", "https://")):
+                        reader_labels[("Markdown link", href, "link_label")].append(label)
+            elif inline.type == "link_close":
+                in_link = False
+            elif inline.type == "image":
+                src = inline.attrGet("src")
+                targets[("image", src)] += 1
+                inline_positions.append((inline_block, "image", src))
+                if inline.content.strip():
+                    reader_labels[("Markdown image", src, "alt")].append(inline.content)
+                if (inline.attrGet("title") or "").strip():
+                    reader_labels[("Markdown image", src, "title")].append(inline.attrGet("title"))
+            elif inline.type == "html_inline":
+                html.feed(inline.content)
+            elif inline.type == "softbreak":
+                html.handle_data(" ")
+    html.close()
+    for definition in references:
+        targets[("reference definition", definition["href"])] += 1
+        if (definition.get("title") or "").strip():
+            reader_labels[("Markdown reference", definition["href"], "title")].append(definition["title"])
+    targets.update(html.targets)
+    reader_labels.update(html.reader_labels)
+    return MarkdownInventory(
+        blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
+        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
+        tuple(nested_blocks), tuple(callouts), tuple(tab_positions), targets, empty_links, literals, html.code_literals,
+        tuple(html.protected_positions), tuple(html.prose_elements), tuple(inline_positions), frozenset(prose_blocks),
+        inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
+        tuple(rendered_fences), fenced_reader_labels, tuple(html.disclosures), Counter(html.tag_stack),
+        html.unmatched_closing, html.crossed_tags,
+    )
+
+
+def emptied_table_cells(original, localized):
+    if original.table_cells == localized.table_cells or len(original.table_cells) != len(localized.table_cells):
+        return 0
+    return sum(
+        before and not after
+        for old_table, new_table in zip(original.table_cells, localized.table_cells)
+        if tuple(map(len, old_table)) == tuple(map(len, new_table))
+        for old_row, new_row in zip(old_table, new_table)
+        for before, after in zip(old_row, new_row)
+    )
+
+
+def emptied_headings(original, localized):
+    if original.heading_levels != localized.heading_levels:
+        return 0
+    return sum(before and not after for before, after in zip(original.populated_headings, localized.populated_headings))
+
+
+def emptied_paragraph_prose(original, localized):
+    if (len(original.paragraph_prose) != len(localized.paragraph_prose)
+            or original.nested_blocks != localized.nested_blocks or original.inline_positions != localized.inline_positions):
+        return 0
+    return sum(before.has_letters and not after.has_letters and not (before.additive_list and after.additive_list)
+               for before, after in zip(original.paragraph_prose, localized.paragraph_prose))
+
+
+def emptied_links(original, localized):
+    return sum(
+        count for href, count in (localized.empty_links - original.empty_links).items()
+        if original.targets[("link", href)] == localized.targets[("link", href)]
+    )
+
+
+def emptied_html_prose(original, localized):
+    original_shape = [(section, tag) for section, tag, _ in original.html_prose]
+    localized_shape = [(section, tag) for section, tag, _ in localized.html_prose]
+    if original_shape == localized_shape:
+        return any(old[2] and not new[2] for old, new in zip(original.html_prose, localized.html_prose))
+    original_populated = Counter((section, tag) for section, tag, populated in original.html_prose if populated)
+    localized_populated = Counter((section, tag) for section, tag, populated in localized.html_prose if populated)
+    return bool(original_populated - localized_populated)
+
+
+def inline_positions_changed(original, localized):
+    if original.inline_positions == localized.inline_positions:
+        return False
+    shared_prose = original.prose_blocks & localized.prose_blocks
+
+    def normalize(positions):
+        # Allow word order changes within prose while keeping each literal in
+        # its own paragraph and on the same side of every link and image.
+        normalized = []
+        for (block, kind), entries in groupby(positions, key=lambda entry: entry[:2]):
+            normalized.extend(sorted(entries) if block in shared_prose and kind == "inline code" else entries)
+        return normalized
+
+    return normalize(original.inline_positions) != normalize(localized.inline_positions)
+
+
+def markdown_problems(source, translated, *, allow_source_aliases=False):
+    """Return actionable diagnostics without including any prose or code in logs."""
+    original = markdown_inventory(source)
+    localized = markdown_inventory(translated)
+    problems = []
+    if original.blocks - localized.blocks:
+        problems.append("missing Markdown sections, paragraphs, list entries, or table cells")
+    if emptied_table_cells(original, localized):
+        problems.append("emptied Markdown table cells")
+    if emptied_headings(original, localized):
+        problems.append("emptied Markdown headings")
+    if emptied_paragraph_prose(original, localized):
+        problems.append("emptied prose in Markdown paragraphs")
+    if original.heading_levels == localized.heading_levels and emptied_html_prose(original, localized):
+        problems.append("missing prose in HTML paragraphs or list items")
+    if emptied_links(original, localized):
+        problems.append("emptied Markdown link labels")
+    if original.heading_levels != localized.heading_levels:
+        problems.append("changed Markdown heading order or nesting")
+    if original.nested_blocks != localized.nested_blocks:
+        problems.append("changed Markdown lists, block quotes, tables, or thematic breaks")
+    if original.callouts != localized.callouts:
+        problems.append("changed Markdown callout types or positions")
+    if original.tab_positions != localized.tab_positions:
+        problems.append("changed mdBook tab boundaries or selectors")
+    if original.disclosures != localized.disclosures:
+        problems.append("changed HTML disclosure structure or settings")
+    old_targets, new_targets = original.targets, localized.targets
+    if allow_source_aliases:
+        old_targets = {key: count for key, count in old_targets.items() if key[1] != "translation alias"}
+        new_targets = {key: count for key, count in new_targets.items() if key[1] != "translation alias"}
+    if old_targets != new_targets:
+        problems.append("changed link, image, or HTML anchor targets")
+    if original.literals != localized.literals:
+        problems.append("changed inline or indented code")
+    if original.html_code != localized.html_code:
+        problems.append(CHANGED_HTML_CODE)
+    if (old_targets == new_targets and original.html_code == localized.html_code
+            and original.heading_levels == localized.heading_levels
+            and original.html_positions != localized.html_positions):
+        problems.append(MOVED_HTML_CONTENT)
+    if original.rendered_fences != localized.rendered_fences:
+        if [fence.payload for fence in original.rendered_fences] != [
+            fence.payload for fence in localized.rendered_fences
+        ]:
+            problems.append(CHANGED_RENDERED_FENCES)
+        # Section and container ordinals only identify the same positions
+        # when their respective document structures agree.
+        elif any(
+            (original.heading_levels == localized.heading_levels and old.section != new.section)
+            or (original.nested_blocks == localized.nested_blocks and old.containers != new.containers)
+            for old, new in zip(original.rendered_fences, localized.rendered_fences)
+        ):
+            problems.append(MOVED_RENDERED_FENCES)
+    if (old_targets == new_targets and original.literals == localized.literals
+            and inline_positions_changed(original, localized)):
+        problems.append("moved Markdown links, images, or inline code")
+    old_runs = original.inline_formatting - original.adjacent_emphasis
+    new_runs = localized.inline_formatting - localized.adjacent_emphasis
+    if any(original.inline_formatting[key] != localized.inline_formatting[key] and old_runs[key] != new_runs[key]
+           for key in original.inline_formatting.keys() | localized.inline_formatting.keys()):
+        problems.append("changed Markdown emphasis, strikethrough, or hard line breaks")
+    if localized.visible_bold_markers > original.visible_bold_markers:
+        problems.append("introduced visible Markdown bold markers")
+    missing_labels = {key[2] for key, labels in original.reader_labels.items()
+                      if key[2] not in {"link_label", "table_header", "table_permission"}
+                      and len(localized.reader_labels.get(key, ())) < len(labels)}
+    if missing_labels - HTML_TEXT_LABEL_TAGS:
+        problems.append("missing image alternative text, tooltip, or accessible label")
+    if missing_labels & HTML_TEXT_LABEL_TAGS:
+        problems.append("missing figure caption or disclosure label")
+        if fenced_reader_label_deficit(source, translated):
+            problems.append("figure caption or disclosure label moved into a code fence")
+    if localized.open_tags - original.open_tags or localized.unmatched_closing - original.unmatched_closing:
+        problems.append("introduced unmatched HTML tags")
+    if localized.crossed_tags - original.crossed_tags:
+        problems.append("introduced incorrectly nested HTML tags")
+    return problems
+
+
+def html_code_differences(source, localized):
+    """Count changed HTML code and matching Markdown code without exposing text."""
+    def block_text(text):
+        return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+    def html_text(literals):
+        counts = Counter()
+        for (tag, text), count in literals.items():
+            key = ("inline", text) if tag == "code" else ("block", block_text(text))
+            counts[key] += count
+        return counts
+
+    def markdown_text(inventory):
+        counts = Counter()
+        for (kind, text), count in inventory.literals.items():
+            key = ("inline", text) if kind == "inline code" else ("block", block_text(text))
+            counts[key] += count
+        counts.update(("block", block_text(fence.payload[1])) for fence in inventory.rendered_fences)
+        return counts
+
+    def by_kind(entries):
+        counts = Counter()
+        for (kind, _), count in entries.items():
+            counts[kind] += count
+        return dict(counts)
+
+    original = markdown_inventory(source)
+    translated = markdown_inventory(localized)
+    old_html = html_text(original.html_code - translated.html_code)
+    new_html = html_text(translated.html_code - original.html_code)
+    old_markdown, new_markdown = map(markdown_text, (original, translated))
+    return {
+        "source_only_html": by_kind(old_html),
+        "localized_only_html": by_kind(new_html),
+        "matching_markup_changes": {
+            "html_to_markdown": by_kind(old_html & (new_markdown - old_markdown)),
+            "markdown_to_html": by_kind(new_html & (old_markdown - new_markdown)),
+        },
+    }
+
+
+def fenced_reader_label_deficit(source, localized):
+    """Count missing rendered labels with corresponding new labels inside code fences."""
+    original = markdown_inventory(source)
+    translated = markdown_inventory(localized)
+    new_fenced = translated.fenced_reader_labels - original.fenced_reader_labels
+    counts = Counter()
+    for key, count in new_fenced.items():
+        missing = len(original.reader_labels.get(key, ())) - len(translated.reader_labels.get(key, ()))
+        if missing > 0:
+            counts[key[2]] += min(count, missing)
+    return dict(counts)
+
+
+def copied_reader_labels(source, localized, language):
+    """Count copied English labels on the same rendered elements, without exposing their text."""
+    if language not in LANGUAGE_CODES:
+        return {}
+    categories = {
+        "alt": "image_alternative_text", "title": "tooltips", "aria-label": "accessible_labels",
+        "figcaption": "figure_captions", "summary": "disclosure_labels", "table_header": "table_headers",
+    }
+    label_starts = {"diagram", "download", "image", "list", "map", "open", "photo", "see", "show", "view"}
+    counts = Counter()
+    original = markdown_inventory(source).reader_labels
+    translated = markdown_inventory(localized).reader_labels
+
+    def words(labels, attribute):
+        values = Counter()
+        for label in labels:
+            phrase = tuple(re.findall(r"[^\W\d_]+", label.casefold()))
+            if attribute == "summary":
+                if EXAMPLE_DISCLOSURE_PREFIX.match(label):
+                    phrase = ("example",)
+                elif language in SCRIPTS and {"support", "hacktricks"}.issubset(phrase):
+                    phrase = ("support", "hacktricks", "cloud") if "cloud" in phrase else ("support", "hacktricks")
+            values[phrase] += 1
+        return values
+
+    for key, labels in original.items():
+        tag, destination, attribute = key
+        if tag == "Markdown reference" or key not in translated:
+            continue
+        localized_labels = translated[key]
+        if language == "de" and attribute == "link_label" and destination in WELCOME_LINK_LABELS:
+            localized_labels = [label for label in localized_labels if not GERMAN_REPOSITORY_LABEL.fullmatch(label)]
+        for phrase, count in (words(labels, attribute) & words(localized_labels, attribute)).items():
+            if attribute == "table_permission":
+                counts["table_permissions"] += count
+                continue
+            if attribute == "table_header":
+                if " ".join(phrase) in READER_TABLE_HEADERS:
+                    counts["table_headers"] += count
+                continue
+            substantial_english = (
+                len(phrase) >= 5 and (len(phrase) >= 8 or phrase[0] in label_starts)
+                and len((ENGLISH_FUNCTION_WORDS | {"of"}).intersection(phrase)) >= 2
+            )
+            english_image_description = (
+                attribute == "alt" and (language in SCRIPTS or language == "sr")
+                and "".join(phrase).isascii()
+                and (phrase[-1:] in {("logo",), ("screenshot",), ("diagram",)} or phrase[-2:] == ("github", "stats"))
+            )
+            english_disclosure_label = attribute == "summary" and phrase in {
+                ("example",), ("support", "hacktricks"), ("support", "hacktricks", "cloud"),
+            }
+            if attribute == "link_label":
+                text = " ".join(phrase)
+                welcome_labels = WELCOME_LINK_LABELS.get(destination, ())
+                if (text in READER_ACTION_LINKS
+                        or any(text == " ".join(re.findall(r"[^\W\d_]+", label)) for label in welcome_labels)
+                        or (substantial_english and phrase[0] in {"check", "follow", "learn", "read", "see", "view"})):
+                    counts["link_labels"] += count
+            elif substantial_english or english_image_description or english_disclosure_label:
+                counts[categories[attribute]] += count
+    return dict(counts)
+
+
+def copied_heading_count(source, localized, language):
+    """Count untranslated headings even when sections have moved or been lost."""
+    if language not in LANGUAGE_CODES:
+        return 0
+
+    def headings(text):
+        inventory = markdown_inventory(text)
+        return Counter(
+            (level, " ".join(re.findall(r"[^\W\d_]+", label.casefold())))
+            for level, label in zip(inventory.heading_levels, inventory.heading_labels)
+        )
+
+    original = headings(source)
+    translated = headings(localized)
+    english_labels = LOCALIZED_HEADING_LABELS - SHARED_HEADING_LABELS.get(language, set())
+    copied = Counter()
+    for (level, label), count in original.items():
+        if label in english_labels:
+            copied[level, label] += count
+        spanish, accepted = SPANISH_SECTION_LABELS.get(label, (None, ()))
+        if spanish and language not in accepted:
+            copied[level, spanish] += count
+    return (copied & translated).total()
+
+
+def missing_markdown_blocks(source, translated):
+    """Return counts of missing Markdown blocks and cell contents without exposing the text."""
+    original = markdown_inventory(source)
+    localized = markdown_inventory(translated)
+    deficit = original.blocks - localized.blocks
+    missing = {
+        MARKDOWN_BLOCK_NAMES.get(kind, f"{kind}_headings"): count
+        for kind, count in sorted(deficit.items())
+    }
+    if emptied := emptied_table_cells(original, localized):
+        missing["emptied_table_cells"] = emptied
+    if emptied := emptied_headings(original, localized):
+        missing["emptied_headings"] = emptied
+    if emptied := emptied_paragraph_prose(original, localized):
+        missing["emptied_paragraphs"] = emptied
+    if emptied := emptied_links(original, localized):
+        missing["emptied_links"] = emptied
+    return missing
+
+
+class RenderedSidebar(HTMLParser):
+    """Read the language, sections, and chapter links in mdBook's sidebar."""
+
+    def __init__(self):
+        super().__init__()
+        self.language = None
+        self.sections = []
+        self.chapters = []
+        self.in_section = False
+        self.wrapper_depth = 0
+        self.chapter_number = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = attrs.get("class", "").split()
+        if tag == "html":
+            self.language = attrs.get("lang")
+        elif tag == "li" and "part-title" in classes:
+            self.sections.append("")
+            self.in_section = True
+        elif tag == "span" and "chapter-link-wrapper" in classes:
+            self.chapters.append(["", ""])
+            self.wrapper_depth = 1
+        elif self.wrapper_depth and tag == "strong" and attrs.get("aria-hidden") == "true":
+            self.chapter_number = True
+        elif self.wrapper_depth and tag in {"a", "span"}:
+            self.wrapper_depth += 1
+            if tag == "a" and "href" in attrs and "chapter-fold-toggle" not in classes:
+                self.chapters[-1][1] = attrs["href"]
+
+    def handle_endtag(self, tag):
+        if tag == "li":
+            self.in_section = False
+        elif tag == "strong":
+            self.chapter_number = False
+        elif self.wrapper_depth and tag in {"a", "span"}:
+            self.wrapper_depth -= 1
+
+    def handle_data(self, data):
+        if self.in_section:
+            self.sections[-1] += data
+        elif self.wrapper_depth and not self.chapter_number:
+            self.chapters[-1][0] += data
+
+
+def sidebar_destination(url, *, source=False):
+    # Relative Markdown links are rendered as HTML links, with README.md
+    # becoming index.html. Compare decoded paths and keep the fragment.
+    if not url:
+        return ""
+    link = urlsplit(url)
+    if link.scheme or link.netloc:
+        return url
+    path = unquote(link.path)
+    if path:
+        path = posixpath.normpath(path)
+        if source and path.lower().endswith(".md"):
+            root, name = posixpath.split(path)
+            path = posixpath.join(root, "index.html" if name.lower() == "readme.md" else name[:-3] + ".html")
+    return path, link.query, unquote(link.fragment)
+
+
+def check_rendered_sidebar(summary, html, language):
+    sidebar = RenderedSidebar()
+    sidebar.feed(html)
+    sidebar.close()
+    if sidebar.language != language:
+        raise ValueError(f"Expected rendered sidebar language {language}, got {sidebar.language}")
+    sections, chapters = [], []
+    for prefix, label, suffix in summary_parts(summary):
+        if label is None:
+            continue
+        if prefix.lstrip().startswith("#"):
+            sections.append((label, "", ""))
+        else:
+            inline = MARKDOWN.parseInline("[chapter" + suffix)[0].children or ()
+            href = next((token.attrGet("href") for token in inline if token.type == "link_open"), "")
+            # The theme converts the marker in a draft label to an external link.
+            # toc.html retains that marker, which must be identical before conversion.
+            external = suffix.split("](", 1)[0]
+            chapters.append((label, sidebar_destination(href, source=True), external))
+
+    if len(sections) != len(sidebar.sections):
+        raise ValueError("Rendered sidebar section count differs from SUMMARY.md")
+    if len(chapters) != len(sidebar.chapters):
+        raise ValueError("Rendered sidebar chapter count differs from SUMMARY.md")
+
+    def meaningful(text):
+        return "".join(char for char in unicodedata.normalize("NFC", text) if char.isalnum())
+
+    for kind, expected, rendered in (
+        ("section", sections, [(label, "") for label in sidebar.sections]),
+        ("chapter", chapters, sidebar.chapters),
+    ):
+        for index, ((label, destination, external), entry) in enumerate(zip(expected, rendered), start=1):
+            rendered_label, rendered_href = entry
+            marker = SUMMARY_EXTERNAL.search(rendered_label.rstrip())
+            rendered_external = marker[1] if marker else ""
+            if external != rendered_external:
+                raise ValueError(f"Rendered sidebar {kind} {index} external destination differs from SUMMARY.md")
+            if marker:
+                rendered_label = rendered_label[:marker.start()]
+            inline = MARKDOWN.parseInline(label)[0].children or ()
+            expected_text = "".join(token.content for token in inline if token.type in {"text", "code_inline"})
+            if meaningful(expected_text) != meaningful(rendered_label):
+                raise ValueError(f"Rendered sidebar {kind} {index} differs from SUMMARY.md")
+            if destination != sidebar_destination(rendered_href):
+                raise ValueError(f"Rendered sidebar {kind} {index} destination differs from SUMMARY.md")
+
+
+def check_sidebar_script(summary, script, language):
+    """Verify the sidebar HTML embedded in the JavaScript loaded by book pages."""
+    literal = re.search(r"^\s*var toc = ('[^\r\n]*');$", script, re.MULTILINE)
+    if literal is None:
+        raise ValueError("Cannot find the embedded sidebar in toc.js")
+    try:
+        markup = ast.literal_eval(literal[1])
+    except (SyntaxError, ValueError) as exc:
+        raise ValueError("The embedded sidebar in toc.js is not a valid string") from exc
+    check_rendered_sidebar(summary, f'<html lang="{language}">{markup}</html>', language)
+
+
+def check_rendered_anchor_collisions(book_dir, pages=None):
+    # The print page intentionally combines IDs from different chapters.
+    chapters = book_dir.rglob("*.html") if pages is None else (book_dir / page for page in pages)
+    for chapter in chapters:
+        if chapter.name == "print.html":
+            continue
+        markup = chapter.read_text(encoding="utf-8")
+        if SOURCE_ANCHOR_CLASS not in markup:
+            continue
+        html = ChapterHTML()
+        html.feed(markup)
+        html.close()
+        ids = Counter()
+        aliases = set()
+        for (_, kind, ident), count in html.targets.items():
+            if kind in {"id", "name", "translation alias"} and ident:
+                ids[ident] += count
+                if kind == "translation alias":
+                    aliases.add(ident)
+        if any(ids[alias] > 1 for alias in aliases):
+            raise ValueError(f"Generated source bookmark duplicates a rendered ID in {chapter.relative_to(book_dir)}")
+
+
+def rendered_chapter_main(markup):
+    main = re.search(r"<main\b[^>]*>(.*?)</main\s*>", markup, re.I | re.S)
+    if not main:
+        raise ValueError("Rendered chapter has no main content")
+    return main[1]
+
+
+def rendered_chapter_bookmarks(markup):
+    """Extract addressable bookmarks from the chapter, excluding theme controls."""
+    html = ChapterHTML()
+    html.feed(rendered_chapter_main(markup))
+    html.close()
+    return {ident for _, kind, ident in html.targets if kind in {"id", "name", "translation alias"} and ident}
+
+
+ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
+SETEXT_HEADING_INDENT = re.compile(r"^ {0,3}")
+HEADING_LINK_TAGS = re.compile(
+    r"""(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)*""",
+    re.I,
+)
+HEADING_CITATION_SUFFIX = re.compile(r"(?:[ \t]*<sup>(?:\[\[\d+\]\]\(#references\))+</sup>)+[ \t]*\Z")
+# mdBook uses Rust's Unicode Alphabetic, Numeric, and White_Space properties.
+HEADING_EDGE_SPACES = regex.compile(r"\A\p{White_Space}+|\p{White_Space}+\Z")
+HEADING_ID_EXCLUDED = regex.compile(r"[^\p{Alphabetic}\p{Number}\p{White_Space}_-]")
+HEADING_ID_SPACES = regex.compile(r"\p{White_Space}")
+
+
+class ChapterHeading(NamedTuple):
+    line: int
+    level: str
+    anchor: str
+    alias_offset: int | None
+
+
+def chapter_headings(text):
+    """Return mdBook heading IDs and safe positions for source aliases."""
+    tokens = parsed_markdown(text).tokens
+    lines = re.split(r"\r\n?|\n", text)
+    generated = set()
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open":
+            continue
+        inline = tokens[index + 1]
+        attributes = HEADING_ATTRIBUTES.search(inline.content)
+        attributes_list = attributes[1].split() if attributes else ()
+        explicit = next((value[1:] for value in attributes_list
+                         if value.startswith("#") and len(value) > 1), None)
+        line = token.map[0]
+        if explicit:
+            yield ChapterHeading(line, token.tag, explicit, None)
+            continue
+
+        children = inline.children or ()
+        if attributes:
+            children = MARKDOWN.parseInline(inline.content[:attributes.start()])[0].children or ()
+        # The numeric citation labels contribute to the mdBook ID. Ignore only
+        # their known trailing HTML wrappers when deciding whether to add an alias.
+        citation = HEADING_CITATION_SUFFIX.search(inline.content)
+        markup_children = (MARKDOWN.parseInline(inline.content[:citation.start()])[0].children or ()
+                           if citation else children)
+        markup = "".join(child.content for child in markup_children if child.type == "html_inline")
+        text_parts = []
+        for child in children:
+            if child.type in {"text", "code_inline"}:
+                text_parts.append(child.content)
+            elif child.type in {"softbreak", "hardbreak"}:
+                text_parts.append(" ")
+        plain = HEADING_EDGE_SPACES.sub("", "".join(text_parts)).lower()
+        base = HEADING_ID_SPACES.sub("-", HEADING_ID_EXCLUDED.sub("", plain))
+        anchor = base
+        suffix = 1
+        while anchor in generated:
+            anchor = f"{base}-{suffix}"
+            suffix += 1
+        generated.add(anchor)
+        supported = (
+            bool(base) and not attributes and HEADING_LINK_TAGS.fullmatch(markup) is not None
+            and not any(child.type == "image" for child in children)
+        )
+        prefix = None
+        if supported and token.level == 0:
+            if token.markup.startswith("#"):
+                prefix = ATX_HEADING.match(lines[line])
+            elif token.markup in {"=", "-"} and token.map[1] - line == 2:
+                prefix = SETEXT_HEADING_INDENT.match(lines[line])
+        yield ChapterHeading(line, token.tag, anchor, prefix.end() if prefix is not None else None)
+
+
+REFERENCE_HEADING_LINE = re.compile(r"(#{2,6} )References(?=[ \t]*$)")
+
+
+def localize_reference_heading(text, label):
+    """Translate the visible bibliography label and retain the citation bookmark."""
+    if not label or label == "References" or "## References" not in text:
+        return text
+    lines = re.split(r"(\r\n?|\n)", text)
+    original = list(chapter_headings(text))
+    selected = [
+        index for index, heading in enumerate(original)
+        if heading.anchor == "references" and heading.alias_offset is not None
+        and REFERENCE_HEADING_LINE.match(lines[heading.line * 2])
+    ]
+    if len(selected) != 1:
+        return text
+    targets = markdown_inventory(text).targets
+    if any(key[1] in {"id", "name", "translation alias"} and key[-1] == "references" for key in targets):
+        return text
+    index = selected[0]
+    line_number = original[index].line * 2
+    lines[line_number] = REFERENCE_HEADING_LINE.sub(
+        lambda match: match[1] + f'<span class="{SOURCE_ANCHOR_CLASS}" id="references"></span>{label}',
+        lines[line_number], count=1,
+    )
+    updated = "".join(lines)
+    headings = list(chapter_headings(updated))
+    if (headings[:index] != original[:index] or headings[index + 1:] != original[index + 1:]
+            or len(headings) != len(original) or any(heading.anchor == "references" for heading in headings)):
+        return text
+    return updated
+
+
+def preserve_source_heading_anchors(source, localized):
+    """Keep source bookmarks when translation changes an mdBook section ID."""
+    source_headings = list(chapter_headings(source))
+    target_headings = list(chapter_headings(localized))
+    if [heading.level for heading in source_headings] != [heading.level for heading in target_headings]:
+        return localized
+
+    used = {heading.anchor for heading in target_headings}
+    raw_targets = markdown_inventory(localized).targets
+    used.update(target[-1] for target in raw_targets
+                if len(target) == 3 and target[1] in {"id", "name", "translation alias"})
+    lines = re.split(r"(\r\n?|\n)", localized)
+    for original, target in zip(source_headings, target_headings):
+        if original.alias_offset is None or target.alias_offset is None or original.anchor in used:
+            continue
+        line_index = target.line * 2
+        line = lines[line_index]
+        index = target.alias_offset
+        alias = f'<span class="{SOURCE_ANCHOR_CLASS}" id="{original.anchor}"></span>'
+        lines[line_index] = line[:index] + alias + line[index:]
+        used.add(original.anchor)
+    return "".join(lines)
+
+
+def chapter_title(text):
+    """Extract a reusable chapter title without carrying generated bookmarks into the sidebar."""
+    tokens = parsed_markdown(text).tokens
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.tag != "h1":
+            continue
+        title = tokens[index + 1].content
+        title = re.sub(r'^<span class="translation-source-anchor" id="[^"]+"></span>', "", title).strip()
+        content = MARKDOWN.parseInline(title)[0].children or ()
+        if title and "\n" not in title and all(
+            item.type not in {"html_inline", "image", "link_open"} for item in content
+        ):
+            return title
+        break
+    return None

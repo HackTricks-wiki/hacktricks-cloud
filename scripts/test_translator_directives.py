@@ -1,9 +1,29 @@
 import unittest
 
 from translator import preserve_mdbook_directives, preserve_reference_markup
+from translation_quality import markdown_problems
 
 
 class PreserveMdbookDirectivesTests(unittest.TestCase):
+    def test_reordered_tab_selectors_are_not_reassigned_to_the_wrong_content(self):
+        source = ('{{#tabs }}\n{{#tab name="First" }}\nFirst example.\n{{#endtab }}\n'
+                  '{{#tab name="Second" }}\nSecond example.\n{{#endtab }}\n{{#endtabs }}\n')
+        reordered = (source.replace('name="First"', 'name="Second"', 1)
+                     .replace('name="Second" }}\nSecond example.', 'name="First" }}\nDeuxième exemple.'))
+        self.assertEqual(preserve_mdbook_directives(source, reordered), source)
+
+    def test_prose_can_wrap_but_must_stay_inside_its_tab(self):
+        source = ('{{#tabs }}\n{{#tab name="Guide" }}\nRead the guide, then check the schedule.\n'
+                  '{{#endtab }}\n{{#endtabs }}\n')
+        localized = source.replace('Read the guide, then check the schedule.',
+                                   'Lisez le guide,\npuis vérifiez les horaires.')
+        moved = localized.replace('Lisez le guide,\npuis vérifiez les horaires.\n{{#endtab }}',
+                                  '{{#endtab }}\nLisez le guide,\npuis vérifiez les horaires.')
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(markdown_problems(source, moved), ['changed mdBook tab boundaries or selectors'])
+        literal = f'\n```text\n{source}```\n'
+        self.assertEqual(markdown_problems(source + literal, localized + literal), [])
+
     def test_restores_translated_directive_and_attribute_names(self):
         source = '''{{#tabs }}
 {{#tab name="API" }}
@@ -48,6 +68,17 @@ Gebruik die API.
 
 
 class PreserveReferenceMarkupTests(unittest.TestCase):
+    def test_preserves_blank_lines_and_line_endings_after_a_reference(self):
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=newline):
+                source = newline.join([
+                    "## References", "", "- [1] [English title](https://example.org/help)  ",
+                    "", "{{#include ../banners/footer.md}}", "",
+                ])
+                french = source.replace("English title", "Titre français")
+                model_output = french.replace("[1]", "[7]").replace("example.org", "example.com")
+                self.assertEqual(preserve_reference_markup(source, model_output), french)
+
     def test_restores_citations_numbers_and_urls_but_keeps_translated_titles(self):
         source = '''Claim.<sup>[[1]](#references)[[2]](#references)</sup>
 

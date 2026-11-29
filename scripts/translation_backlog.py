@@ -9,15 +9,169 @@ instead records the Git blob ID of every English page it has translated.
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
+from collections import Counter
+from errno import ENAMETOOLONG
+from html import unescape
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
+
+from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
+from translation_quality import (
+    CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
+    LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
+    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+    PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, spanish_prose_locations, suspected_spanish_blocks,
+    ChapterHTML, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
+)
+
+INSTALLATION_COMMENTS = {
+    "af": ("Laai die jongste weergawe af", "Kies jou taal", "Behou master vir Engels",
+           "Begin die houer met die pad na die bewaarplek"),
+    "de": ("Lade die neueste Version herunter", "Wähle deine Sprache", "Lass master für Englisch unverändert",
+           "Starte den Container mit dem Pfad zum Repository"),
+    "el": ("Κατέβασε την τελευταία έκδοση", "Επίλεξε τη γλώσσα σου", "Διατήρησε το master για τα αγγλικά",
+           "Εκτέλεσε το κοντέινερ με τη διαδρομή προς το αποθετήριο"),
+    "es": ("Descarga la última versión", "Elige tu idioma", "Deja master para usar el inglés",
+           "Inicia el contenedor con la ruta al repositorio"),
+    "fr": ("Téléchargez la dernière version", "Choisissez votre langue", "Gardez master pour l’anglais",
+           "Démarrez le conteneur en indiquant le chemin du dépôt"),
+    "hi": ("नवीनतम संस्करण डाउनलोड करें", "अपनी भाषा चुनें", "अंग्रेज़ी के लिए master रहने दें",
+           "रिपॉज़िटरी का पथ देकर कंटेनर शुरू करें"),
+    "it": ("Scarica l’ultima versione", "Scegli la tua lingua", "Lascia master per l’inglese",
+           "Avvia il contenitore specificando il percorso del repository"),
+    "ja": ("最新版をダウンロードする", "使用する言語を選ぶ", "英語を使う場合は master のままにする",
+           "リポジトリへのパスを指定してコンテナを起動する"),
+    "ko": ("최신 버전 다운로드", "사용할 언어 선택", "영어를 사용하려면 master를 그대로 둡니다",
+           "저장소 경로를 지정해 컨테이너를 실행합니다"),
+    "pl": ("Pobierz najnowszą wersję", "Wybierz język", "Pozostaw master, aby używać angielskiego",
+           "Uruchom kontener, podając ścieżkę do repozytorium"),
+    "pt": ("Baixe a versão mais recente", "Escolha seu idioma", "Mantenha master para usar o inglês",
+           "Inicie o contêiner informando o caminho do repositório"),
+    "sr": ("Преузмите најновију верзију", "Изаберите језик", "За енглески оставите master",
+           "Покрените контејнер и наведите путању до репозиторијума"),
+    "sw": ("Pakua toleo jipya zaidi", "Chagua lugha yako", "Acha master ili kutumia Kiingereza",
+           "Anzisha kontena kwa kutaja njia ya hazina ya msimbo"),
+    "tr": ("En son sürümü indirin", "Dilinizi seçin", "İngilizce için master değerini koruyun",
+           "Depo yolunu belirterek kapsayıcıyı başlatın"),
+    "uk": ("Завантажте останню версію", "Виберіть мову", "Для англійської залиште master",
+           "Запустіть контейнер, указавши шлях до репозиторію"),
+    "vi": ("Tải phiên bản mới nhất", "Chọn ngôn ngữ", "Giữ nguyên master để dùng tiếng Anh",
+           "Khởi động vùng chứa và chỉ định đường dẫn đến kho mã"),
+    "zh": ("下载最新版本", "选择要使用的语言", "使用英语时保留 master",
+           "指定仓库路径并启动容器"),
+}
+LANDING_CLONE_COMMAND = re.compile(
+    r"^git clone https://github\.com/HackTricks-wiki/hacktricks(?:-cloud)?\r?$", re.M,
+)
+LANDING_LANGUAGE_COMMENT = re.compile(r'^# "(?P<locale>[a-z]{2})" for [^\r\n]+', re.M)
+INSTALLATION_COMMENT = re.compile(
+    r'^(?:# (?:(?P<download>Download latest version of hacktricks(?: cloud)?)'
+    r'|(?P<choose>Select the language you want to use)'
+    r'|(?P<start>Run the docker container indicating the path to the hacktricks(?:-cloud)? folder))'
+    r'|(?P<export>export HT_LANG="master"[ \t]+# )Leave master for English)(?=\r?$)',
+    re.M,
+)
 
 
+SUMMARY_PATH = "src/SUMMARY.md"
 STATE_PATH = Path(".translation-source-blobs.json")
 # The last Translate All run that succeeded for every language, before the
 # large AWS/Azure/GCP technique PRs were merged.
 INITIAL_SOURCE_REF = "b9b85d019e2997ee1ca34fea60ec38d780aa3d9b"
+
+CLOUD_WELCOME_LINK = re.compile(
+    r"\$\$external:https://book\.hacktricks\.wiki/en/welcome/"
+    r"(?P<page>about-the-author|hacktricks-values-and-faq)\.html\$\$"
+)
+CLOUD_LANDING_FAQ = re.compile(
+    r"^(?P<label>(?:- \[\d+\] )?\[[^\]\r\n]+\]\()"
+    r"https://(?:app\.gitbook\.com/s/-L_2uGJGU7AVNRcqRvEi|book\.hacktricks\.wiki/en)"
+    r"/welcome/hacktricks-values-and-faq(?:\.html)?\)",
+    flags=re.MULTILINE,
+)
+REFERENCE_FOOTER = re.compile(
+    r"^- \[\d+\] \[[^\]\r\n]+\]\([^\r\n]+\)[ \t]*(?P<newline>\r?\n)"
+    r"(?P<gap>(?:[ \t]*\r?\n)*)(?P<include>\{\{#include (?:\./|(?:\.\./)*)banners/hacktricks-training\.md\}\})"
+    r"[ \t]*(?:\r?\n[ \t]*)*\Z",
+    flags=re.MULTILINE,
+)
+
+
+def normalize_reference_footer(source, localized):
+    """Restore the blank line before a standalone training banner include."""
+    original = REFERENCE_FOOTER.search(source)
+    translated = REFERENCE_FOOTER.search(localized)
+    if not original or not translated or not original["gap"] or translated["gap"]:
+        return localized
+    if original["include"] != translated["include"]:
+        return localized
+    for text, match in ((source, original), (localized, translated)):
+        code_spans, _ = ignored_prose_spans(text)
+        if any(start <= match.start("include") < end for start, end in code_spans):
+            return localized
+    include_start = translated.start("include")
+    return localized[:include_start] + translated["newline"] + localized[include_start:]
+
+
+def localize_cloud_welcome_links(summary: str, branch: str) -> str:
+    """Use the translated editions of both standing Cloud welcome links."""
+    if branch not in LANGUAGE_CODES:
+        raise ValueError(f"Unsupported translated edition: {branch}")
+    destination = rf"$$external:https://book.hacktricks.wiki/{branch}/welcome/\g<page>.html$$"
+    return "".join(
+        prefix + label + CLOUD_WELCOME_LINK.sub(destination, suffix, count=1) if label is not None else prefix
+        for prefix, label, suffix in summary_parts(summary)
+    )
+
+
+def localize_cloud_landing_faq(landing: str, branch: str) -> str:
+    """Point the Cloud landing page and its citation at the matching FAQ."""
+    if branch not in LANGUAGE_CODES:
+        raise ValueError(f"Unsupported translated edition: {branch}")
+    code, _ = ignored_prose_spans(landing)
+    destination = f"https://book.hacktricks.wiki/{branch}/welcome/hacktricks-values-and-faq.html"
+    return CLOUD_LANDING_FAQ.sub(
+        lambda match: match[0] if any(start <= match.start() < end for start, end in code)
+        else f"{match['label']}{destination})",
+        landing,
+    )
+
+
+def localize_landing_installation(landing: str, branch: str) -> str:
+    """Translate comments in the landing page's own installation example."""
+    comments = dict(zip(("download", "choose", "export", "start"), INSTALLATION_COMMENTS[branch]))
+
+    def comment(match):
+        return (match["export"] or "# ") + comments[match.lastgroup]
+
+    def language_name(match):
+        locale = match["locale"]
+        return f'# "{locale}" — {MENU_LABELS[locale]}' if locale in LANGUAGE_CODES else match[0]
+
+    for begin, end in fenced_code_spans(landing):
+        code = landing[begin:end]
+        if re.match(r"^```bash\r?\n", code) and LANDING_CLONE_COMMAND.search(code):
+            translated = LANDING_LANGUAGE_COMMENT.sub(language_name, INSTALLATION_COMMENT.sub(comment, code))
+            return landing[:begin] + translated + landing[end:]
+    return landing
+
+
+def summary_issue(source, localized, language):
+    source_parts = summary_parts(source)
+    localized_parts = summary_parts(localized)
+    if summary_structure(source_parts) != summary_structure(localized_parts):
+        return "navigation_structure"
+    if any(label is not None and unchanged_summary_label(label, translation, language)
+           for (_, label, _), (_, translation, _) in zip(source_parts, localized_parts)):
+        return "untranslated"
+    if wrong_language(summary_language_text(source_parts, localized_parts), language):
+        return "wrong_language"
+    return None
 
 
 def git(*args: str) -> bytes:
@@ -31,71 +185,651 @@ def markdown_blobs(ref: str) -> dict[str, str]:
             continue
         metadata, raw_path = entry.split(b"\t", 1)
         path = raw_path.decode("utf-8")
-        if path.endswith(".md") and path != "src/SUMMARY.md":
+        if path.endswith(".md"):
             result[path] = metadata.split()[2].decode("ascii")
     return result
 
 
-def language_files(branch: str) -> set[str]:
-    return set(markdown_blobs(branch))
-
-
-def load_state(branch: str, existing_files: set[str]) -> dict[str, str]:
-    try:
-        state_json = subprocess.check_output(
-            ["git", "show", f"{branch}:{STATE_PATH}"], stderr=subprocess.DEVNULL
-        )
-        state = json.loads(state_json.decode("utf-8"))
-    except subprocess.CalledProcessError:
-        # The prior fully successful translation run predates the state file.
-        return {
-            path: blob
-            for path, blob in markdown_blobs(INITIAL_SOURCE_REF).items()
-            if path in existing_files
-        }
-    if state.get("schema") != 1 or not isinstance(state.get("sources"), dict):
+def read_checkpoint(branch):
+    if not git("ls-tree", branch, "--", str(STATE_PATH)):
+        return None
+    state = json.loads(git("show", f"{branch}:{STATE_PATH}").decode("utf-8"))
+    if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("sources"), dict):
         raise ValueError(f"Invalid translation state on {branch}")
-    return state["sources"]
+    return state
 
 
-def extra_paths(args: argparse.Namespace) -> set[str]:
-    values = []
-    if args.extras:
-        values.append(Path(args.extras).read_text(encoding="utf-8"))
-    if args.extra_env:
-        values.append(os.environ.get(args.extra_env, ""))
-    return {path.strip() for value in values for path in re.split(r"[,\n]", value) if path.strip()}
+def recorded_sources(branch: str) -> dict[str, str] | None:
+    checkpoint = read_checkpoint(branch)
+    return checkpoint["sources"] if checkpoint is not None else None
 
 
-def pending(branch: str, source_ref: str, extras: set[str]) -> list[str]:
+def checkpoint_for_update(branch, initial_ref=None):
+    checkpoint = read_checkpoint(branch)
+    if checkpoint is not None:
+        return checkpoint["sources"], checkpoint.get("assumed_baseline")
+    baseline = git("rev-parse", "--verify", f"{initial_ref or INITIAL_SOURCE_REF}^{{commit}}").decode().strip()
+    return {}, baseline
+
+
+def load_state(branch: str, existing_files: set[str], initial_ref=None) -> dict[str, str]:
+    recorded, baseline = checkpoint_for_update(branch, initial_ref)
+    # An inferred legacy baseline is sufficient for planning, but stays
+    # separate from the recorded source blobs used for audits and repairs.
+    legacy = {
+        path: blob for path, blob in markdown_blobs(baseline).items()
+        if path in existing_files and path != SUMMARY_PATH
+    } if baseline else {}
+    return legacy | recorded
+
+
+def retry_paths(value: str) -> set[str]:
+    return {path.strip() for path in re.split(r"[,\n]", value) if path.strip()}
+
+
+def validate_retry_paths(source, requested):
+    missing = sorted(requested - source.keys())
+    if missing:
+        raise SystemExit(f"Retry paths must name Markdown files in the pinned English source: {', '.join(missing)}")
+
+
+def requested_chapter_paths(source, requested):
+    validate_retry_paths(source, requested)
+    if not requested or SUMMARY_PATH in requested:
+        raise SystemExit("A chapter-only retry requires explicit chapter paths. Use navigation_only for src/SUMMARY.md.")
+    return sorted(requested)
+
+
+def verify_requested_translations(branch, source_ref, requested):
     source = markdown_blobs(source_ref)
-    existing = language_files(branch)
-    state = load_state(branch, existing)
-    return sorted(
-        path for path, blob in source.items()
-        if path not in existing or state.get(path) != blob or path in extras
+    chapters = requested_chapter_paths(source, requested)
+    verify_requested_chapters_in_summary(chapters, branch)
+    existing = markdown_blobs(branch)
+    state = recorded_sources(branch) or {}
+    missing = [path for path in chapters if path not in existing or state.get(path) != source[path]]
+    if missing:
+        raise SystemExit(f"{branch}: requested pages still pending: {', '.join(missing)}")
+    texts = read_blobs(blob for path in chapters for blob in (source[path], existing[path]))
+    language = branch.rsplit("/", 1)[-1]
+    def protected_sections(text):
+        return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
+                [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
+
+    for path in chapters:
+        original, localized = texts[source[path]], texts[existing[path]]
+        problems = markdown_problems(original, localized, allow_source_aliases=True)
+        if protected_sections(original) != protected_sections(localized):
+            problems.append("changed Markdown code blocks or mdBook directives")
+        if (copied_prose(original, localized) or copied_sentence(original, localized)
+                or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
+                or wrong_language(localized, language) or suspected_spanish_blocks(localized, language) >= 2):
+            problems.append("untranslated or wrong-language reader text")
+        if translation_request_locations(original, localized):
+            problems.append("model request for source text in reader prose")
+        if cyrillic_prose_locations(original, localized, language):
+            problems.append("unfamiliar Cyrillic text in reader prose")
+        if problems:
+            raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
+    print(f"{branch}: verified {len(chapters)} requested translations for {source_ref}")
+
+
+def summary_chapter_path(suffix):
+    if not suffix.startswith("]("):
+        return None
+    tokens = MARKDOWN.parseInline("[chapter" + suffix)[0].children or ()
+    href = next((token.attrGet("href") for token in tokens if token.type == "link_open"), "")
+    destination = urlsplit(href)
+    if destination.path and not (destination.scheme or destination.netloc or destination.query or destination.fragment):
+        return posixpath.normpath(posixpath.join("src", unquote(destination.path)))
+    return None
+
+
+def verify_requested_chapters_in_summary(chapters, branch):
+    summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+    linked = [path for _, label, suffix in summary_parts(summary)
+              if label is not None and (path := summary_chapter_path(suffix)) is not None
+              and path.startswith("src/") and path.endswith(".md")]
+    orphaned = set(chapters).difference(linked)
+    if orphaned:
+        raise SystemExit(f"Requested chapters must be linked in the localized sidebar: {', '.join(sorted(orphaned))}")
+    destinations = Counter(chapter_html_path(path) for path in linked)
+    if any(destinations[chapter_html_path(path)] != 1 for path in chapters):
+        raise SystemExit("Requested chapters must have unique rendered paths in the localized sidebar")
+
+
+def chapter_html_path(chapter):
+    relative = Path(chapter).relative_to("src")
+    return (relative.with_name("index.html") if relative.name == "README.md"
+            else relative.with_suffix(".html"))
+
+
+VERBATIM_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "yaml", "yml", "json", "toml", "python", "text"})
+
+
+def check_rendered_code(source, main):
+    # These plain fences have no renderer options that hide or rewrite lines.
+    expected = Counter(token.content.rstrip("\n") for token in parsed_markdown(source).tokens
+                       if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
+    if not expected:
+        return
+    parser = ChapterHTML(capture_code=True)
+    parser.feed(main)
+    parser.close()
+    rendered = Counter()
+    for (tag, text), count in parser.code_literals.items():
+        if tag == "pre":
+            rendered[text.rstrip("\n")] += count
+    if missing := expected - rendered:
+        raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
+
+
+def rendered_image_path(src, page):
+    if not src:
+        return None
+    try:
+        url = urlsplit(src)
+    except ValueError:
+        return None
+    if url.scheme or url.netloc or not url.path:
+        return None
+    path = unquote(url.path)
+    if path.startswith("/"):
+        path = path.lstrip("/")
+    else:
+        path = posixpath.join(page.parent.as_posix(), path)
+    path = posixpath.normpath(path)
+    return path if path.startswith("images/") else None
+
+
+def tracked_image_paths(ref):
+    tree = git("ls-tree", "-r", "--name-only", "-z", ref, "--", "src/images")
+    return {path.removeprefix("src/") for path in tree.decode("utf-8").split("\0") if path}
+
+
+def local_image_references(source, page):
+    references = Counter()
+    if "![" not in source and not re.search(r"<img\b", source, re.I):
+        return references
+    for key, count in markdown_inventory(source).targets.items():
+        if (key[0] == "image" or key[:2] == ("img", "src")) and (path := rendered_image_path(key[-1], page)):
+            references[path] += count
+    return references
+
+
+def check_rendered_images(source, main, page, book_dir):
+    expected = local_image_references(source, page)
+    if not expected:
+        return
+
+    parser = ChapterHTML()
+    parser.feed(main)
+    parser.close()
+    rendered = Counter()
+    for key, count in parser.targets.items():
+        if key[:2] == ("img", "src") and (path := rendered_image_path(key[-1], page)):
+            rendered[path] += count
+    if missing := expected - rendered:
+        raise ValueError(f"{sum(missing.values())} local image references are missing or changed in rendered HTML")
+    missing_files = 0
+    for path in expected:
+        try:
+            missing_files += not (book_dir / path).is_file()
+        except OSError as exc:
+            if exc.errno != ENAMETOOLONG:
+                raise
+            missing_files += 1
+    if missing_files:
+        raise ValueError(f"{missing_files} local images are missing from the rendered book")
+
+
+def rendered_chapter_paths(chapters, book_dir, branch):
+    paths = {}
+    for chapter in chapters:
+        page = chapter_html_path(chapter)
+        rendered = book_dir / page
+        if not rendered.is_file() or rendered.stat().st_size == 0 or page in paths:
+            raise SystemExit(f"Requested chapter must have a nonempty, unique rendered page: {chapter}")
+        paths[page] = chapter
+    try:
+        check_rendered_anchor_collisions(book_dir, paths)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    language = branch.rsplit("/", 1)[-1]
+    for page, chapter in paths.items():
+        markup = (book_dir / page).read_text(encoding="utf-8")
+        try:
+            main = rendered_chapter_main(markup)
+        except ValueError as exc:
+            raise SystemExit(f"{page}: {exc}") from exc
+        if not main.strip():
+            raise SystemExit(f"{page}: rendered chapter has no main content")
+        html = ChapterHTML()
+        html.feed(markup)
+        html.close()
+        if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
+            raise SystemExit(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
+        source = Path(chapter).read_text(encoding="utf-8")
+        try:
+            check_rendered_code(source, main)
+            check_rendered_images(source, main, page, book_dir)
+        except ValueError as exc:
+            raise SystemExit(f"{page}: {exc}") from exc
+        title = chapter_title(source)
+        if title:
+            heading = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", main, re.I | re.S)
+            if not heading or heading_text(heading[1]) != heading_text(MARKDOWN.renderInline(title)):
+                raise SystemExit(f"{page}: rendered heading does not match {chapter}")
+    return list(paths)
+
+
+def heading_text(fragment):
+    text = unescape(re.sub(r"<[^>]+>", "", fragment))
+    # Renderers can turn straight apostrophes into typographic apostrophes.
+    return " ".join(text.replace("’", "'").split())
+
+
+def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
+    """Before uploading any chapter, require its published bookmarks to survive."""
+    with TemporaryDirectory() as directory:
+        published = Path(directory) / "published.html"
+        for page in pages:
+            key = f"{language}/{page.as_posix()}"
+            result = subprocess.run([
+                "aws", "s3api", "get-object", "--bucket", bucket, "--key", key, str(published),
+            ], capture_output=True, text=True)
+            if result.returncode:
+                if "(NoSuchKey)" in result.stderr:
+                    continue
+                raise SystemExit(f"{key}: could not read the published chapter: {result.stderr.strip()}")
+            try:
+                before = rendered_chapter_bookmarks(published.read_text(encoding="utf-8"))
+                after = rendered_chapter_bookmarks((book_dir / page).read_text(encoding="utf-8"))
+            except ValueError as exc:
+                raise SystemExit(f"{key}: {exc}") from exc
+            if missing := before - after:
+                raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+
+
+def read_blobs(blob_ids):
+    """Read many blobs with one Git process, with no checkout."""
+    ids = sorted(set(blob_ids))
+    if not ids:
+        return {}
+    raw = subprocess.check_output(
+        ["git", "cat-file", "--batch"], input=("\n".join(ids) + "\n").encode("ascii")
     )
+    stream = BytesIO(raw)
+    result = {}
+    for blob in ids:
+        header = stream.readline().split()
+        if len(header) != 3 or header[0].decode("ascii") != blob or header[1] != b"blob":
+            raise RuntimeError(f"Cannot read translation blob {blob}")
+        result[blob] = stream.read(int(header[2])).decode("utf-8", errors="replace")
+        stream.read(1)  # The delimiter after the blob.
+    return result
+
+
+def english_history(source_ref):
+    return set(git("rev-list", "--objects", "--no-object-names", source_ref, "--", "src").decode("ascii").splitlines())
+
+
+def verified_source_blobs(branch, source, existing, historical_blobs):
+    return {
+        path: blob for path, blob in (recorded_sources(branch) or {}).items()
+        if path in source and path in existing and blob in historical_blobs
+    }
+
+
+def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpoint_ref=None):
+    missing = sorted(source.keys() - existing.keys())
+    paths = sorted(source.keys() & existing.keys())
+    comparable = (
+        verified_source_blobs(checkpoint_ref or branch, source, existing, historical_blobs)
+        if detailed else {}
+    )
+    texts = read_blobs(
+        [blob for path in paths for blob in (source[path], existing[path])]
+        + list(comparable.values())
+    )
+    language = branch.rsplit('/', 1)[-1]
+    copied, language_mismatches, navigation, partial = [], [], [], []
+    structural_review = {}
+    missing_block_details = {}
+    english_review = {}
+    spanish_review = {}
+    spanish_locations = {}
+    cyrillic_locations = {}
+    request_locations = {}
+    reader_label_review = {}
+    heading_review = {}
+    fenced_label_review = {}
+    rendered_fence_details = {}
+    html_code_details = {}
+    missing_local_images = {}
+    image_files = tracked_image_paths(checkpoint_ref or branch) if detailed else set()
+    footer_spacing = []
+    for path in paths:
+        original, localized = texts[source[path]], texts[existing[path]]
+        review_source = texts[comparable[path]] if path in comparable else original
+        if path == SUMMARY_PATH:
+            issue = summary_issue(original, localized, language)
+            if issue == "navigation_structure":
+                navigation.append(path)
+                if existing[path] in historical_blobs:
+                    copied.append(path)
+            elif issue == "untranslated":
+                copied.append(path)
+            elif issue == "wrong_language":
+                language_mismatches.append(path)
+            continue
+        if copied_prose(original, localized, majority=True) or (
+            existing[path] in historical_blobs and english_segments(localized)
+        ):
+            copied.append(path)
+        elif english_segments(original) and wrong_language(localized, language):
+            language_mismatches.append(path)
+        elif detailed and (copied_prose(review_source, localized) or copied_sentence(review_source, localized)):
+            partial.append(path)
+        elif detailed and language in LANGUAGE_CODES:
+            count = suspected_english_blocks(localized)
+            if count:
+                english_review[path] = count
+        if detailed:
+            missing_images = local_image_references(localized, chapter_html_path(path)).keys() - image_files
+            if missing_images:
+                missing_local_images[path] = sorted(missing_images)
+        if detailed and review_source != localized:
+            normalized = normalize_reference_footer(review_source, localized)
+            spanish_blocks = suspected_spanish_blocks(normalized, language, include_mixed_sentences=True)
+            if spanish_blocks:
+                spanish_review[path] = spanish_blocks
+                spanish_locations[path] = spanish_prose_locations(localized, language)
+            if locations := cyrillic_prose_locations(review_source, localized, language):
+                cyrillic_locations[path] = locations
+            if locations := translation_request_locations(review_source, localized):
+                request_locations[path] = locations
+            labels = copied_reader_labels(review_source, normalized, language)
+            if labels:
+                reader_label_review[path] = labels
+            headings = copied_heading_count(review_source, normalized, language)
+            if headings:
+                heading_review[path] = headings
+            if normalized != localized:
+                footer_spacing.append(path)
+            problems = markdown_problems(review_source, normalized, allow_source_aliases=True)
+            if problems:
+                structural_review[path] = problems
+                reference = {
+                    "comparison_source": "recorded_english" if path in comparable else "current_english",
+                    "source_blob": comparable.get(path, source[path]),
+                }
+                if CHANGED_RENDERED_FENCES in problems or MOVED_RENDERED_FENCES in problems:
+                    rendered_fence_details[path] = reference | {
+                        "literal_fences_match": fenced_code_blocks(review_source) == fenced_code_blocks(normalized),
+                    }
+                if CHANGED_HTML_CODE in problems:
+                    html_code_details[path] = reference | html_code_differences(review_source, normalized)
+                fenced_labels = fenced_reader_label_deficit(review_source, normalized)
+                if fenced_labels:
+                    fenced_label_review[path] = fenced_labels
+                missing_blocks = missing_markdown_blocks(review_source, normalized)
+                if missing_blocks:
+                    missing_block_details[path] = reference | {"missing": missing_blocks}
+    report = {
+        "missing": missing, "untranslated": copied, "wrong_language": language_mismatches,
+        "navigation_structure": navigation,
+    }
+    if detailed:
+        report.update(
+            source_advanced=sorted(path for path, blob in comparable.items() if source[path] != blob),
+            checkpoint_unverified=sorted(set(paths) - comparable.keys()),
+            partly_untranslated=partial,
+            english_prose_review=english_review,
+            spanish_prose_review=spanish_review,
+            spanish_prose_locations=spanish_locations,
+            cyrillic_prose_locations=cyrillic_locations,
+            translation_request_locations=request_locations,
+            untranslated_reader_labels=reader_label_review,
+            untranslated_headings=heading_review,
+            reader_labels_in_fences=fenced_label_review,
+            rendered_fence_details=rendered_fence_details,
+            html_code_details=html_code_details,
+            missing_local_images=missing_local_images,
+            reference_footer_spacing=footer_spacing,
+            structural_review=structural_review,
+            missing_block_details=missing_block_details,
+        )
+    return report
+
+
+def planned_paths(source, state, findings, extras=()):
+    planned_findings = ("missing", "untranslated", "wrong_language", "navigation_structure")
+    repairs = {path for category in planned_findings for path in findings[category]}
+    paths = (
+        path for path, blob in source.items()
+        if state.get(path) != blob or path in repairs or path in extras
+    )
+    return sorted(paths, key=lambda path: (path == SUMMARY_PATH, path))
+
+
+def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *, requested=frozenset()) -> list[str]:
+    source = markdown_blobs(source_ref)
+    validate_retry_paths(source, requested)
+    existing = markdown_blobs(branch)
+    state = load_state(branch, existing.keys(), initial_ref)
+    findings = audit(branch, source, existing, english_history(source_ref))
+    return planned_paths(source, state, findings, extras | requested)
+
+
+def reusable_chapter_labels(summary, source_files, branch):
+    """Reuse chapter translations for exact title links backed by a current source checkpoint."""
+    recorded = recorded_sources(branch) or {}
+    if not recorded:
+        return {}
+    existing = markdown_blobs(branch)
+    entries = []
+    for prefix, label, suffix in summary_parts(summary):
+        if label is None or (path := summary_chapter_path(suffix)) is None:
+            continue
+        blob = source_files.get(path)
+        if blob and recorded.get(path) == blob and path in existing:
+            entries.append((prefix, label, suffix, blob, existing[path]))
+
+    pages = read_blobs(blob for entry in entries for blob in entry[-2:])
+    candidates = {}
+    language = branch.rsplit("/", 1)[-1]
+    for prefix, label, suffix, original, localized in entries:
+        if chapter_title(pages[original]) != label:
+            continue
+        title = chapter_title(pages[localized])
+        if not title or title == label or unchanged_summary_label(label, title, language) or wrong_language(title, language):
+            continue
+        parts = summary_parts(prefix + title + suffix)
+        if len(parts) != 1 or parts[0] != (prefix, title, suffix):
+            continue
+        candidates.setdefault(label, set()).add(title)
+    return {label: next(iter(titles)) for label, titles in candidates.items() if len(titles) == 1}
+
+
+def restore_anchors(branch, source_ref, *, normalize_footers=False, requested=None):
+    """Restore source bookmarks and, when requested, reference block spacing."""
+    if git("rev-parse", "HEAD") != git("rev-parse", branch):
+        raise ValueError("The translation branch must be checked out before restoring anchors")
+    if git("status", "--porcelain", "--untracked-files=no", "--", "src"):
+        raise ValueError("The source directory must be clean before restoring anchors")
+
+    existing = markdown_blobs(branch)
+    source = markdown_blobs(source_ref)
+    checkpoints = verified_source_blobs(
+        branch, source, existing, english_history(source_ref)
+    )
+    checkpoints.pop(SUMMARY_PATH, None)
+    comparisons = checkpoints
+    if normalize_footers:
+        current = {path: source[path] for path in source.keys() & existing.keys() if path != SUMMARY_PATH}
+        comparisons = current | checkpoints
+    if requested is not None:
+        comparisons = {path: blob for path, blob in comparisons.items() if path in requested}
+        checkpoints = {path: blob for path, blob in checkpoints.items() if path in requested}
+    originals = read_blobs(comparisons.values())
+    updated = []
+    for path, blob in sorted(comparisons.items()):
+        page = Path(path)
+        if page.is_symlink():
+            continue
+        localized = page.read_bytes().decode("utf-8")
+        original = originals[blob]
+        restored = normalize_reference_footer(original, localized) if normalize_footers else localized
+        if path in checkpoints:
+            restored = preserve_source_heading_anchors(original, restored)
+        if restored != localized:
+            page.write_bytes(restored.encode("utf-8"))
+            updated.append(path)
+    return updated, len(checkpoints)
+
+
+def record_translations(source_ref, paths, state, *, assumed_baseline=None, retain_removed=False):
+    source = markdown_blobs(source_ref)
+    for path in paths:
+        if path not in source or not Path(path).is_file():
+            raise RuntimeError(f"Translated page is missing: {path}")
+        state[path] = source[path]
+    checkpoint = {
+        "schema": 1, "sources": {path: blob for path, blob in state.items() if retain_removed or path in source},
+    }
+    if assumed_baseline:
+        checkpoint["assumed_baseline"] = assumed_baseline
+    STATE_PATH.write_text(
+        json.dumps(checkpoint, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"Recorded {len(paths)} translated English source blobs")
 
 
 def file_list(path: str) -> list[str]:
     return [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def verify_publish_revision(branch: str) -> None:
+    current = git("rev-parse", "HEAD").strip()
+    remote = git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}").split(b"\t", 1)[0]
+    if current != remote:
+        raise SystemExit(f"{branch}: language branch changed after checkout. Rebuild before publishing.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("plan", "mark", "verify"))
-    parser.add_argument("--language", required=True, help="Local language branch name")
+    parser.add_argument("action", choices=(
+        "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render",
+        "verify-publish-revision", "restore-anchors",
+        "localize-welcome-links", "localize-installation", "list-rendered-chapters",
+    ))
+    parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
+    parser.add_argument("--reference-footers", action="store_true",
+                        help="Restore reference footer spacing while preparing localized Markdown")
     parser.add_argument("--source-ref", default="master")
+    parser.add_argument("--initial-source-ref", help="English baseline for legacy language branches")
     parser.add_argument("--output", help="Newline-delimited output for plan")
     parser.add_argument("--file-list", help="Completed batch for mark")
     parser.add_argument("--extras", help="Comma- or newline-delimited paths to retry")
-    parser.add_argument("--extra-env", help="Environment variable with comma-delimited paths")
+    parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
+    parser.add_argument("--only-requested", action="store_true", help="Limit the operation to the requested chapters")
+    parser.add_argument("--book-dir", type=Path, default=Path("book"))
+    parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
+    parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
+    parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
+    parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
+    parser.add_argument("--detailed", action="store_true",
+                        help="Include mixed-prose and Markdown differences in the read-only audit")
     args = parser.parse_args()
+    if args.detailed and args.action != "audit":
+        parser.error("--detailed is only supported by audit")
+    if args.landing and args.action not in {"verify-navigation", "localize-welcome-links"}:
+        parser.error("--landing is only supported by verify-navigation and localize-welcome-links")
+    if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths", "restore-anchors"}:
+        parser.error("--only-requested requires plan, verify, check-retry-paths, or restore-anchors")
+    requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
-    if args.action == "plan":
+    if args.action == "audit":
+        print(json.dumps(audit(
+            args.language, markdown_blobs(args.source_ref), markdown_blobs(args.language),
+            english_history(args.source_ref), detailed=args.detailed,
+        ), indent=2, ensure_ascii=False))
+    elif args.action == "restore-anchors":
+        chapters = set(requested_chapter_paths(markdown_blobs(args.source_ref), requested)) if args.only_requested else None
+        updated, eligible = restore_anchors(
+            args.language, args.source_ref, normalize_footers=args.reference_footers, requested=chapters,
+        )
+        if args.reference_footers:
+            print(f"{args.language}: restored Markdown in {len(updated)} pages, with {eligible} recorded sources for bookmarks")
+        else:
+            print(f"{args.language}: restored source bookmarks in {len(updated)} of {eligible} checkpointed pages")
+    elif args.action == "localize-welcome-links":
+        for filepath, localize in (
+            (SUMMARY_PATH, localize_cloud_welcome_links), ("src/README.md", localize_cloud_landing_faq),
+        ):
+            if args.landing and filepath == SUMMARY_PATH:
+                continue
+            path = Path(filepath)
+            original = path.read_bytes().decode("utf-8")
+            localized = localize(original, args.language)
+            if localized != original:
+                path.write_bytes(localized.encode("utf-8"))
+    elif args.action == "localize-installation":
+        path = Path("src/README.md")
+        original = path.read_bytes().decode("utf-8")
+        localized = localize_landing_installation(original, args.language)
+        if localized != original:
+            path.write_bytes(localized.encode("utf-8"))
+    elif args.action == "verify-navigation":
+        source = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
+        summary = Path(SUMMARY_PATH).read_bytes().decode("utf-8")
+        issue = summary_issue(source, summary, args.language)
+        if issue:
+            raise SystemExit(f"{args.language}: {SUMMARY_PATH} failed the sidebar check ({issue})")
+        if args.landing:
+            first_link = next((suffix for _, _, suffix in summary_parts(summary)
+                               if suffix.startswith(("](", "$$external:"))), "")
+            if not re.fullmatch(r"\]\((?:\./)?README\.md\)(?:[ \t]*<!--.*-->)?", first_link.strip()):
+                raise SystemExit(f"{args.language}: the landing page must be the first chapter in {SUMMARY_PATH}")
+        print(f"{args.language}: sidebar labels are localized and chapter links match the source")
+    elif args.action == "verify-publish-revision":
+        verify_publish_revision(args.language)
+    elif args.action == "verify-render":
+        if args.toc is None:
+            parser.error("verify-render requires --toc")
+        try:
+            summary = Path(SUMMARY_PATH).read_text(encoding="utf-8")
+            check_rendered_sidebar(summary, args.toc.read_text(encoding="utf-8"), args.language)
+            if args.toc_script:
+                check_sidebar_script(summary, args.toc_script.read_text(encoding="utf-8"), args.language)
+            check_rendered_anchor_collisions(args.toc.parent)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
+    elif args.action == "list-rendered-chapters":
+        chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
+        pages = rendered_chapter_paths(chapters, args.book_dir, args.language)
+        if args.published_bucket:
+            check_published_chapter_bookmarks(args.book_dir, pages, args.published_bucket, args.language)
+        for page in pages:
+            print(page.as_posix())
+    elif args.action in {"plan", "check-retry-paths"}:
+        explicit = requested_chapter_paths(markdown_blobs(args.source_ref), requested) if args.only_requested else None
+        if args.action == "check-retry-paths":
+            if explicit is None:
+                validate_retry_paths(markdown_blobs(args.source_ref), requested)
+            return
         if not args.output:
             parser.error("plan requires --output")
-        paths = pending(args.language, args.source_ref, extra_paths(args))
+        if explicit is not None:
+            if args.extras:
+                parser.error("--extras cannot be combined with --only-requested")
+            verify_requested_chapters_in_summary(explicit, args.language)
+            paths = explicit
+        else:
+            extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
+            paths = pending(args.language, args.source_ref, extras, args.initial_source_ref, requested=requested)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
@@ -103,24 +837,16 @@ def main() -> None:
             parser.error("mark requires --file-list")
         if git("rev-parse", "--abbrev-ref", "HEAD").decode().strip() != args.language:
             raise RuntimeError(f"mark must run on {args.language}")
-        source = markdown_blobs(args.source_ref)
-        existing = language_files(args.language)
-        state = load_state(args.language, existing)
-        paths = file_list(args.file_list)
-        for path in paths:
-            if path not in source or not Path(path).is_file():
-                raise RuntimeError(f"Translated page is missing: {path}")
-            state[path] = source[path]
-        STATE_PATH.write_text(
-            json.dumps({"schema": 1, "sources": state}, sort_keys=True, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        print(f"Recorded {len(paths)} translated pages for {args.language}")
+        state, baseline = checkpoint_for_update(args.language, args.initial_source_ref)
+        record_translations(args.source_ref, file_list(args.file_list), state, assumed_baseline=baseline)
     else:
-        paths = pending(args.language, args.source_ref, set())
+        if args.only_requested:
+            verify_requested_translations(args.language, args.source_ref, requested)
+            return
+        paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
-        print(f"{args.language}: all English source pages have translations")
+        print(f"{args.language}: no pending translations for {args.source_ref}")
 
 
 if __name__ == "__main__":

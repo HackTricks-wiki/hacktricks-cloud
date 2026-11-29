@@ -33,6 +33,8 @@ def replace_refs_in_text(text: str, new_refs: list):
 
 def main():
     parser = argparse.ArgumentParser(description="Compare and fix refs between current branch and master branch")
+    parser.add_argument("--report-only", action="store_true",
+                        help="List mismatched pages without changing localized Markdown")
     parser.add_argument("--files-unmatched-paths", type=str, 
                        help="Path to file where unmatched file paths will be saved (comma-separated on first line)")
     args = parser.parse_args()
@@ -111,6 +113,8 @@ def main():
         if differences_found:
             files_with_differences += 1
             unmatched_files.append(rel_with_src)
+            if args.report_only:
+                continue
             
             # Replace current refs with master refs
             try:
@@ -133,25 +137,11 @@ def main():
             unexisted_files += 1
             unmatched_files.append(rel_with_src)
     
-    # Save unmatched files to specified path if requested
-    if args.files_unmatched_paths and unmatched_files:
-        try:
-            unmatched_paths_file = Path(args.files_unmatched_paths)
-            unmatched_paths_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(unmatched_paths_file, 'w', encoding='utf-8') as f:
-                f.write(','.join(list(set(unmatched_files))))
-            print(f"📝 Saved {len(unmatched_files)} unmatched file paths to: {unmatched_paths_file}")
-        except Exception as e:
-            print(f"❌ Error saving unmatched paths to {args.files_unmatched_paths}: {e}")
-    elif args.files_unmatched_paths and not unmatched_files:
-        # Create empty file if no unmatched files found
-        try:
-            unmatched_paths_file = Path(args.files_unmatched_paths)
-            unmatched_paths_file.parent.mkdir(parents=True, exist_ok=True)
-            unmatched_paths_file.write_text('\n', encoding='utf-8')
-            print(f"� No unmatched files found. Created empty file: {unmatched_paths_file}")
-        except Exception as e:
-            print(f"❌ Error creating empty unmatched paths file {args.files_unmatched_paths}: {e}")
+    if args.files_unmatched_paths:
+        unmatched_paths_file = Path(args.files_unmatched_paths)
+        unmatched_paths_file.parent.mkdir(parents=True, exist_ok=True)
+        unmatched_paths_file.write_text(','.join(sorted(set(unmatched_files))) + '\n', encoding='utf-8')
+        print(f"Saved {len(unmatched_files)} unmatched file paths to: {unmatched_paths_file}")
 
     print(f"\n SUMMARY:")
     print(f"   Files processed: {files_processed}")

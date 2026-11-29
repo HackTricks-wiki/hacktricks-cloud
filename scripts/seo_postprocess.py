@@ -39,6 +39,25 @@ SITE_DESCRIPTIONS = {
         "Kubernetes, CI/CD, and workspace pentesting techniques."
     ),
 }
+LOCALIZED_SITE_DESCRIPTIONS = {
+    "af": "HackTricks Cloud is ’n praktiese wolksekuriteitskennisbasis oor penetrasietoetsing vir AWS, GCP, Azure, Kubernetes, CI/CD en digitale werkruimtes.",
+    "de": "HackTricks Cloud ist eine praxisorientierte Wissensdatenbank zur Cloud-Sicherheit mit Penetrationstests für AWS, GCP, Azure, Kubernetes, CI/CD und digitale Arbeitsumgebungen.",
+    "el": "Το HackTricks Cloud είναι μια πρακτική βάση γνώσεων για την ασφάλεια στο νέφος και τις δοκιμές διείσδυσης σε AWS, GCP, Azure, Kubernetes, CI/CD και ψηφιακούς χώρους εργασίας.",
+    "es": "HackTricks Cloud es una base de conocimientos práctica sobre seguridad en la nube, con pruebas de penetración para AWS, GCP, Azure, Kubernetes, CI/CD y entornos de trabajo.",
+    "fr": "HackTricks Cloud est une base de connaissances pratique sur la sécurité du cloud et les tests d’intrusion pour AWS, GCP, Azure, Kubernetes, les chaînes CI/CD et les espaces de travail.",
+    "hi": "HackTricks Cloud क्लाउड सुरक्षा का व्यावहारिक ज्ञानकोश है, जिसमें AWS, GCP, Azure, Kubernetes, CI/CD और डिजिटल कार्यस्थलों की पेनेट्रेशन टेस्टिंग शामिल है।",
+    "it": "HackTricks Cloud è una base di conoscenze pratica sulla sicurezza nel cloud e sui test di penetrazione per AWS, GCP, Azure, Kubernetes, CI/CD e ambienti di lavoro digitali.",
+    "ja": "HackTricks Cloudは、AWS、GCP、Azure、Kubernetes、CI/CD、デジタルワークスペースのペネトレーションテストを扱う実践的なクラウドセキュリティ知識ベースです。",
+    "ko": "HackTricks Cloud는 AWS, GCP, Azure, Kubernetes, CI/CD, 디지털 업무 환경의 침투 테스트를 다루는 실용적인 클라우드 보안 지식 기반입니다.",
+    "pl": "HackTricks Cloud to praktyczna baza wiedzy o bezpieczeństwie chmury, obejmująca testy penetracyjne AWS, GCP, Azure, Kubernetes, CI/CD i cyfrowych środowisk pracy.",
+    "pt": "O HackTricks Cloud é uma base prática de conhecimento em segurança na nuvem que aborda testes de invasão em AWS, GCP, Azure, Kubernetes, CI/CD e ambientes de trabalho digitais.",
+    "sr": "HackTricks Cloud је практична база знања о безбедности облака која обухвата пенетрационо тестирање за AWS, GCP, Azure, Kubernetes, CI/CD и дигиталне радне просторе.",
+    "sw": "HackTricks Cloud ni hazina ya maarifa ya vitendo kuhusu usalama wa wingu na majaribio ya kupenya mifumo ya AWS, GCP, Azure, Kubernetes, CI/CD na mazingira ya kazi ya kidijitali.",
+    "tr": "HackTricks Cloud, AWS, GCP, Azure, Kubernetes, CI/CD ve dijital çalışma ortamlarında sızma testlerini ele alan pratik bir bulut güvenliği bilgi tabanıdır.",
+    "uk": "HackTricks Cloud — практична база знань із безпеки хмар, що охоплює тестування на проникнення в AWS, GCP, Azure, Kubernetes, CI/CD і цифрових робочих середовищах.",
+    "vi": "HackTricks Cloud là kho kiến thức thực hành về bảo mật đám mây, bao gồm kiểm thử xâm nhập AWS, GCP, Azure, Kubernetes, CI/CD và môi trường làm việc số.",
+    "zh": "HackTricks Cloud 是一个实用的云安全知识库，涵盖 AWS、GCP、Azure、Kubernetes、CI/CD 和数字工作空间的渗透测试。",
+}
 SITE_ALTERNATE_NAMES = {
     "HackTricks Cloud": ["HT Cloud", "HackTricks Wiki Cloud"],
 }
@@ -49,6 +68,7 @@ SITE_SAME_AS = {
         "https://twitter.com/hacktricks_live",
     ],
 }
+LANGUAGE_TAGS = {"pt": "pt-BR", "zh": "zh-Hans"}
 LANGUAGE_LOCALES = {
     "af": "af_ZA",
     "de": "de_DE",
@@ -61,7 +81,7 @@ LANGUAGE_LOCALES = {
     "ja": "ja_JP",
     "ko": "ko_KR",
     "pl": "pl_PL",
-    "pt": "pt_PT",
+    "pt": "pt_BR",
     "sr": "sr_RS",
     "sw": "sw_KE",
     "tr": "tr_TR",
@@ -69,6 +89,14 @@ LANGUAGE_LOCALES = {
     "vi": "vi_VN",
     "zh": "zh_CN",
 }
+REFERENCE_LABELS = {
+    "af": "Verwysings", "de": "Quellen", "el": "Πηγές", "en": "References",
+    "es": "Referencias", "fr": "Références", "hi": "संदर्भ", "it": "Riferimenti",
+    "ja": "参考資料", "ko": "참고 자료", "pl": "Źródła", "pt": "Referências",
+    "sr": "Literatura", "sw": "Marejeleo", "tr": "Kaynaklar", "uk": "Джерела",
+    "vi": "Tài liệu tham khảo", "zh": "参考资料",
+}
+REFERENCE_HEADING = '<h2 id="references"><a class="header" href="#references">References</a></h2>'
 DESCRIPTION_SKIP_PATTERNS = (
     "hacktricks logos",
     "learn & practice",
@@ -77,8 +105,13 @@ DESCRIPTION_SKIP_PATTERNS = (
     "full hacktricks training catalog",
 )
 LANGUAGE_MENU_LINK_RE = re.compile(
-    r'(?P<prefix><a\s+id="(?P<lang>[a-z]{2})"\s+href=")/[a-z]{2}/[^"]*(?P<suffix>"\s+hreflang="(?P=lang)")',
+    r'(?P<prefix><a\s+id="(?P<lang>[a-z]{2})"\s+href=")/[a-z]{2}/[^"]*'
+    r'(?P<suffix>"\s+hreflang="(?P=lang)(?:-[a-z]{2,8})?")',
     flags=re.I,
+)
+COMPANION_BOOK_LINK_RE = re.compile(
+    r'(<a\s+data-companion-book\s+href="https://(?:hacktricks|cloud\.hacktricks)\.wiki)/'
+    r'(?:[a-z]{2}/)?(")'
 )
 
 
@@ -88,6 +121,7 @@ def parse_args():
 
     pages = subparsers.add_parser("pages")
     pages.add_argument("--book-dir", required=True)
+    pages.add_argument("--html-list", type=Path, help="Process only the listed HTML pages without generating a sitemap")
     pages.add_argument("--site-url", required=True)
     pages.add_argument("--lang", required=True)
     pages.add_argument("--default-lang", default="en")
@@ -117,6 +151,24 @@ def iter_html_files(book_dir):
         if html_file.name in SKIP_HTML:
             continue
         yield html_file
+
+
+def selected_html_files(book_dir, manifest):
+    book_root = book_dir.resolve()
+    selected = {}
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line:
+            continue
+        relative = Path(line)
+        page = book_dir / relative
+        if (relative.is_absolute() or ".." in relative.parts or relative.suffix != ".html"
+                or relative.name in SKIP_HTML or page.resolve() != book_root / relative
+                or not page.is_file()):
+            raise SystemExit(f"Invalid rendered HTML chapter in {manifest}: {line}")
+        selected[relative] = page
+    if not selected:
+        raise SystemExit(f"No rendered HTML chapters listed in {manifest}")
+    return list(selected.values())
 
 
 def canonical_url(site_url, lang, rel_path):
@@ -171,7 +223,9 @@ def extract_description(document, fallback):
     return trim_description(clean_text(scope), fallback)
 
 
-def homepage_description(site_name):
+def homepage_description(site_name, lang="en"):
+    if site_name == "HackTricks Cloud" and lang in LOCALIZED_SITE_DESCRIPTIONS:
+        return LOCALIZED_SITE_DESCRIPTIONS[lang]
     return SITE_DESCRIPTIONS.get(site_name, f"{site_name}: practical cloud security guides and references.")
 
 
@@ -254,7 +308,7 @@ def build_structured_data(site_url, lang, rel_path, title, description, site_nam
                     "name": site_name,
                     "alternateName": SITE_ALTERNATE_NAMES.get(site_name, []),
                     "url": site_root,
-                    "description": homepage_description(site_name),
+                    "description": description,
                     "logo": {"@type": "ImageObject", "url": image_url},
                     "sameAs": SITE_SAME_AS.get(site_name, []),
                 },
@@ -265,8 +319,8 @@ def build_structured_data(site_url, lang, rel_path, title, description, site_nam
                     "url": site_root,
                     "name": site_name,
                     "alternateName": SITE_ALTERNATE_NAMES.get(site_name, []),
-                    "description": homepage_description(site_name),
-                    "inLanguage": languages,
+                    "description": description,
+                    "inLanguage": [LANGUAGE_TAGS.get(code, code) for code in languages],
                     "publisher": {"@id": f"{site_root}/#organization"},
                 },
             ]
@@ -281,7 +335,7 @@ def build_structured_data(site_url, lang, rel_path, title, description, site_nam
             "url": current_url,
             "name": title,
             "description": description,
-            "inLanguage": lang,
+            "inLanguage": LANGUAGE_TAGS.get(lang, lang),
             "dateModified": lastmod,
             "isPartOf": {"@id": f"{site_root}/#website"},
             "about": {"@id": f"{site_root}/#organization"},
@@ -318,8 +372,9 @@ def build_seo_block(site_url, lang, rel_path, languages, default_lang, title, de
 
     for alt_lang in languages:
         alt_url = canonical_url(site_url, alt_lang, rel_path)
+        alt_tag = LANGUAGE_TAGS.get(alt_lang, alt_lang)
         lines.append(
-            f'<link rel="alternate" hreflang="{alt_lang}" href="{html.escape(alt_url, quote=True)}">'
+            f'<link rel="alternate" hreflang="{alt_tag}" href="{html.escape(alt_url, quote=True)}">'
         )
 
     default_url = canonical_url(site_url, default_lang, rel_path)
@@ -360,11 +415,34 @@ def update_language_menu_links(document, rel_path, languages):
     return LANGUAGE_MENU_LINK_RE.sub(replace, document)
 
 
+def localize_reference_heading(document, lang):
+    label = REFERENCE_LABELS.get(lang)
+    if not label or label == "References" or REFERENCE_HEADING not in document:
+        return document
+    heading = REFERENCE_HEADING.replace(">References<", f">{html.escape(label)}<")
+    return re.sub(
+        r"(<main\b[^>]*>)(.*?)(</main>)",
+        lambda match: match[1] + match[2].replace(REFERENCE_HEADING, heading, 1) + match[3],
+        document,
+        count=1,
+        flags=re.I | re.S,
+    )
+
+
 def update_document(document, site_url, lang, rel_path, languages, default_lang, site_name, lastmod):
     title_match = re.search(r"<title>(.*?)</title>", document, flags=re.I | re.S)
     page_title = clean_text(title_match.group(1)) if title_match else site_name
+    title_markup = title_match.group(0) if title_match else None
+    if lang != default_lang and not is_homepage(rel_path) and title_match:
+        main = re.search(r"<main\b[^>]*>(.*?)</main>", document, flags=re.I | re.S)
+        heading = re.search(r"<h1\b[^>]*>(.*?)</h1>", main[1], flags=re.I | re.S) if main else None
+        heading_title = clean_text(heading[1]) if heading else ""
+        if heading_title:
+            page_title = f"{heading_title} - {site_name}"
+            title_markup = f"<title>{html.escape(page_title)}</title>"
+            document = document[:title_match.start()] + title_markup + document[title_match.end():]
     fallback_description = f"{site_name}: {page_title}"
-    description = homepage_description(site_name) if is_homepage(rel_path) else extract_description(document, fallback_description)
+    description = homepage_description(site_name, lang) if is_homepage(rel_path) else extract_description(document, fallback_description)
     seo_block = build_seo_block(
         site_url, lang, rel_path, languages, default_lang, page_title, description, site_name, lastmod
     )
@@ -384,10 +462,10 @@ def update_document(document, site_url, lang, rel_path, languages, default_lang,
             count=1,
             flags=re.I,
         )
-    elif title_match:
+    elif title_markup:
         document = document.replace(
-            title_match.group(0),
-            title_match.group(0) + f'\n        <meta name="description" content="{html.escape(description, quote=True)}">',
+            title_markup,
+            title_markup + f'\n        <meta name="description" content="{html.escape(description, quote=True)}">',
             1,
         )
 
@@ -399,7 +477,12 @@ def update_document(document, site_url, lang, rel_path, languages, default_lang,
         flags=re.I,
     )
     document = update_language_menu_links(document, rel_path, languages)
-    return document
+    tag = LANGUAGE_TAGS.get(lang, lang)
+    if tag != lang:
+        document = re.sub(r'(<html\b[^>]*?\s+lang=")[^"]*(")', rf'\g<1>{tag}\2', document, count=1, flags=re.I)
+    if lang in DEFAULT_LANGUAGES:
+        document = COMPANION_BOOK_LINK_RE.sub(rf'\g<1>/{lang}/\2', document)
+    return localize_reference_heading(document, lang)
 
 
 def update_noindex_document(document, rel_path, languages):
@@ -455,7 +538,7 @@ def generate_language_sitemap(book_dir, site_url, lang, languages, default_lang)
                 "{http://www.w3.org/1999/xhtml}link",
                 {
                     "rel": "alternate",
-                    "hreflang": alt_lang,
+                    "hreflang": LANGUAGE_TAGS.get(alt_lang, alt_lang),
                     "href": canonical_url(site_url, alt_lang, rel_path),
                 },
             )
@@ -479,7 +562,8 @@ def process_pages(args):
     book_dir = Path(args.book_dir)
     languages = parse_languages(args.languages)
 
-    for html_file in iter_html_files(book_dir):
+    pages = selected_html_files(book_dir, args.html_list) if args.html_list else iter_html_files(book_dir)
+    for html_file in pages:
         rel_path = html_file.relative_to(book_dir)
         content = html_file.read_text(encoding="utf-8")
         lastmod = page_lastmod(book_dir, rel_path, html_file)
@@ -495,8 +579,9 @@ def process_pages(args):
         )
         html_file.write_text(updated, encoding="utf-8")
 
-    process_noindex_pages(book_dir, languages)
-    generate_language_sitemap(book_dir, args.site_url, args.lang, languages, args.default_lang)
+    if args.html_list is None:
+        process_noindex_pages(book_dir, languages)
+        generate_language_sitemap(book_dir, args.site_url, args.lang, languages, args.default_lang)
 
 
 def generate_sitemap_index(args):
