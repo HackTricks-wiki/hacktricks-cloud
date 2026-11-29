@@ -21,7 +21,7 @@ from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
-    suspected_spanish_blocks,
+    spanish_prose_locations, suspected_spanish_blocks,
 )
 
 INSTALLATION_COMMENTS = {
@@ -279,6 +279,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     missing_block_details = {}
     english_review = {}
     spanish_review = {}
+    spanish_locations = {}
     reader_label_review = {}
     heading_review = {}
     fenced_label_review = {}
@@ -316,6 +317,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             spanish_blocks = suspected_spanish_blocks(normalized, language, include_mixed_sentences=True)
             if spanish_blocks:
                 spanish_review[path] = spanish_blocks
+                spanish_locations[path] = spanish_prose_locations(localized, language)
             labels = copied_reader_labels(review_source, normalized, language)
             if labels:
                 reader_label_review[path] = labels
@@ -354,6 +356,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             partly_untranslated=partial,
             english_prose_review=english_review,
             spanish_prose_review=spanish_review,
+            spanish_prose_locations=spanish_locations,
             untranslated_reader_labels=reader_label_review,
             untranslated_headings=heading_review,
             reader_labels_in_fences=fenced_label_review,

@@ -212,7 +212,7 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("checkout", "-b", "fr")
         chapter.write_text(
             "La bibliothèque ouvre à midi.\n\nLa biblioteca ofrece una colección que los lectores pueden consultar "
-            "con una tarjeta. También pueden pedir más información cuando visiten el mostrador de la entrada.\n",
+            "con una tarjeta.\nTambién pueden pedir más información cuando visiten el mostrador de la entrada.\n",
             encoding="utf-8",
         )
         self.git("commit", "-am", "Localize the guide with one Spanish paragraph")
@@ -221,6 +221,7 @@ class TranslationBacklogTests(unittest.TestCase):
             backlog.english_history(source_ref), detailed=True,
         )
         self.assertEqual(report["spanish_prose_review"], {path: 1})
+        self.assertEqual(report["spanish_prose_locations"], {path: [{"line": 3, "end_line": 4}]})
         self.assertNotIn(path, report["wrong_language"])
         self.assertNotIn(path, backlog.pending("fr", source_ref, set(), source_ref))
 

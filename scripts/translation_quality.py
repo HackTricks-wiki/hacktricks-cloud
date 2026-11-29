@@ -345,6 +345,25 @@ def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
     return len(suspected)
 
 
+def spanish_prose_locations(text, branch):
+    """Locate flagged prose in the original Markdown without exposing its text."""
+    ranges = set()
+    quotes = 0
+    previous = None
+    for token in MARKDOWN.parse(text):
+        if token.type == "blockquote_open":
+            quotes += 1
+        elif token.type == "blockquote_close":
+            quotes -= 1
+        elif (not quotes and token.type == "inline" and token.map
+              and previous in {"paragraph_open", "th_open", "td_open"}
+              and suspected_spanish_blocks(token.content, branch, include_mixed_sentences=True)):
+            start, end = token.map
+            ranges.add((start + 1, end))
+        previous = token.type
+    return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
+
+
 def wrong_language(text, branch):
     """Flag consistent, high-confidence evidence of a different language."""
     if branch not in LANGUAGE_CODES:
