@@ -471,10 +471,18 @@ def file_list(path: str) -> list[str]:
     return [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def verify_publish_revision(branch: str) -> None:
+    current = git("rev-parse", "HEAD").strip()
+    remote = git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}").split(b"\t", 1)[0]
+    if current != remote:
+        raise SystemExit(f"{branch}: language branch changed after checkout. Rebuild before publishing.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=(
-        "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render", "restore-anchors",
+        "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render",
+        "verify-publish-revision", "restore-anchors",
         "localize-welcome-links", "localize-installation",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
@@ -537,6 +545,8 @@ def main() -> None:
             if not re.fullmatch(r"\]\((?:\./)?README\.md\)(?:[ \t]*<!--.*-->)?", first_link.strip()):
                 raise SystemExit(f"{args.language}: the landing page must be the first chapter in {SUMMARY_PATH}")
         print(f"{args.language}: sidebar labels are localized and chapter links match the source")
+    elif args.action == "verify-publish-revision":
+        verify_publish_revision(args.language)
     elif args.action == "verify-render":
         if args.toc is None:
             parser.error("verify-render requires --toc")

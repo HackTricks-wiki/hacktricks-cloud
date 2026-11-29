@@ -68,6 +68,21 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.pending("af", "master", set()), [])
         self.assertEqual(backlog.pending("af", "master", {"src/old.md"}), ["src/old.md"])
 
+    def test_publish_revision_detects_a_remote_update_after_build(self):
+        remote = self.root / "remote.git"
+        self.git("init", "--bare", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "origin", "af")
+        self.git("checkout", "af")
+        built = self.git("rev-parse", "HEAD")
+        with patch.object(sys, "argv", ["backlog", "verify-publish-revision", "--language", "af"]):
+            backlog.main()
+            self.git("--git-dir", str(remote), "update-ref", "refs/heads/af", self.baseline)
+            self.assertEqual(self.git("rev-parse", "origin/af"), built)
+            with self.assertRaisesRegex(SystemExit, "language branch changed after checkout"):
+                backlog.main()
+            self.assertEqual(self.git("rev-parse", "HEAD"), built)
+
     def test_reference_report_schedules_mismatches_without_writing_markdown(self):
         chapter = self.root / "src" / "old.md"
         content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"
