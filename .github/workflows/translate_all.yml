@@ -19,6 +19,8 @@ on:
       - 'scripts/translation_quality.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'scripts/translator.py'
+      - 'scripts/seo_postprocess.py'
+      - 'scripts/render_localized_error.py'
       - 'scripts/test_translat*.py'
       - 'scripts/test_navigation_l10n.js'
       - 'scripts/test_search.js'
