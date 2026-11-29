@@ -62,8 +62,11 @@ HTML_CODE_BODY_RE = re.compile(
 )
 MARKUP_PLACEHOLDER_RE = re.compile(r"__HTC_STRUCT_\d+__")
 INLINE_CODE_RE = re.compile(r"(?<![\\`])(?P<ticks>`+)(?!`)[\s\S]+?(?<!`)(?P=ticks)(?!`)")
+LINK_PUNCTUATION_EMPHASIS = r"(?:_[.,!?;:]_|\*[.,!?;:]\*)"
+LINK_PUNCTUATION_EMPHASIS_RE = re.compile(rf"\){LINK_PUNCTUATION_EMPHASIS}")
 UNTITLED_LINK_TARGET_RE = re.compile(
     r"(?<!\\)\]\((?:<[^<>\r\n]*>|(?:\\[^\r\n]|[^\s()\\]|\([^()\r\n]*\))*)\)"
+    rf"(?:{LINK_PUNCTUATION_EMPHASIS})?"
 )
 HTML_START_TAG_RE = re.compile(r"""<(?P<tag>[A-Za-z][\w:-]*)(?=\s|/?>)(?P<attrs>(?:[^<>"']|"[^"]*"|'[^']*')*)>""")
 HTML_ATTRIBUTE_RE = re.compile(
@@ -892,7 +895,11 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             break
         if attempt == 0:
             print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
-            protect_inline = fallback_model is not None and not INLINE_RETRY_PROBLEMS.isdisjoint(problems)
+            protect_inline = fallback_model is not None and (
+                not INLINE_RETRY_PROBLEMS.isdisjoint(problems)
+                or ("changed Markdown emphasis, strikethrough, or hard line breaks" in problems
+                    and LINK_PUNCTUATION_EMPHASIS_RE.search(content) is not None)
+            )
             if fallback_model and (alternate := fallback_model()) != model:
                 model = alternate
                 content_chunks = split_text(content, model)

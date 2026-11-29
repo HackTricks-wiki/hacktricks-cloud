@@ -878,6 +878,26 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, localize(source))
         self.assertEqual(markdown_problems(source, result), [])
 
+    def test_page_retry_preserves_emphasized_punctuation_after_a_link(self):
+        source = "Start by consulting [the guide](guide.md)_._\n"
+        localized = "Commencez par consulter [le guide](guide.md)_._\n"
+
+        def translate(language, text, path, model, *, client, masked=False):
+            if not masked:
+                return localized.replace("_._", ".")
+            self.assertNotIn("_._", text)
+            self.assertNotIn("guide.md", text)
+            return text.replace("Start by consulting [the guide", "Commencez par consulter [le guide")
+
+        with tempfile.TemporaryDirectory() as directory:
+            english = Path(directory) / "source.md"
+            output = Path(directory) / "translated.md"
+            english.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_text", side_effect=translate):
+                translator.translate_file("French", english, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"
