@@ -557,6 +557,7 @@ Translate all English prose, headings, navigation labels, link labels, and table
     - {{#ref}}macos-tcc-bypasses/{{#endref}}
     - {{#ref}}0.-basic-llm-concepts.md{{#endref}}
 - Preserve Markdown formatting, including emphasis, strikethrough, and explicit line breaks. Keep spaces outside emphasis delimiters so they render as formatting. Preserve HTML tags and attribute names. Translate reader-visible text in links, image descriptions, tooltips, accessible labels, and HTML elements while preserving all other attribute values.
+- Keep `<details>` and `<summary>` paired and preserve the original `open` and `name` settings. Translate the summary text and the disclosure body.
 - Translate standalone labels and short fragments as supplied. A label can be the entire input; return that label in the target language with the original formatting.
 - Keep the heading `## References` exactly in English.
 - Keep every `<sup>[[N]](#references)</sup>` citation unchanged.

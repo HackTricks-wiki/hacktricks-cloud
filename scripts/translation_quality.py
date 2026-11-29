@@ -460,6 +460,7 @@ PAIRED_HTML_TAGS = frozenset({
 HTML_TEXT_LABEL_TAGS = frozenset({"figcaption", "summary"})
 HTML_TEXT_LABEL_OPEN = re.compile(r"<(?:figcaption|summary)\b", re.I)
 HTML_CODE_TAGS = frozenset({"code", "pre"})
+HTML_DISCLOSURE_TAGS = frozenset({"details", "summary"})
 
 
 class ChapterHTML(HTMLParser):
@@ -476,11 +477,15 @@ class ChapterHTML(HTMLParser):
         self.code_text = []
         self.code_literals = Counter()
         self.capture_code = capture_code
+        self.disclosures = []
 
     def handle_starttag(self, tag, attrs):
         if tag in PAIRED_HTML_TAGS:
             self.tag_stack.append(tag)
         attributes = dict(attrs)
+        if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
+            options = ("open" in attributes, attributes.get("name") or "") if tag == "details" else ()
+            self.disclosures.append((tag, options))
         if tag == "html" and self.language is None:
             self.language = attributes.get("lang", "")
         if tag in HTML_TEXT_LABEL_TAGS:
@@ -508,6 +513,8 @@ class ChapterHTML(HTMLParser):
             self.code_text.append(data)
 
     def handle_endtag(self, tag):
+        if tag in HTML_DISCLOSURE_TAGS and not self.code_tags:
+            self.disclosures.append((tag, None))
         if self.code_tags and self.code_tags[-1] == tag:
             self.code_tags.pop()
             if not self.code_tags:
@@ -753,6 +760,7 @@ class MarkdownInventory(NamedTuple):
     reader_labels: dict
     rendered_fences: tuple[RenderedFence, ...]
     fenced_reader_labels: Counter
+    disclosures: tuple[tuple[str, tuple[bool, str] | tuple[()] | None], ...]
     open_tags: Counter
     unmatched_closing: Counter
     crossed_tags: Counter
@@ -1023,7 +1031,7 @@ def markdown_inventory(text):
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
         tuple(nested_blocks), tuple(callouts), tuple(tab_positions), targets, empty_links, literals, html.code_literals,
         tuple(inline_positions), frozenset(prose_blocks), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
-        tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
+        tuple(rendered_fences), fenced_reader_labels, tuple(html.disclosures), Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
     )
 
@@ -1100,6 +1108,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed Markdown callout types or positions")
     if original.tab_positions != localized.tab_positions:
         problems.append("changed mdBook tab boundaries or selectors")
+    if original.disclosures != localized.disclosures:
+        problems.append("changed HTML disclosure structure or settings")
     old_targets, new_targets = original.targets, localized.targets
     if allow_source_aliases:
         old_targets = {key: count for key, count in old_targets.items() if key[1] != "translation alias"}

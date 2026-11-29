@@ -709,6 +709,24 @@ class TranslationBatchTests(unittest.TestCase):
             source, localized.replace('Soutenir <strong>HackTricks</strong>', ''),
         ))
 
+    def test_markdown_preserves_disclosure_wrappers_and_settings(self):
+        source = (
+            '<details open name="rooms">\n<summary>Reading room</summary>\n\n'
+            'Open on Saturdays.\n\n</details>\n'
+        )
+        localized = (
+            '<details name=rooms open="">\n<summary>Salle de lecture</summary>\n\n'
+            'Ouverte le samedi.\n\n</details>\n'
+        )
+        self.assertEqual(markdown_problems(source, localized), [])
+        for changed in (
+            localized.replace(' open=""', ''),
+            localized.replace('name=rooms', 'name=hours'),
+            localized.replace('<details name=rooms open="">\n', '').replace('</details>\n', ''),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIn("changed HTML disclosure structure or settings", markdown_problems(source, changed))
+
     def test_markdown_rejects_a_literal_fence_that_stops_rendering_as_code(self):
         source = '<details>\n<summary>Reading room</summary>\n\n```text\nSaturday\n```\n</details>\n'
         translated = source.replace('Reading room', 'Salle de lecture')
