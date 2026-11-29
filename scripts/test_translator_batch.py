@@ -14,7 +14,7 @@ import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
-    suspected_spanish_blocks,
+    introduces_spanish_prose, suspected_spanish_blocks,
 )
 
 
@@ -1862,6 +1862,38 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("French", original, target, "gpt-4o", None, "fr")
             self.assertEqual(request.call_count, 2)
             self.assertEqual(target.read_text(encoding="utf-8"), complete)
+
+    def test_page_retries_one_spanish_paragraph_in_german_prose(self):
+        english = (
+            "The library opens at noon.\n\n"
+            "Readers can reserve a room by filling out the form at the front desk. "
+            "They can ask about opening hours and available dates at the same desk.\n"
+        )
+        spanish = (
+            "Los lectores que necesitan una sala pueden pedir una reserva con el formulario del mostrador, "
+            "donde también pueden consultar las solicitudes pendientes y obtener más información sobre "
+            "los horarios de la biblioteca."
+        )
+        mixed = f"Die Bibliothek öffnet um zwölf Uhr.\n\n{spanish}\n"
+        german = (
+            "Die Bibliothek öffnet um zwölf Uhr.\n\n"
+            "Leser können am Empfang ein Formular ausfüllen, um einen Raum zu reservieren. "
+            "Dort erfahren sie auch die Öffnungszeiten und die verfügbaren Termine.\n"
+        )
+        self.assertTrue(introduces_spanish_prose(english, mixed, "de"))
+        self.assertFalse(introduces_spanish_prose(english, mixed, "es"))
+        self.assertFalse(introduces_spanish_prose(f"{english}\n{spanish}", mixed, "de"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "translated.md"
+            source.write_text(english, encoding="utf-8")
+            with (patch.object(translator, "split_text", return_value=[english]),
+                  patch.object(translator, "wrong_language", return_value=False),
+                  patch.object(translator, "translate_text", side_effect=[mixed, german]) as request):
+                translator.translate_file("German", source, target, "primary", None, "de")
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), german)
 
     def test_spanish_sentence_inside_localized_paragraph_is_visible_in_review(self):
         french = (

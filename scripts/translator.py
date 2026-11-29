@@ -27,7 +27,7 @@ from translation_quality import (
     fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
-    cyrillic_prose_locations, suspected_spanish_blocks, translation_request_locations,
+    cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
 )
 
 
@@ -977,7 +977,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if not problems:
-            if suspected_spanish_blocks(translated_content, branch) >= 2:
+            if introduces_spanish_prose(content, translated_content, branch):
                 problems.append("returned Spanish prose for another language")
             if cyrillic_prose_locations(content, translated_content, branch):
                 problems.append("returned unfamiliar Cyrillic text in reader prose")
