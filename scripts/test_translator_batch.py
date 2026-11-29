@@ -398,6 +398,48 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, "Premier paragraphe.\n\nDeuxième paragraphe.\n")
         self.assertEqual(create.call_count, 3)
 
+    def test_empty_or_incomplete_model_responses_use_the_existing_retry_budget(self):
+        valid = SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(content="Consultez le guide."), finish_reason="stop"),
+        ])
+        for incomplete in (
+            SimpleNamespace(choices=[]),
+            SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop")]),
+            SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content=[]), finish_reason="stop"),
+            ]),
+        ):
+            with self.subTest(incomplete=incomplete):
+                create = Mock(side_effect=[incomplete, valid])
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+                result = translator.translate_text("French", "Read the guide.", "src/guide.md", "fixture", client=client)
+                self.assertEqual(result, "Consultez le guide.")
+                self.assertEqual(create.call_count, 2)
+
+    def test_persistent_empty_output_or_refusal_leaves_the_previous_translation_intact(self):
+        for response, attempts, problem in (
+            (SimpleNamespace(choices=[]), 3, "incomplete translation after retries"),
+            (SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content="Partial output", refusal="declined"), finish_reason="stop"),
+            ]), 1, "declined by the translation model"),
+            (SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content="Partial output"), finish_reason="content_filter"),
+            ]), 1, "declined by the translation model"),
+        ):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as directory:
+                origin = Path(directory) / "source.md"
+                localized = Path(directory) / "translated.md"
+                origin.write_bytes(b"Read the library guide.\n")
+                previous = b"Version precedente\n"
+                localized.write_bytes(previous)
+                create = Mock(return_value=response)
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+                with patch.object(translator, "reportTokens", return_value=1):
+                    with self.assertRaisesRegex(RuntimeError, problem):
+                        translator.translate_file("French", origin, localized, "fixture", client, branch="fr")
+                self.assertEqual(localized.read_bytes(), previous)
+                self.assertEqual(create.call_count, attempts)
+
     def test_summary_refuses_copied_labels_even_if_punctuation_changes(self):
         with patch.object(translator, "translate_text", return_value="# 1. WELCOME.") as translate:
             with self.assertRaisesRegex(RuntimeError, "untranslated navigation labels"):

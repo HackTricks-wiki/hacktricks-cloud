@@ -523,9 +523,13 @@ Also don't add any extra stuff in your response that is not part of the translat
         print("Retrying translation")
         return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
 
-    choice = response.choices[0]
-    response_message = (choice.message.content or "").strip()
+    choice = next(iter(getattr(response, "choices", None) or ()), None)
+    message = getattr(choice, "message", None)
+    content = getattr(message, "content", None)
+    response_message = content.strip() if isinstance(content, str) else ""
     finish_reason = getattr(choice, "finish_reason", "stop")
+    if getattr(message, "refusal", None) or finish_reason == "content_filter":
+        raise RuntimeError(f"Page {file_path} was declined by the translation model")
     if not response_message or finish_reason != "stop":
         if cont >= 2:
             raise RuntimeError(f"Page {file_path} returned incomplete translation after retries")
