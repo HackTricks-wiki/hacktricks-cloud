@@ -982,9 +982,11 @@ def markdown_inventory(text):
                 follows_prose = bool(token.content[cursor:directive.start()].strip())
                 tab_positions.append((inline_block, follows_prose, directive[1]))
                 cursor = directive.end()
-            if tokens[index - 1].type == "paragraph_open":
+            parent_type = tokens[index - 1].type
+            if parent_type == "paragraph_open" or parent_type in TABLE_CELL_TYPES:
                 prose = paragraph_prose(token.children or ())
-                paragraphs.append(prose)
+                if parent_type == "paragraph_open":
+                    paragraphs.append(prose)
                 if prose.has_letters:
                     prose_blocks.add(inline_block)
             if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":

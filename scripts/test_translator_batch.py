@@ -689,6 +689,22 @@ class TranslationBatchTests(unittest.TestCase):
         ):
             self.assertEqual(markdown_problems(source, localized), ["moved Markdown links, images, or inline code"])
 
+    def test_markdown_allows_translated_word_order_inside_prose_table_cells(self):
+        source = (
+            "| Action | Arguments |\n| --- | --- |\n"
+            "| Use `small` instead of `large` | `preview`, `draft` |\n"
+        )
+        localized = (
+            "| Action | Arguments |\n| --- | --- |\n"
+            "| À la place de `large`, utilisez `small` | `preview`, `draft` |\n"
+        )
+        self.assertEqual(markdown_problems(source, localized), [])
+        for invalid in (
+            localized.replace("`preview`, `draft`", "`draft`, `preview`"),
+            localized.replace("`small` | `preview`", "`preview` | `small`"),
+        ):
+            self.assertEqual(markdown_problems(source, invalid), ["moved Markdown links, images, or inline code"])
+
     def test_markdown_checks_preserve_translated_alternative_text_tooltips_and_labels(self):
         source = (
             '![Map of the building](map.png "View the map") and [directions](guide.md "Open the guide").\n\n'
