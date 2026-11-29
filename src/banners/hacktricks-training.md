@@ -8,7 +8,7 @@
 > <summary>HackTricksを応援する</summary>
 >
 > - [**サブスクリプションプラン**](https://github.com/sponsors/carlospolop)を確認しましょう！
-> - 💬 [**Discordグループ**](https://discord.gg/hRep4RUj7f)または[**Telegramグループ**](https://t.me/peass)に**参加**するか、Twitterで**フォロー**してください 🐦 [**@hacktricks_live**](https://twitter.com/hacktricks_live)**。**
+> - 💬 [**Discordグループ**](https://discord.gg/hRep4RUj7f)または[**Telegramグループ**](https://t.me/peass)に**参加**するか、**Twitter**で**フォロー**してください 🐦 [**@hacktricks_live**](https://twitter.com/hacktricks_live)**。**
 > - [**HackTricks**](https://github.com/carlospolop/hacktricks)および[**HackTricks Cloud**](https://github.com/carlospolop/hacktricks-cloud)のGitHubリポジトリにPRを送って、ハッキングのテクニックを**共有しましょう**。
 >
 > </details>
