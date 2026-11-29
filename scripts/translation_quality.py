@@ -1705,6 +1705,21 @@ def localize_reference_heading(text, label):
     return updated
 
 
+def legacy_heading_layout_matches(source, previous):
+    """Check whether an uncheckpointed chapter can keep its localized heading IDs."""
+    problems = markdown_problems(source, previous, allow_source_aliases=True)
+    if any(problem != CHANGED_RENDERED_FENCES for problem in problems):
+        return False
+
+    # Legacy code may have been translated. Its placement still has to agree
+    # with the source before a bookmark can be attached to a new heading.
+    return [
+        (fence.section, fence.containers) for fence in markdown_inventory(source).rendered_fences
+    ] == [
+        (fence.section, fence.containers) for fence in markdown_inventory(previous).rendered_fences
+    ]
+
+
 def preserve_source_heading_anchors(source, localized, *, carry_aliases=False):
     """Keep heading IDs and optionally existing translation aliases."""
     source_lines = re.split(r"\r\n?|\n", source) if carry_aliases else ()
