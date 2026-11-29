@@ -1241,6 +1241,22 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertEqual(stream.read(), french)
         self.assertEqual(translate.call_count, 2)
 
+    def test_page_uses_quality_model_after_chunk_language_retries_are_exhausted(self):
+        english = "This is the original text and it should be translated before publication.\n"
+        french = "Ce texte doit être traduit avant sa publication.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            output = Path(directory) / "output.md"
+            source.write_text(english, encoding="utf-8")
+            with patch.object(translator, "reportTokens", return_value=1), patch.object(
+                translator, "translate_text", side_effect=(english, english, english, french),
+            ) as translate:
+                translator.translate_file("French", source, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual([call.args[3] for call in translate.call_args_list],
+                             ["gpt-4o", "gpt-4o", "gpt-4o", "gpt-4.1"])
+            self.assertEqual(output.read_text(encoding="utf-8"), french)
+
     def test_page_retries_copied_section_headings_and_preserves_bookmarks(self):
         source_text = "# BookStack\n\n## **Requirements** {#requirements}\n\n## References\n"
         localized = source_text.replace("**Requirements**", "**Prérequis**")

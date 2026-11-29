@@ -786,6 +786,10 @@ def protected_code_blocks(text):
     return [text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)]
 
 
+class ChunkLanguageError(RuntimeError):
+    """A model returned copied or wrong-language prose for a chapter chunk."""
+
+
 def translate_page_chunks(language, file_path, content_chunks, model, client, branch, *, protect_inline=False):
     translated_content = ''
     for chunk in content_chunks:
@@ -813,7 +817,7 @@ def translate_page_chunks(language, file_path, content_chunks, model, client, br
                     break
                 print(f"Retrying untranslated or wrong-language text in {file_path} ({attempt + 1}/3)")
             else:
-                raise RuntimeError(f"Page {file_path} returned untranslated or wrong-language text")
+                raise ChunkLanguageError(f"Page {file_path} returned untranslated or wrong-language text")
             translated_content += leading + prose.strip() + trailing
     return translated_content
 
@@ -848,8 +852,16 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     start_time = time.time()
     protect_inline = False
     for attempt in range(2):
-        translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch,
-                                                   protect_inline=protect_inline)
+        try:
+            translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch,
+                                                       protect_inline=protect_inline)
+        except ChunkLanguageError:
+            if attempt != 0 or not fallback_model or (alternate := fallback_model()) == model:
+                raise
+            model = alternate
+            content_chunks = split_text(content, model)
+            print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
+            continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if not problems:
             if suspected_spanish_blocks(translated_content, branch) >= 2:
