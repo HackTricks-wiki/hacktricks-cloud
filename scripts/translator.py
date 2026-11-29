@@ -51,7 +51,7 @@ PROTECTED_MARKUP_RE = re.compile(
     r"|<sup>(?:\[\[\d+\]\]\(#references\))+</sup>"
     r"|\[\[\d+\]\]\(#references\)"
     r"|^## References[ \t]*(?=\r?$)"
-    r"|^- \[\d+\] \[[^\]\r\n]+\]\([^\r\n]+\)[ \t]*(?=\r?$)",
+    rf"|(?P<reference>{REFERENCE_LINE_RE.pattern})",
     re.MULTILINE,
 )
 HTML_CODE_BODY_RE = re.compile(
@@ -258,7 +258,15 @@ def protected_markup_is_intact(source, translated):
 def translate_around_protected_markup(language, text, file_path, model, client, *, spans=None):
     """Translate Markdown while keeping selected source ranges out of model output."""
     if spans is None:
-        spans = [match.span() for match in PROTECTED_MARKUP_RE.finditer(text)]
+        spans = []
+        for match in PROTECTED_MARKUP_RE.finditer(text):
+            if match["reference"]:
+                # Protect numbering, delimiters, and the URL. The reader still needs the title.
+                reference = REFERENCE_LINE_RE.fullmatch(match[0])
+                start, end = reference.span(2)
+                spans.extend(((match.start(), match.start() + start), (match.start() + end, match.end())))
+            else:
+                spans.append(match.span())
     if not spans:
         raise RuntimeError(f"Cannot isolate changed Markdown structure in {file_path}")
 

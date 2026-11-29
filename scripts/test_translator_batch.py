@@ -1249,6 +1249,31 @@ class TranslationBatchTests(unittest.TestCase):
         translated = translator.translate_text("Spanish", source, "src/page.md", "gpt-4o", client=Client())
         self.assertIn("Lee esto.\n{{#include ./banner.md}}\nMás detalles.", translated)
 
+    def test_reference_recovery_translates_titles_and_preserves_destinations(self):
+        source = (
+            "Read this.<sup>[[1]](#references)</sup>\n\n## References\n\n"
+            "- [1] [Library opening hours](https://example.org/library?view=all)"
+        )
+        expected = (
+            "Lee esto.<sup>[[1]](#references)</sup>\n\n## References\n\n"
+            "- [1] [Horario de la biblioteca](https://example.org/library?view=all)"
+        )
+        for drop_markers in (False, True):
+            with self.subTest(drop_markers=drop_markers):
+                def create(**kwargs):
+                    content = kwargs["messages"][-1]["content"]
+                    if content == source or drop_markers and "__HTC_STRUCT_" in content:
+                        content = "Lee esto."
+                    else:
+                        content = content.replace("Read this.", "Lee esto.").replace(
+                            "Library opening hours", "Horario de la biblioteca",
+                        )
+                    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+                with patch.object(FailingClient.chat.completions, "create", side_effect=create):
+                    result = translator.translate_text("Spanish", source, "src/page.md", "gpt-4o", client=FailingClient())
+                self.assertEqual(result, expected)
+
     def test_extra_citation_outside_preserved_markers_retries_prose(self):
         source = "Read this.<sup>[[1]](#references)</sup>\n\n## References\n\n- [1] [API](https://example.com)"
 
