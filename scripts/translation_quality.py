@@ -225,14 +225,18 @@ def reader_text(text, *, include_quotes=True):
     return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
 
 
-def prose_segments(text, *, include_quotes=True):
+def prose_text_segments(text, *, include_quotes=True):
     prose = reader_text(text, include_quotes=include_quotes)
     for block in re.split(r"\n[ \t]*\n", prose):
         # Separate headings, list items and table rows even without blank lines.
-        for segment in re.split(r"\n(?=[ \t]*(?:#{1,6} |[-*+] |\d+\. |\|))", block):
-            words = re.findall(r"[^\W\d_]+", segment.lower(), flags=re.UNICODE)
-            if words:
-                yield tuple(words)
+        yield from re.split(r"\n(?=[ \t]*(?:#{1,6} |[-*+] |\d+\. |\|))", block)
+
+
+def prose_segments(text, *, include_quotes=True):
+    for segment in prose_text_segments(text, include_quotes=include_quotes):
+        words = re.findall(r"[^\W\d_]+", segment.lower(), flags=re.UNICODE)
+        if words:
+            yield tuple(words)
 
 
 def english_segments(text):
@@ -316,18 +320,29 @@ SPANISH_PROSE_MARKERS = frozenset({
 })
 
 
-def suspected_spanish_blocks(text, branch):
+def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
     """Count distinct Spanish prose blocks in a non-Spanish edition."""
     if branch not in LANGUAGE_CODES or branch == "es":
         return 0
-    candidates = {
-        words[:180] for words in prose_segments(text, include_quotes=False)
-        if len(words) >= 20 and len(SPANISH_PROSE_MARKERS.intersection(words)) >= 3
-    }
-    return sum(
-        language == "es" and confidence >= 0.995
-        for language, confidence in (language_identifier().classify(" ".join(words)) for words in candidates)
-    )
+    def classify(words, minimum_length, minimum_confidence):
+        if len(words) < minimum_length or len(SPANISH_PROSE_MARKERS.intersection(words)) < 3:
+            return False
+        language, confidence = language_identifier().classify(" ".join(words[:180]))
+        return language == "es" and confidence >= minimum_confidence
+
+    suspected = set()
+    for segment in prose_text_segments(text, include_quotes=False):
+        words = tuple(re.findall(r"[^\W\d_]+", segment.lower()))
+        if len(SPANISH_PROSE_MARKERS.intersection(words)) < 3:
+            continue
+        if classify(words, 20, 0.995):
+            suspected.add(words[:180])
+        elif include_mixed_sentences and len(words) >= 30:
+            for sentence in re.split(r"(?<=[.!?])\s+", segment):
+                if classify(re.findall(r"[^\W\d_]+", sentence.lower()), 30, 0.98):
+                    suspected.add(words[:180])
+                    break
+    return len(suspected)
 
 
 def wrong_language(text, branch):

@@ -1272,6 +1272,22 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             self.assertEqual(target.read_text(encoding="utf-8"), complete)
 
+    def test_spanish_sentence_inside_localized_paragraph_is_visible_in_review(self):
+        french = (
+            "La bibliothèque ouvre à midi du lundi au vendredi. Les visiteurs peuvent consulter les livres "
+            "sur place ou les emprunter avec leur carte. Le personnel accueille les groupes dans une salle "
+            "réservée et donne des renseignements sur les collections. "
+        )
+        spanish = (
+            "Los lectores que necesitan una sala pueden pedir una reserva con el formulario del mostrador, "
+            "donde también pueden consultar las solicitudes pendientes y obtener más información sobre "
+            "los horarios de la biblioteca."
+        )
+        mixed = french + spanish
+        self.assertEqual(suspected_spanish_blocks(mixed, "fr"), 0)
+        self.assertEqual(suspected_spanish_blocks(mixed, "fr", include_mixed_sentences=True), 1)
+        self.assertEqual(suspected_spanish_blocks("> " + mixed, "fr", include_mixed_sentences=True), 0)
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'
