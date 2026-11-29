@@ -67,6 +67,25 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.pending("af", "master", set()), [])
         self.assertEqual(backlog.pending("af", "master", {"src/old.md"}), ["src/old.md"])
 
+    def test_manual_retry_paths_are_checked_against_the_pinned_source(self):
+        output = self.root / "pending.txt"
+        discovered = self.root / "ref-mismatches.txt"
+        discovered.write_text("src/removed.md,src/old.md\n", encoding="utf-8")
+        arguments = ["--language", "af", "--source-ref", self.baseline, "--extra-env", "RETRY_FILES"]
+        for action, options in (("check-retry-paths", []), ("plan", ["--output", str(output)])):
+            with (self.subTest(action=action), patch.object(sys, "argv", ["backlog", action, *arguments, *options]),
+                  patch.dict(os.environ, {"RETRY_FILES": " src/old.md, src/new.md\n"})):
+                with self.assertRaisesRegex(SystemExit, "pinned English source: src/new.md"):
+                    backlog.main()
+                self.assertFalse(output.exists())
+        with (patch.object(sys, "argv", ["backlog", "plan", *arguments, "--output", str(output),
+                                        "--extras", str(discovered)]),
+              patch.dict(os.environ, {"RETRY_FILES": "src/old.md,\nsrc/old.md"})):
+            backlog.main()
+        paths = output.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(paths.count("src/old.md"), 1)
+        self.assertNotIn("src/removed.md", paths)
+
     def test_historical_english_copy_is_pending_despite_checkpoint(self):
         path = self.root / "src/old.md"
         english = "This is the original text and it should be translated before publication.\n"

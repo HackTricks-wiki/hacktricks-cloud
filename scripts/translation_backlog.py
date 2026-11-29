@@ -221,13 +221,14 @@ def load_state(branch: str, existing_files: set[str], initial_ref=None) -> dict[
     return legacy | recorded
 
 
-def extra_paths(args: argparse.Namespace) -> set[str]:
-    values = []
-    if args.extras:
-        values.append(Path(args.extras).read_text(encoding="utf-8"))
-    if args.extra_env:
-        values.append(os.environ.get(args.extra_env, ""))
-    return {path.strip() for value in values for path in re.split(r"[,\n]", value) if path.strip()}
+def retry_paths(value: str) -> set[str]:
+    return {path.strip() for path in re.split(r"[,\n]", value) if path.strip()}
+
+
+def validate_retry_paths(source, requested):
+    missing = sorted(requested - source.keys())
+    if missing:
+        raise SystemExit(f"Retry paths must name Markdown files in the pinned English source: {', '.join(missing)}")
 
 
 def read_blobs(blob_ids):
@@ -369,12 +370,13 @@ def planned_paths(source, state, findings, extras=()):
     return sorted(paths, key=lambda path: (path == SUMMARY_PATH, path))
 
 
-def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None) -> list[str]:
+def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *, requested=frozenset()) -> list[str]:
     source = markdown_blobs(source_ref)
+    validate_retry_paths(source, requested)
     existing = markdown_blobs(branch)
     state = load_state(branch, existing.keys(), initial_ref)
     findings = audit(branch, source, existing, english_history(source_ref))
-    return planned_paths(source, state, findings, extras)
+    return planned_paths(source, state, findings, extras | requested)
 
 
 def reusable_chapter_labels(summary, source_files, branch):
@@ -472,7 +474,7 @@ def file_list(path: str) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=(
-        "audit", "plan", "mark", "verify", "verify-navigation", "verify-render", "restore-anchors",
+        "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render", "restore-anchors",
         "localize-welcome-links", "localize-installation",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
@@ -483,7 +485,7 @@ def main() -> None:
     parser.add_argument("--output", help="Newline-delimited output for plan")
     parser.add_argument("--file-list", help="Completed batch for mark")
     parser.add_argument("--extras", help="Comma- or newline-delimited paths to retry")
-    parser.add_argument("--extra-env", help="Environment variable with comma-delimited paths")
+    parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Check that mdBook's first chapter is the landing page")
@@ -547,10 +549,15 @@ def main() -> None:
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
-    elif args.action == "plan":
+    elif args.action in {"plan", "check-retry-paths"}:
+        requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
+        if args.action == "check-retry-paths":
+            validate_retry_paths(markdown_blobs(args.source_ref), requested)
+            return
         if not args.output:
             parser.error("plan requires --output")
-        paths = pending(args.language, args.source_ref, extra_paths(args), args.initial_source_ref)
+        extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
+        paths = pending(args.language, args.source_ref, extras, args.initial_source_ref, requested=requested)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
