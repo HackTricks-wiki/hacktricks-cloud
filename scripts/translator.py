@@ -532,6 +532,7 @@ Translate all English prose, headings, navigation labels, link labels, and table
     - {{#ref}}macos-tcc-bypasses/{{#endref}}
     - {{#ref}}0.-basic-llm-concepts.md{{#endref}}
 - Preserve Markdown formatting, including emphasis, strikethrough, and explicit line breaks. Keep spaces outside emphasis delimiters so they render as formatting. Preserve HTML tags and attribute names. Translate reader-visible text in links, image descriptions, tooltips, accessible labels, and HTML elements while preserving all other attribute values.
+- Translate standalone labels and short fragments as supplied. A label can be the entire input; return that label in the target language with the original formatting.
 - Keep the heading `## References` exactly in English.
 - Keep every `<sup>[[N]](#references)</sup>` citation unchanged.
 - In numbered reference bullets, translate only the source title. Do not change the number, order, or URL.
@@ -544,7 +545,9 @@ Also don't add any extra stuff in your response that is not part of the translat
         messages.insert(2, {"role": "system", "content": (
             "Each __HTC_STRUCT_ placeholder stands for existing Markdown or code. Keep the placeholders "
             "in their original paragraphs and order. Do not add brackets, backticks, or a replacement URL "
-            "around a placeholder. Translate the text between them, including any visible link or image label."
+            "around a placeholder. Translate the text between them, including any visible link or image label. "
+            "If natural word order would move a placeholder, use two clauses or sentences in the same "
+            "paragraph to keep the source order and meaning."
         )})
     if file_path == SUMMARY_PATH:
         messages = [
