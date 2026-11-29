@@ -623,13 +623,18 @@ def planned_paths(source, state, findings, extras=()):
     return sorted(paths, key=lambda path: (path == SUMMARY_PATH, path))
 
 
-def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *, requested=frozenset()) -> list[str]:
+def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
+            requested=frozenset(), push_range=None) -> list[str]:
     source = markdown_blobs(source_ref)
     validate_retry_paths(source, requested)
     existing = markdown_blobs(branch)
     state = load_state(branch, existing.keys(), initial_ref)
     findings = audit(branch, source, existing, english_history(source_ref))
-    return planned_paths(source, state, findings, extras | requested)
+    paths = planned_paths(source, state, findings, extras | requested)
+    if push_range is not None:
+        before, after = map(markdown_blobs, push_range)
+        paths = [path for path in paths if path in after and before.get(path) != after[path]]
+    return paths
 
 
 def reusable_chapter_labels(summary, source_files, branch):
@@ -745,6 +750,8 @@ def main() -> None:
     parser.add_argument("--extras", help="Comma- or newline-delimited paths to retry")
     parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
     parser.add_argument("--only-requested", action="store_true", help="Limit the operation to the requested chapters")
+    parser.add_argument("--push-range", nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="Limit automatic translation to English Markdown changed by this push")
     parser.add_argument("--book-dir", type=Path, default=Path("book"))
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
@@ -759,6 +766,8 @@ def main() -> None:
         parser.error("--landing is only supported by verify-navigation and localize-welcome-links")
     if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths", "restore-anchors"}:
         parser.error("--only-requested requires plan, verify, check-retry-paths, or restore-anchors")
+    if args.push_range is not None and (args.action not in {"plan", "verify"} or args.only_requested):
+        parser.error("--push-range requires plan or verify without --only-requested")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
@@ -840,7 +849,8 @@ def main() -> None:
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
-            paths = pending(args.language, args.source_ref, extras, args.initial_source_ref, requested=requested)
+            paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
+                            requested=requested, push_range=args.push_range)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
@@ -854,10 +864,11 @@ def main() -> None:
         if args.only_requested:
             verify_requested_translations(args.language, args.source_ref, requested)
             return
-        paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
+        paths = pending(args.language, args.source_ref, set(), args.initial_source_ref, push_range=args.push_range)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
-        print(f"{args.language}: no pending translations for {args.source_ref}")
+        scope = "the pushed Markdown changes" if args.push_range is not None else args.source_ref
+        print(f"{args.language}: no pending translations for {scope}")
 
 
 if __name__ == "__main__":
