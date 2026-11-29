@@ -621,6 +621,7 @@ NESTED_BLOCK_TYPES = frozenset({
 })
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
+CHANGED_INLINE_FORMATTING = "changed Markdown emphasis, strikethrough, or hard line breaks"
 MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
 CHANGED_HTML_CODE = "changed HTML code"
 MOVED_HTML_CONTENT = "moved HTML links, images, anchors, or code"
@@ -1255,7 +1256,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     new_runs = localized.inline_formatting - localized.adjacent_emphasis
     if any(original.inline_formatting[key] != localized.inline_formatting[key] and old_runs[key] != new_runs[key]
            for key in original.inline_formatting.keys() | localized.inline_formatting.keys()):
-        problems.append("changed Markdown emphasis, strikethrough, or hard line breaks")
+        problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append("introduced visible Markdown bold markers")
     missing_labels = {key[2] for key, labels in original.reader_labels.items()
@@ -1708,7 +1709,9 @@ def localize_reference_heading(text, label):
 def legacy_heading_layout_matches(source, previous):
     """Check whether an uncheckpointed chapter can keep its localized heading IDs."""
     problems = markdown_problems(source, previous, allow_source_aliases=True)
-    if any(problem != CHANGED_RENDERED_FENCES for problem in problems):
+    # Old inline styling can be damaged without changing heading placement,
+    # links, protected literals, or block structure.
+    if set(problems) - {CHANGED_RENDERED_FENCES, CHANGED_INLINE_FORMATTING}:
         return False
 
     # Legacy code may have been translated. Its placement still has to agree

@@ -1498,6 +1498,15 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(preserve_source_heading_anchors(source, preserved), preserved)
         self.assertEqual(markdown_problems(source, preserved, allow_source_aliases=True), [])
 
+    def test_legacy_bookmarks_survive_fixed_inline_formatting(self):
+        source = "# Guide\n\nUse **the catalog**.\n\n## Books\n"
+        previous = "# Guía práctica\n\nConsulte el catálogo.\n\n## Libros\n"
+        localized = "# Guía de consulta\n\nConsulte **el catálogo**.\n\n## Los libros\n"
+        updated = preserve_legacy_heading_anchors(source, previous, localized)
+        self.assertIn('id="guía-práctica"', updated)
+        self.assertIn('id="libros"', updated)
+        self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
+
     def test_legacy_bookmarks_survive_an_added_references_footer(self):
         source = (
             '# Guide\n\n## Next section\n\nRead the instructions.<sup>[[1]](#references)</sup>\n\n'
