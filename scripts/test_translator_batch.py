@@ -1192,6 +1192,15 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(english, localized, "ja"), {})
         self.assertEqual(markdown_problems(english, localized), [])
 
+    def test_generic_navigation_headings_are_checked_without_treating_cognates_as_english(self):
+        original = "# Introduction\n\n## **Overview**\n\n## Further reading\n\n## See also\n\n## Examples\n"
+        localized = (
+            original.replace("Overview", "Présentation").replace("Further reading", "Pour aller plus loin")
+            .replace("See also", "Voir aussi").replace("Examples", "Exemples")
+        )
+        self.assertEqual(copied_heading_count(original, original, "fr"), 4)
+        self.assertEqual(copied_heading_count(original, localized, "fr"), 0)
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'

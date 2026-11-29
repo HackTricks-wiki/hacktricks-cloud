@@ -427,6 +427,8 @@ MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
 CHANGED_HTML_CODE = "changed HTML code"
 INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
 LOCALIZED_HEADING_LABELS = frozenset({
+    "additional resources", "basic information", "examples", "further reading", "overview",
+    "related reading", "related resources", "resources", "see also", "useful links",
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
     "naxusai autonomous offensive security", "modern security ai application security training platform",
