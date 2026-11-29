@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import regex
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 
 def markdown_line_offsets(text):
@@ -36,7 +37,7 @@ def fenced_code_spans(text, *, tokens=None, include_unfenced=False):
         return []
     offsets = markdown_line_offsets(text)
     if tokens is None:
-        tokens = MARKDOWN.parse(text)
+        tokens = parsed_markdown(text).tokens
     native = [
         (offsets[token.map[0]], offsets[token.map[1]]) for token in tokens
         if token.type == "fence" or (include_unfenced and (
@@ -192,7 +193,7 @@ def summary_language_text(source_parts, target_parts):
 
 @lru_cache(maxsize=128)
 def ignored_prose_spans(text):
-    tokens = MARKDOWN.parse(text)
+    tokens = parsed_markdown(text).tokens
     offsets = markdown_line_offsets(text)
     code = fenced_code_spans(text, tokens=tokens)
     quotes = []
@@ -359,7 +360,7 @@ def prose_locations(text, flagged):
     ranges = set()
     quotes = 0
     previous = None
-    for token in MARKDOWN.parse(text):
+    for token in parsed_markdown(text).tokens:
         if token.type == "blockquote_open":
             quotes += 1
         elif token.type == "blockquote_close":
@@ -533,6 +534,21 @@ class ChapterHTML(HTMLParser):
 
 
 MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+
+
+class ParsedMarkdown(NamedTuple):
+    tokens: tuple[Token, ...]
+    references: tuple[dict, ...]
+
+
+@lru_cache(maxsize=32)
+def parsed_markdown(text):
+    """Reuse a read-only parse across the checks on the current chapter."""
+    env = {}
+    tokens = tuple(MARKDOWN.parse(text, env))
+    return ParsedMarkdown(tokens, tuple(env.get("references", {}).values()))
+
+
 HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
 TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
 CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
@@ -615,7 +631,7 @@ def repair_cjk_bold_boundaries(text):
     """Repair visible CJK bold delimiters around prose, links, and inline code."""
     offsets = markdown_line_offsets(text)
     changes = {}
-    for block in MARKDOWN.parse(text):
+    for block in parsed_markdown(text).tokens:
         if block.type != "inline" or not block.map:
             continue
         start, end = (offsets[index] for index in block.map)
@@ -748,7 +764,7 @@ def soft_wrapped_prose(text):
     content = text.rstrip()
     if "\n" not in content and "\r" not in content:
         return ""
-    tokens = MARKDOWN.parse(text)
+    tokens = parsed_markdown(text).tokens
     quote_depth = 0
     paragraphs = []
     separators = {"hardbreak": "\n", "softbreak": " ", "code_inline": " ", "image": " "}
@@ -772,7 +788,7 @@ def authored_callout_text(text):
     """Collect reader instructions inside callouts, excluding ordinary quotations."""
     if "[!" not in text:
         return ""
-    tokens = MARKDOWN.parse(text)
+    tokens = parsed_markdown(text).tokens
     scopes = []
     paragraphs = []
     for index, token in enumerate(tokens):
@@ -825,7 +841,6 @@ def paragraph_prose(children):
 @lru_cache(maxsize=128)
 def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
-    env = {}
     blocks, targets, literals = Counter(), Counter(), Counter()
     empty_links = Counter()
     table_cells = []
@@ -849,7 +864,7 @@ def markdown_inventory(text):
     fenced_reader_labels = Counter()
     inline_block = 0
     html = ChapterHTML(capture_code=True)
-    tokens = MARKDOWN.parse(text, env)
+    tokens, references = parsed_markdown(text)
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
             blocks[token.tag] += 1
@@ -985,7 +1000,7 @@ def markdown_inventory(text):
             elif inline.type == "softbreak":
                 html.handle_data(" ")
     html.close()
-    for definition in env.get("references", {}).values():
+    for definition in references:
         targets[("reference definition", definition["href"])] += 1
         if (definition.get("title") or "").strip():
             reader_labels[("Markdown reference", definition["href"], "title")].append(definition["title"])
@@ -1455,7 +1470,7 @@ class ChapterHeading(NamedTuple):
 
 def chapter_headings(text):
     """Return mdBook heading IDs and safe positions for source aliases."""
-    tokens = MARKDOWN.parse(text)
+    tokens = parsed_markdown(text).tokens
     lines = re.split(r"\r\n?|\n", text)
     generated = set()
     for index, token in enumerate(tokens):
@@ -1563,7 +1578,7 @@ def preserve_source_heading_anchors(source, localized):
 
 def chapter_title(text):
     """Extract a reusable chapter title without carrying generated bookmarks into the sidebar."""
-    tokens = MARKDOWN.parse(text)
+    tokens = parsed_markdown(text).tokens
     for index, token in enumerate(tokens):
         if token.type != "heading_open" or token.tag != "h1":
             continue
