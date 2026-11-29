@@ -610,6 +610,20 @@ class TranslationBatchTests(unittest.TestCase):
         for variant in (links_swapped, code_swapped):
             self.assertEqual(markdown_problems(source, variant), ["moved Markdown links, images, or inline code"])
 
+    def test_markdown_allows_inline_code_to_follow_translated_word_order(self):
+        source = "Use `small` instead of `large` for the [preview](preview.md).\n"
+        localized = "À la place de `large`, utilisez `small` pour l’[aperçu](preview.md).\n"
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(markdown_problems(source, localized.replace("`small`", "`medium`")), [
+            "changed inline or indented code",
+        ])
+        for source, localized in (
+            (source, "Pour l’[aperçu](preview.md), utilisez `small` à la place de `large`.\n"),
+            ("See [`small`](preview.md) and `large`.\n", "Voir [`large`](preview.md) et `small`.\n"),
+            ("`small`, `large`\n", "`large`, `small`\n"),
+        ):
+            self.assertEqual(markdown_problems(source, localized), ["moved Markdown links, images, or inline code"])
+
     def test_markdown_checks_preserve_translated_alternative_text_tooltips_and_labels(self):
         source = (
             '![Map of the building](map.png "View the map") and [directions](guide.md "Open the guide").\n\n'

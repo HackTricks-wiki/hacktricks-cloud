@@ -7,7 +7,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from functools import lru_cache
 from html.parser import HTMLParser
-from itertools import takewhile
+from itertools import groupby, takewhile
 from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
@@ -712,6 +712,7 @@ class MarkdownInventory(NamedTuple):
     literals: Counter
     html_code: Counter
     inline_positions: tuple[tuple[int, str, str], ...]
+    prose_blocks: frozenset[int]
     inline_formatting: Counter
     adjacent_emphasis: Counter
     visible_bold_markers: int
@@ -823,6 +824,7 @@ def markdown_inventory(text):
     callouts = []
     quote_number = 0
     inline_positions = []
+    prose_blocks = set()
     inline_formatting = Counter()
     adjacent_emphasis = Counter()
     visible_bold_markers = 0
@@ -893,11 +895,15 @@ def markdown_inventory(text):
         if token.type == "inline":
             inline_block += 1
             if tokens[index - 1].type == "paragraph_open":
-                paragraphs.append(paragraph_prose(token.children or ()))
+                prose = paragraph_prose(token.children or ())
+                paragraphs.append(prose)
+                if prose.has_letters:
+                    prose_blocks.add(inline_block)
             if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":
                 marker = TASK_LIST_MARKER.match(token.content)
                 if marker:
                     nested_blocks.append(("task list item", marker[1].lower()))
+        in_link = False
         inline_tokens = token.children or ()
         punctuation_bold_closings = set()
         for position, inline in enumerate(inline_tokens):
@@ -927,8 +933,10 @@ def markdown_inventory(text):
             elif inline.type == "code_inline":
                 html.handle_data(inline.content)
                 literals[("inline code", inline.content)] += 1
-                inline_positions.append((inline_block, "inline code", inline.content))
+                kind = "linked inline code" if in_link else "inline code"
+                inline_positions.append((inline_block, kind, inline.content))
             elif inline.type == "link_open":
+                in_link = True
                 href = inline.attrGet("href")
                 targets[("link", href)] += 1
                 inline_positions.append((inline_block, "link", href))
@@ -943,6 +951,8 @@ def markdown_inventory(text):
                     label = "".join(part.content for part in label_parts if part.type in {"text", "code_inline"})
                     if label.strip() and not label.lstrip().startswith(("http://", "https://")):
                         reader_labels[("Markdown link", href, "link_label")].append(label)
+            elif inline.type == "link_close":
+                in_link = False
             elif inline.type == "image":
                 src = inline.attrGet("src")
                 targets[("image", src)] += 1
@@ -966,7 +976,7 @@ def markdown_inventory(text):
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
         tuple(nested_blocks), tuple(callouts), targets, empty_links, literals, html.code_literals,
-        tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
+        tuple(inline_positions), frozenset(prose_blocks), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
     )
@@ -1003,6 +1013,22 @@ def emptied_links(original, localized):
         count for href, count in (localized.empty_links - original.empty_links).items()
         if original.targets[("link", href)] == localized.targets[("link", href)]
     )
+
+
+def inline_positions_changed(original, localized):
+    if original.inline_positions == localized.inline_positions:
+        return False
+    shared_prose = original.prose_blocks & localized.prose_blocks
+
+    def normalize(positions):
+        # Allow word order changes within prose while keeping each literal in
+        # its own paragraph and on the same side of every link and image.
+        normalized = []
+        for (block, kind), entries in groupby(positions, key=lambda entry: entry[:2]):
+            normalized.extend(sorted(entries) if block in shared_prose and kind == "inline code" else entries)
+        return normalized
+
+    return normalize(original.inline_positions) != normalize(localized.inline_positions)
 
 
 def markdown_problems(source, translated, *, allow_source_aliases=False):
@@ -1050,7 +1076,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         ):
             problems.append(MOVED_RENDERED_FENCES)
     if (old_targets == new_targets and original.literals == localized.literals
-            and original.inline_positions != localized.inline_positions):
+            and inline_positions_changed(original, localized)):
         problems.append("moved Markdown links, images, or inline code")
     old_runs = original.inline_formatting - original.adjacent_emphasis
     new_runs = localized.inline_formatting - localized.adjacent_emphasis
