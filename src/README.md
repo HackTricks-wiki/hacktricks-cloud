@@ -70,7 +70,7 @@ O `docker-compose.yml` incluído serve o branch atualmente selecionado em [http:
 
 ![Estatísticas de HackTricks Cloud no GitHub](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>Referências
 
 - [1] [Nacho Piera (@ppieranacho) no Instagram](https://www.instagram.com/ppieranacho/)
 - [2] [Repositório HackTricks-wiki/hacktricks-cloud](https://github.com/HackTricks-wiki/hacktricks-cloud)
