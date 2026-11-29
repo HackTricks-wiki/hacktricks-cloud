@@ -10,6 +10,7 @@ on:
       - '.github/**'
       - 'scripts/merge_approved_prs.py'
       - 'scripts/test_merge_approved_prs.py'
+      - 'scripts/translator.py'
       - 'autonomous_research/**'
   workflow_dispatch:
     inputs:
@@ -157,12 +158,6 @@ jobs:
         run: |
           set -euo pipefail
           git checkout master
-          # Repair known SUMMARY.md breakage (duplicate entries) before it is
-          # captured here, so the fixed copy is what gets synced to every
-          # language branch below and mdbook does not abort the whole build.
-          python3 scripts/check_summary.py --fix
-          cp src/SUMMARY.md /tmp/master-summary.md
-          git restore -- src/SUMMARY.md
           python /tmp/translation_backlog.py plan \
             --language "$BRANCH" \
             --output /tmp/pending-pages.txt \
@@ -196,20 +191,6 @@ jobs:
           fi
           git checkout master
           python /tmp/translation_backlog.py verify --language "$BRANCH"
-
-      - name: Sync SUMMARY.md from master
-        run: |
-          git checkout "$BRANCH"
-          git pull
-          if [ -f /tmp/master-summary.md ]; then
-            cp /tmp/master-summary.md src/SUMMARY.md
-            git add src/SUMMARY.md
-            git commit -m "Sync SUMMARY.md with master" || echo "SUMMARY already up to date"
-            bash /tmp/push_branch_with_retry.sh "$BRANCH"
-          else
-            echo "master summary not exported; failing"
-            exit 1
-          fi
 
       - name: Build mdBook
         run: |

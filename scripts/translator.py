@@ -644,7 +644,7 @@ def move_files_to_push(source_path, dest_path, relative_file_paths):
             print(f"[+] Copied {file_path}")
 
 def copy_files(source_path, dest_path):
-    file_names = ["src/SUMMARY.md", "hacktricks-preprocessor.py", "book.toml", ".gitignore", "src/robots.txt"]
+    file_names = ["hacktricks-preprocessor.py", "book.toml", ".gitignore", "src/robots.txt"]
     move_files_to_push(source_path, dest_path, file_names)
 
 def translate_file(language, file_path, file_dest_path, model, client):
@@ -840,7 +840,7 @@ if __name__ == "__main__":
         print("You need to indicate either a directory or a list of files to translate.")
         exit(0)
 
-    # Copy Summary
+    # Keep the language branch sidebar and copy the shared book files.
     copy_files(source_folder, dest_folder)
 
     # Copy .gitbook folder
