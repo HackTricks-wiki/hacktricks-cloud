@@ -851,6 +851,33 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, expected)
         self.assertEqual(markdown_problems(source, result), [])
 
+    def test_inline_retry_preserves_html_targets_and_translates_html_labels(self):
+        source = (
+            '<figure><a href="https://example.org/original" id=diagram title="Original view">'
+            "<img src='diagram (v2).png' alt=\"Original chart\"></a>"
+            "<figcaption>Original caption</figcaption></figure>\n"
+        )
+        replacements = {"Original view": "Vue originale", "Original chart": "Graphique original",
+                        "Original caption": "Légende originale"}
+
+        def localize(text):
+            for english, french in replacements.items():
+                self.assertIn(english, text)
+                text = text.replace(english, french)
+            return text
+
+        def translate(language, text, file_path, model, *, client, masked):
+            self.assertTrue(masked)
+            for target in ("https://example.org/original", "id=diagram", "diagram (v2).png"):
+                self.assertNotIn(target, text)
+            return localize(text)
+
+        with patch.object(translator, "translate_text", side_effect=translate):
+            result = translator.translate_page_chunks("French", "src/page.md", [source], "gpt-4o", None, "fr",
+                                                      protect_inline=True)
+        self.assertEqual(result, localize(source))
+        self.assertEqual(markdown_problems(source, result), [])
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"

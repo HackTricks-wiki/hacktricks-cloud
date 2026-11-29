@@ -65,6 +65,10 @@ INLINE_CODE_RE = re.compile(r"(?<![\\`])(?P<ticks>`+)(?!`)[\s\S]+?(?<!`)(?P=tick
 UNTITLED_LINK_TARGET_RE = re.compile(
     r"(?<!\\)\]\((?:<[^<>\r\n]*>|(?:\\[^\r\n]|[^\s()\\]|\([^()\r\n]*\))*)\)"
 )
+HTML_START_TAG_RE = re.compile(r"""<(?P<tag>[A-Za-z][\w:-]*)(?=\s|/?>)(?P<attrs>(?:[^<>"']|"[^"]*"|'[^']*')*)>""")
+HTML_ATTRIBUTE_RE = re.compile(
+    r"""\s+(?P<name>[^\s"'<>/=]+)(?:\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s"'`=<>]+)))?"""
+)
 INLINE_RETRY_PROBLEMS = frozenset({
     "changed link, image, or HTML anchor targets",
     "changed inline or indented code",
@@ -288,12 +292,22 @@ def retry_inline_markup_spans(text, html_code):
         else:
             existing.append((start, end))
     code_blocks = fenced_code_spans(text, include_unfenced=True)
+    candidates = [match.span() for pattern in (INLINE_CODE_RE, UNTITLED_LINK_TARGET_RE)
+                  for match in pattern.finditer(text)]
+    for tag in HTML_START_TAG_RE.finditer(text):
+        for attribute in HTML_ATTRIBUTE_RE.finditer(tag["attrs"]):
+            name = attribute["name"].lower()
+            if name not in {"href", "src", "id"} and (name != "name" or tag["tag"].lower() != "a"):
+                continue
+            value = attribute.lastgroup
+            if value != "name" and attribute[value]:
+                start, end = attribute.span(value)
+                offset = tag.start("attrs")
+                candidates.append((offset + start, offset + end))
     spans = []
-    for pattern in (INLINE_CODE_RE, UNTITLED_LINK_TARGET_RE):
-        for match in pattern.finditer(text):
-            start, end = match.span()
-            if not any(start < stop and end > begin for begin, stop in existing + spans + code_blocks):
-                spans.append((start, end))
+    for start, end in candidates:
+        if not any(start < stop and end > begin for begin, stop in existing + spans + code_blocks):
+            spans.append((start, end))
     return sorted(existing + spans) if spans else html_code
 
 
