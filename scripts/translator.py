@@ -446,7 +446,14 @@ def safe_markdown_breaks(text):
 
 
 def nearest_markdown_boundary(text):
-    return min(safe_markdown_breaks(text), key=lambda offset: abs(offset - len(text) / 2), default=None)
+    boundaries = safe_markdown_breaks(text)
+    if not boundaries and not re.search(r"[\[\]`<>]|\{\{", text):
+        tokens = MARKDOWN.parse(text)
+        if ([token.type for token in tokens] == ["paragraph_open", "inline", "paragraph_close"]
+                and all(child.type in {"text", "softbreak"} for child in tokens[1].children)):
+            # An oversized plain paragraph can be retried in complete sentences.
+            boundaries = [match.end() for match in re.finditer(r"(?<=[.!?])\s+(?=[A-Z])", text)]
+    return min(boundaries, key=lambda offset: abs(offset - len(text) / 2), default=None)
 
 
 def translate_at_boundary(language, text, file_path, model, cont, client, boundary, *, masked=False):

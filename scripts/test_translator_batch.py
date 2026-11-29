@@ -390,6 +390,27 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, left + "\n\n" + right + "\n")
         self.assertEqual(create.call_count, 3)
 
+    def test_context_error_splits_a_long_plain_paragraph_at_a_sentence_boundary(self):
+        source = "The library opens at noon.  The reading room closes at six."
+        left, right = "La bibliothèque ouvre à midi.", "La salle de lecture ferme à six heures."
+        create = Mock(side_effect=[
+            RuntimeError("maximum context length"),
+            *(SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+              for text in (left, right)),
+        ])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        result = translator.translate_text("French", source, "src/guide.md", "test-model", client=client)
+        self.assertEqual(result, left + "  " + right)
+        self.assertEqual(create.call_count, 3)
+
+    def test_context_error_keeps_an_indivisible_formatted_paragraph(self):
+        source = "Consult [the library](library.md). The reading room is upstairs."
+        create = Mock(side_effect=RuntimeError("maximum context length"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with self.assertRaisesRegex(RuntimeError, "no safe Markdown boundary"):
+            translator.translate_text("French", source, "src/guide.md", "test-model", client=client)
+        create.assert_called_once()
+
     def test_oversized_indivisible_table_is_not_retried_as_broken_rows(self):
         source = "| Name | Value |\n| --- | --- |\n| First | One |\n| Second | Two |\n"
         create = Mock(side_effect=RuntimeError("maximum context length"))
