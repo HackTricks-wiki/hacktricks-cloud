@@ -70,7 +70,7 @@ docker compose up
 
 ![HackTricks Cloud GitHub 통계](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>참고 자료
 
 - [1] [Instagram의 Nacho Piera (@ppieranacho)](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud 저장소](https://github.com/HackTricks-wiki/hacktricks-cloud)
