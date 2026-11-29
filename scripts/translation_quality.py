@@ -105,6 +105,7 @@ ENGLISH_FUNCTION_WORDS = frozenset(
     "for and or but if can could would should will must only also".split()
 )
 ENGLISH_SHORT_SENTENCE_MARKERS = frozenset("the this these those you your their them which was were".split())
+ENGLISH_PERMISSION_ENTRY = re.compile(r"\bcan (?:read|edit|delete|create|get|list|update|view) on\b", re.I)
 NAVIGATION_WORDS = frozenset(
     {"welcome", "introduction", "overview", "about", "getting started", "table of contents"}
 )
@@ -249,6 +250,12 @@ def english_segments(text):
 def copied_prose(source, translated, *, majority=False):
     """Detect English passages carried over verbatim, ignoring Markdown punctuation."""
     english = english_segments(source)
+    # Repeated permission labels can contain only one distinct function word.
+    if not majority and source.lower().count("can") >= 3:
+        english.extend(
+            words for words in prose_segments(source, include_quotes=False)
+            if len(ENGLISH_PERMISSION_ENTRY.findall(" ".join(words))) >= 3
+        )
     if not english:
         return False
     output = set(prose_segments(translated))

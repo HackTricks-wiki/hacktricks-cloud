@@ -1170,6 +1170,16 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(localized.startswith(expected))
         self.assertEqual(markdown_problems(source, localized, allow_source_aliases=True), [])
 
+    def test_copied_permission_labels_are_detected_as_reader_prose(self):
+        inventory = "can read on Holds, can edit on Notices, can delete on Requests.\n"
+        french = "lire Holds, modifier Notices, supprimer Requests.\n"
+        self.assertTrue(translator.copied_prose(inventory, inventory))
+        self.assertTrue(translator.copied_prose(inventory.replace(" on ", "\nON "), inventory))
+        self.assertFalse(translator.copied_prose(inventory, french))
+        self.assertFalse(translator.copied_prose(inventory, inventory, majority=True))
+        for protected in (f"```text\n{inventory}```\n", f"> {inventory}"):
+            self.assertFalse(translator.copied_prose(protected, protected))
+
     def test_page_retries_copied_prose_before_writing_output(self):
         english = "This is the original text and it should be translated before publication.\n"
         french = "Ce texte doit être traduit avant sa publication.\n"
