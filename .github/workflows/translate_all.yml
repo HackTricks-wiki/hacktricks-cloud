@@ -415,6 +415,9 @@ jobs:
           BATCH_SIZE: ${{ inputs.batch_size || '80' }}
         run: |
           set -euo pipefail
+          if [[ "$RETRY_ONLY" == true && "$PUBLISH_REVIEWED" != true ]]; then
+            git rev-parse "$BRANCH^{commit}" > "$RUNNER_TEMP/chapter-translation-base"
+          fi
           git checkout --detach "$SOURCE_REF"
           if [[ "$NAVIGATION_ONLY" == true ]]; then
             if [[ "$PUBLISH_REVIEWED" == true ]]; then
@@ -456,7 +459,7 @@ jobs:
           for batch in "${batches[@]}"; do
             options=()
             if [[ "$RETRY_ONLY" == true ]]; then
-              options+=(--chapters-only)
+              options+=(--chapters-only --defer-push)
             elif [[ "$batch" != "$last_batch" ]]; then
               options+=(--keep-removed)
             fi
@@ -682,6 +685,10 @@ jobs:
           set -euo pipefail
           python /tmp/translation_backlog.py list-rendered-chapters --language "$BRANCH" \
             --source-ref "$SOURCE_REF" --extra-env INPUT_FILES --published-bucket hacktricks-cloud > /tmp/requested-html.txt
+          if [[ "$PUBLISH_REVIEWED" != true ]]; then
+            base=$(cat "$RUNNER_TEMP/chapter-translation-base")
+            bash /tmp/push_branch_with_retry.sh "$BRANCH" --validated-base "$base"
+          fi
           python /tmp/translation_backlog.py verify-publish-revision --language "$BRANCH"
           paths=()
           incomplete=0

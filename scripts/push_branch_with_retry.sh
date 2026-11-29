@@ -2,6 +2,19 @@
 set -euo pipefail
 
 branch=${1:?language branch required}
+if [[ "${2:-}" == --validated-base ]]; then
+  base=${3:?validated chapter base commit required}
+  if [[ "$(git symbolic-ref --short HEAD)" != "$branch" ]] ||
+     ! git merge-base --is-ancestor "$base" HEAD; then
+    echo "The validated chapter revision does not descend from the expected $branch base" >&2
+    exit 1
+  fi
+  # Compare and swap the branch tip. The ancestry check above limits this to a
+  # fast-forward from the expected base. A rebase would invalidate the build.
+  git push --force-with-lease="refs/heads/$branch:$base" origin "HEAD:refs/heads/$branch"
+  exit 0
+fi
+
 max_attempts=8
 
 for ((attempt = 1; attempt <= max_attempts; attempt++)); do
