@@ -566,6 +566,10 @@ WELCOME_LINK_LABELS = {
     "https://github.com/HackTricks-wiki/hacktricks/blob/master/src/LICENSE.md": {"hacktricks license"},
     "https://creativecommons.org/licenses/by-nc/4.0/": {"creative commons cc by-nc 4.0 deed"},
 }
+GERMAN_REPOSITORY_LABEL = re.compile(
+    r"(?:HackTricks(?:-Cloud)?-Repository|HackTricks-wiki/hacktricks(?:-cloud)? — GitHub-Repository)",
+    re.IGNORECASE,
+)
 READER_ACTION_LINKS = frozenset({"click here", "read more", "learn more", "view on github"})
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
@@ -1148,7 +1152,10 @@ def copied_reader_labels(source, localized, language):
         tag, destination, attribute = key
         if tag == "Markdown reference" or key not in translated:
             continue
-        for phrase, count in (words(labels, attribute) & words(translated[key], attribute)).items():
+        localized_labels = translated[key]
+        if language == "de" and attribute == "link_label" and destination in WELCOME_LINK_LABELS:
+            localized_labels = [label for label in localized_labels if not GERMAN_REPOSITORY_LABEL.fullmatch(label)]
+        for phrase, count in (words(labels, attribute) & words(localized_labels, attribute)).items():
             substantial_english = (
                 len(phrase) >= 5 and (len(phrase) >= 8 or phrase[0] in label_starts)
                 and len((ENGLISH_FUNCTION_WORDS | {"of"}).intersection(phrase)) >= 2

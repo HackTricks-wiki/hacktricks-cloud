@@ -1412,6 +1412,12 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(english, english, "ja"), {"link_labels": 2})
         self.assertEqual(copied_reader_labels(english, localized, "ja"), {})
         self.assertEqual(markdown_problems(english, localized), [])
+        german = english.replace("HackTricks Cloud repository", "HackTricks-Cloud-Repository").replace(
+            "GitHub repository", "GitHub-Repository",
+        )
+        self.assertEqual(copied_reader_labels(english, english, "de"), {"link_labels": 2})
+        self.assertEqual(copied_reader_labels(english, german, "de"), {})
+        self.assertEqual(markdown_problems(english, german), [])
 
     def test_reader_action_link_labels_are_checked_without_flagging_names_or_code(self):
         source = (
