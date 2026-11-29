@@ -70,7 +70,7 @@ docker compose up
 
 ![HackTricks Cloud の GitHub 統計](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>参考資料
 
 - [1] [Nacho Piera (@ppieranacho) の Instagram アカウント](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud リポジトリ](https://github.com/HackTricks-wiki/hacktricks-cloud)
