@@ -925,6 +925,17 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertEqual(markdown_problems(source_text, translated_text),
                                  ["emptied prose in Markdown paragraphs"])
 
+    def test_paragraph_prose_allows_omitting_an_article_before_a_preserved_link(self):
+        source = "The [Guide](guide.md). The [Schedule](schedule.md)."
+        localized = "[안내서](guide.md). [일정](schedule.md)."
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(missing_markdown_blocks(source, localized), {})
+        for words in ("Read the", "The new", "Do not read the"):
+            with self.subTest(words=words):
+                updated = source.replace("The [Guide]", f"{words} [Guide]")
+                self.assertEqual(markdown_problems(updated, localized),
+                                 ["emptied prose in Markdown paragraphs"])
+
     def test_markdown_rejects_emptying_a_heading_while_preserving_its_bookmark(self):
         source = (
             "## Opening hours {#opening-hours}\n\n"

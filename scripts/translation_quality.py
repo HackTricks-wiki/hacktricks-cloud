@@ -458,6 +458,7 @@ PARAGRAPH_DIRECTIVES = re.compile(
     re.I | re.S,
 )
 ADDITIVE_LIST_SEPARATOR = re.compile(r"\s*(?:[,、，،](?:\s*and)?|and)\s*", re.I)
+ARTICLE_BEFORE_INLINE_ELEMENT = re.compile(r"\bthe[ \t]+(?=\x00)", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
@@ -633,6 +634,7 @@ def paragraph_prose(children):
     rendered = PARAGRAPH_DIRECTIVES.sub("", "".join(fragments))
     rendered = TASK_LIST_MARKER.sub("", CALLOUT_MARKER.sub("", rendered))
     rendered = re.sub(r"<[^>]*>", "", rendered)
+    rendered = ARTICLE_BEFORE_INLINE_ELEMENT.sub("", rendered)
     parts = rendered.split("\0")
     # A translated enumeration may use commas for every separator, including English "and".
     additive_list = (
