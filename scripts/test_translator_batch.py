@@ -1313,6 +1313,21 @@ class TranslationBatchTests(unittest.TestCase):
                              ["gpt-4o", "gpt-4o", "gpt-4o", "gpt-4.1"])
             self.assertEqual(output.read_text(encoding="utf-8"), french)
 
+    def test_retry_rejects_a_request_for_source_in_place_of_a_short_label(self):
+        source = "**Output:**\n"
+        request = "**Veuillez fournir le contenu du fichier à traduire.**\n"
+        localized = "**Résultat :**\n"
+        self.assertEqual(markdown_problems(source, request), [])
+        self.assertEqual(translator.translation_request_locations(source, request), [{"line": 1, "end_line": 1}])
+        self.assertFalse(translator.translation_request_locations(request, request))
+        self.assertFalse(translator.translation_request_locations(source, f"```text\n{request}```\n> {request}"))
+        swahili = "Tafadhali tuma maudhui ya faili `src/guide.md` ili niyatafsiri.\n"
+        self.assertTrue(translator.translation_request_locations(source, swahili))
+        with patch.object(translator, "translate_text", side_effect=(request, localized)) as translate:
+            result = translator.translate_page_chunks("French", "src/guide.md", [source], "gpt-4o", None, "fr")
+        self.assertEqual(result, localized)
+        self.assertEqual(translate.call_count, 2)
+
     def test_page_retries_copied_section_headings_and_preserves_bookmarks(self):
         source_text = "# BookStack\n\n## **Requirements** {#requirements}\n\n## References\n"
         localized = source_text.replace("**Requirements**", "**Prérequis**")

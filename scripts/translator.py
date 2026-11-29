@@ -25,7 +25,7 @@ from translation_quality import (
     MARKDOWN, localize_reference_heading, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
-    suspected_spanish_blocks,
+    suspected_spanish_blocks, translation_request_locations,
 )
 
 
@@ -830,7 +830,8 @@ def translate_page_chunks(language, file_path, content_chunks, model, client, br
                                                                spans=spans)
                 else:
                     prose = translate_text(language, chunk, file_path, model, client=client)
-                invalid_prose = (copied_prose(chunk, prose) or copied_sentence(chunk, prose)
+                invalid_prose = (translation_request_locations(chunk, prose)
+                                 or copied_prose(chunk, prose) or copied_sentence(chunk, prose)
                                  or (has_prose and wrong_language(prose, branch)))
                 if (not invalid_prose and not copied_reader_labels(chunk, prose, branch)
                         and not copied_heading_count(chunk, prose, branch)):

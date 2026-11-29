@@ -388,6 +388,40 @@ def cyrillic_prose_locations(source, text, branch):
     return prose_locations(text, unfamiliar_word)
 
 
+TRANSLATION_REQUESTS = frozenset(phrase.casefold() for phrase in (
+    "Please provide the Markdown content to translate",
+    "Please provide the English Markdown content to translate",
+    "Δεν παρασχέθηκε κείμενο προς μετάφραση",
+    "Veuillez fournir le contenu du fichier à traduire",
+    "कृपया अनुवाद के लिए मूल अंग्रेज़ी सामग्री साझा करें",
+    "翻訳する本文がありません",
+    "Brak treści do przetłumaczenia",
+    "Nenhum conteúdo em inglês foi fornecido para tradução",
+    "Pošaljite sadržaj fajla za prevođenje",
+    "Tafadhali tuma maudhui ya faili ili niyatafsiri",
+    "Çevrilecek İngilizce metni paylaşın",
+    "Немає тексту для перекладу",
+    "未提供待翻译的英文内容",
+))
+
+
+def translation_request_locations(source, text):
+    """Locate standalone model requests for source text found in older editions."""
+    compact = " ".join(text.casefold().split())
+    if not any(phrase in compact for phrase in TRANSLATION_REQUESTS) and "tafadhali tuma maudhui ya faili" not in compact:
+        return []
+
+    def normalized(prose):
+        return " ".join(reader_text(prose).casefold().split()).strip(" *_。।.!?")
+
+    candidate = normalized(text)
+    matches = {phrase for phrase in TRANSLATION_REQUESTS if phrase in candidate}
+    if not matches:
+        return []
+    original = normalized(source)
+    return prose_locations(text, lambda block: (phrase := normalized(block)) in matches and phrase not in original)
+
+
 def wrong_language(text, branch):
     """Flag consistent, high-confidence evidence of a different language."""
     if branch not in LANGUAGE_CODES:
