@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import translation_backlog as backlog
+import compare_and_fix_refs
 
 
 class TranslationBacklogTests(unittest.TestCase):
@@ -66,6 +67,19 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "record source blobs")
         self.assertEqual(backlog.pending("af", "master", set()), [])
         self.assertEqual(backlog.pending("af", "master", {"src/old.md"}), ["src/old.md"])
+
+    def test_reference_report_schedules_mismatches_without_writing_markdown(self):
+        chapter = self.root / "src" / "old.md"
+        content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"
+        chapter.write_bytes(content)
+        refs = self.root / "refs.json"
+        refs.write_text(json.dumps({"old.md": ["new-guide.md"], "new.md": []}), encoding="utf-8")
+        report = self.root / "ref-mismatches.txt"
+        with (patch.object(compare_and_fix_refs, "REFS_JSON", refs),
+              patch.object(sys, "argv", ["compare_and_fix_refs", "--report-only", "--files-unmatched-paths", str(report)])):
+            compare_and_fix_refs.main()
+        self.assertEqual(chapter.read_bytes(), content)
+        self.assertEqual(report.read_text(encoding="utf-8"), "src/old.md\n")
 
     def test_manual_retry_paths_are_checked_against_the_pinned_source(self):
         output = self.root / "pending.txt"

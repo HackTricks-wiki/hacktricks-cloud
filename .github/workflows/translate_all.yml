@@ -13,6 +13,7 @@ on:
       - 'autonomous_research/**'
       # Tool-only releases can be reviewed and dispatched without scheduling a book backfill.
       - 'scripts/translation_backlog.py'
+      - 'scripts/compare_and_fix_refs.py'
       - 'scripts/audit_translation_editions.py'
       - 'scripts/test_translation_editions.py'
       - 'scripts/translation_matrix.py'
@@ -26,6 +27,7 @@ on:
     paths:
       - '.github/workflows/translate_all.yml'
       - 'scripts/translation*.py'
+      - 'scripts/compare_and_fix_refs.py'
       - 'scripts/audit_translation_editions.py'
       - 'scripts/seo_postprocess.py'
       - 'scripts/render_localized_error.py'
@@ -301,7 +303,7 @@ jobs:
           source_ref=$(git rev-parse refs/remotes/origin/master)
           echo "SOURCE_REF=$source_ref" >> "$GITHUB_ENV"
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 regex==2026.11.25
-          cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py /tmp/
+          cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
           cp scripts/render_localized_error.py scripts/translation_matrix.py /tmp/
           cp scripts/seo_postprocess.py /tmp/seo_postprocess.py
@@ -314,7 +316,6 @@ jobs:
           wget --version | head -n 1
 
           cp scripts/get_and_save_refs.py /tmp/get_and_save_refs.py
-          cp scripts/compare_and_fix_refs.py /tmp/compare_and_fix_refs.py
           cp scripts/mark_unchanged_s3_files.py /tmp/mark_unchanged_s3_files.py
           cp scripts/upload_immutable_images.sh /tmp/upload_immutable_images.sh
           cp .github/build_compact_search_index.py /tmp/build_compact_search_index.py
@@ -354,7 +355,7 @@ jobs:
         run: |
           python /tmp/get_and_save_refs.py
 
-      - name: Download language branch & update refs
+      - name: Download language branch and identify reference mismatches
         shell: bash
         run: |
           set -euo pipefail
@@ -369,12 +370,7 @@ jobs:
           if [[ "$NAVIGATION_ONLY" == true || "$LANDING_ONLY" == true ]]; then
             exit 0
           fi
-          python /tmp/compare_and_fix_refs.py --files-unmatched-paths /tmp/ref-mismatches.txt
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "Fix unmatched refs"
-            bash /tmp/push_branch_with_retry.sh "$BRANCH"
-          fi
+          python /tmp/compare_and_fix_refs.py --report-only --files-unmatched-paths /tmp/ref-mismatches.txt
 
       - name: Translate and verify pending pages
         if: ${{ !inputs.landing_only }}
