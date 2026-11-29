@@ -1001,14 +1001,28 @@ def retry_inline_formatting(language, file_path, source, localized, model, clien
     print(f"Retrying {len(replacements)} Markdown blocks in {file_path} after inline formatting validation failed")
     candidate = localized
     for start, end, original in reversed(replacements):
-        try:
-            translated = translate_page_chunks(
-                language, file_path, [original], model, client, branch, retry_problems=tuple(problems),
+        feedback = tuple(problems)
+        for attempt in range(2):
+            try:
+                translated = translate_page_chunks(
+                    language, file_path, [original], model, client, branch,
+                    protect_inline=bool(attempt), retry_problems=feedback,
+                )
+            except ChunkLanguageError:
+                return localized
+            translated, block_problems = check_page_structure(original, translated, branch)
+            if not block_problems:
+                break
+            counts = markdown_inventory(original).inline_formatting
+            formats = ", ".join(
+                f"{label} {counts[(1, token)]}"
+                for label, token in (
+                    ("bold spans", "strong_open"), ("italic spans", "em_open"),
+                    ("strikethrough spans", "s_open"), ("explicit line breaks", "hardbreak"),
+                )
             )
-        except ChunkLanguageError:
-            return localized
-        translated, block_problems = check_page_structure(original, translated, branch)
-        if block_problems:
+            feedback = (*block_problems, f"Match the formatting of this source block ({formats})")
+        else:
             return localized
         # Use the localized line ending and keep the separators around the block.
         terminator = re.search(r"\r\n?$|\n$", localized[start:end])

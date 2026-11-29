@@ -1303,6 +1303,23 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), expected)
         self.assertEqual(requests.call_count, 3)
 
+    def test_inline_formatting_retry_uses_validation_feedback_for_a_second_block_draft(self):
+        source = "Read **the guide** in `reader`.  \nContinue to the index.\n"
+        draft = "Lisez le guide dans `reader`.\nPassez à l’index.\n"
+        first = "Lisez **le guide** dans `other`.\nPassez à l’index.\n"
+        accepted = "Lisez **le guide** dans `reader`.  \nPassez à l’index.\n"
+        with patch.object(translator, "translate_page_chunks", side_effect=(first, accepted)) as calls:
+            result = translator.retry_inline_formatting(
+                "French", "src/page.md", source, draft, "gpt-4o", None, "fr",
+                [translator.CHANGED_INLINE_FORMATTING],
+            )
+        self.assertEqual(result, accepted)
+        self.assertFalse(calls.call_args_list[0].kwargs["protect_inline"])
+        self.assertTrue(calls.call_args_list[1].kwargs["protect_inline"])
+        feedback = calls.call_args_list[1].kwargs["retry_problems"]
+        self.assertIn("changed inline or indented code", feedback)
+        self.assertIn("explicit line breaks 1", feedback[-1])
+
     def test_inline_formatting_retry_refuses_to_change_inline_code(self):
         source = "Open **the guide** in `reader`.\n"
         draft = "Ouvrez le guide dans `reader`.\n"
