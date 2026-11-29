@@ -600,7 +600,7 @@ CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:%()。！？、；：，％…（）「」『』《》【】〈〉〔〕［］“”‘’"
 CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:%。！？、；：，％…"
-CJK_ACRONYM_END = re.compile(r"(?:\([A-Z][A-Z0-9 .-]*\)|（[A-Z][A-Z0-9 .-]*）)$")
+CJK_PARENTHETICAL_END = re.compile(r".+(?:\([^()\r\n]+\)|（[^（）\r\n]+）)$")
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
@@ -625,7 +625,7 @@ def repair_cjk_bold_boundaries(text):
                 location = raw_block.index(original)
                 followed_by_cjk = CJK_TEXT.match(raw_block, location + len(original)) is not None
                 boundaries = CJK_BOLD_BOUNDARIES
-                if followed_by_cjk and CJK_ACRONYM_END.search(phrase):
+                if followed_by_cjk and CJK_PARENTHETICAL_END.fullmatch(phrase.strip(CJK_BOLD_LABEL_END)):
                     boundaries = CJK_BOLD_LABEL_END
                 if not CJK_TEXT.search(phrase):
                     # Keep punctuation such as the closing parenthesis in "Query (Q)".

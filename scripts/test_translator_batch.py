@@ -867,6 +867,16 @@ class TranslationBatchTests(unittest.TestCase):
         chinese = "**容器网络接口（CNI）**定义插件的行为。\n"
         self.assertEqual(repair_cjk_bold_boundaries(chinese), "**容器网络接口（CNI）** 定义插件的行为。\n")
 
+    def test_cjk_bold_repair_keeps_balanced_parentheticals_in_labels(self):
+        source = "**The reading room (open for 15 minutes)** is available.\n"
+        korean = "**열람실(최대 15분)**은 이용 가능합니다.\n"
+        expected = "**열람실(최대 15분)** 은 이용 가능합니다.\n"
+        self.assertEqual(repair_cjk_bold_boundaries(korean), expected)
+        self.assertEqual(repair_cjk_bold_boundaries(expected), expected)
+        self.assertEqual(markdown_problems(source, expected), [])
+        japanese = "**閲覧室（利用時間を含む）:**詳細を確認します。\n"
+        self.assertEqual(repair_cjk_bold_boundaries(japanese), "**閲覧室（利用時間を含む）**:詳細を確認します。\n")
+
     def test_cjk_bold_repair_handles_quoted_ascii_words_before_particles(self):
         source = 'Use **"Hello shiny sun!"** as the example.\n'
         korean = '예시로 **"Hello shiny sun!"**을 사용합니다.\n'
