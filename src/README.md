@@ -70,7 +70,7 @@ Die enthaltene `docker-compose.yml` stellt deinen aktuell ausgecheckten Branch u
 
 ![HackTricks Cloud GitHub-Statistiken](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>Quellen
 
 - [1] [Nacho Piera (@ppieranacho) auf Instagram](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud-Repository](https://github.com/HackTricks-wiki/hacktricks-cloud)
