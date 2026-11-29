@@ -22,7 +22,7 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    MARKDOWN, localize_reference_heading, markdown_line_offsets,
+    MARKDOWN, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, suspected_spanish_blocks, translation_request_locations,
@@ -1038,6 +1038,9 @@ if __name__ == "__main__":
     for path in translate_files:
         if path not in source_files or not os.path.isfile(path):
             raise ValueError(f'Invalid translation source path: {path}')
+        if invalid_lines := malformed_heading_lines(Path(path).read_text(encoding="utf-8")):
+            locations = ", ".join(map(str, invalid_lines))
+            raise ValueError(f"{path}: replace the nonbreaking space after the heading marker on lines {locations}")
 
     if args.navigation_only:
         if not args.record_source or translate_files != [SUMMARY_PATH]:

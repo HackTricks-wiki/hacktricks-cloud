@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
-    localize_reference_heading, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
+    localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
     suspected_spanish_blocks,
 )
 
@@ -722,6 +722,18 @@ class TranslationBatchTests(unittest.TestCase):
                      .replace("Example :", "Exemple :"))
         self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
         self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
+
+    def test_source_heading_check_ignores_protected_examples(self):
+        source = (
+            "# Valid heading\r\n\r\n###\u00a0Reading room\r\n\r\n"
+            "> ####\u202fLibrary hours\r\n\r\n"
+            "```md\r\n###\u00a0Fenced example\r\n```\r\n\r\n"
+            "    ###\u00a0Indented example\r\n\r\n"
+            "`Multiline sample:\r\n###\u00a0Inline code example`\r\n"
+        )
+        self.assertEqual(malformed_heading_lines(source), [3, 5])
+        self.assertEqual(malformed_heading_lines(source.replace("###\u00a0Reading", "### Reading")
+                                                .replace("####\u202fLibrary", "#### Library")), [])
 
     def test_markdown_preserves_disclosure_wrappers_and_settings(self):
         source = (

@@ -556,6 +556,19 @@ def parsed_markdown(text):
     return ParsedMarkdown(tokens, tuple(env.get("references", {}).values()))
 
 
+NONBREAKING_HEADING_DELIMITER = re.compile(r"^[ \t]{0,3}#{1,6}[\u00a0\u2007\u202f](?=[^\S\r\n]*\S)")
+
+
+def malformed_heading_lines(text):
+    """Return the line numbers of heading markers parsed as ordinary paragraph text."""
+    tokens = parsed_markdown(text).tokens
+    return [
+        token.map[0] + 1 for previous, token in zip(tokens, tokens[1:])
+        if previous.type == "paragraph_open" and token.map
+        and NONBREAKING_HEADING_DELIMITER.match(token.content)
+    ]
+
+
 HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
 TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
 CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
