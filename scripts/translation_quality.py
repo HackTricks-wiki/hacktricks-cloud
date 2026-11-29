@@ -352,8 +352,8 @@ def suspected_spanish_blocks(text, branch, *, include_mixed_sentences=False):
     return len(suspected)
 
 
-def spanish_prose_locations(text, branch):
-    """Locate flagged prose in the original Markdown without exposing its text."""
+def prose_locations(text, flagged):
+    """Locate flagged reader prose without returning its contents."""
     ranges = set()
     quotes = 0
     previous = None
@@ -364,11 +364,28 @@ def spanish_prose_locations(text, branch):
             quotes -= 1
         elif (not quotes and token.type == "inline" and token.map
               and previous in {"paragraph_open", "th_open", "td_open"}
-              and suspected_spanish_blocks(token.content, branch, include_mixed_sentences=True)):
+              and flagged(token.content)):
             start, end = token.map
             ranges.add((start + 1, end))
         previous = token.type
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
+
+
+def spanish_prose_locations(text, branch):
+    return prose_locations(text, lambda prose: suspected_spanish_blocks(prose, branch, include_mixed_sentences=True))
+
+
+def cyrillic_prose_locations(source, text, branch):
+    """Flag unfamiliar Cyrillic words embedded in an East Asian translation."""
+    if branch not in {"ja", "ko", "zh"} or not CYRILLIC_WORD.search(text):
+        return []
+    known_words = set(CYRILLIC_WORD.findall(source.casefold()))
+
+    def unfamiliar_word(block):
+        prose = reader_text(block, include_quotes=False)
+        return len(CJK_TEXT.findall(prose)) >= 8 and bool(set(CYRILLIC_WORD.findall(prose.casefold())) - known_words)
+
+    return prose_locations(text, unfamiliar_word)
 
 
 def wrong_language(text, branch):
@@ -530,6 +547,7 @@ PARAGRAPH_DIRECTIVES = re.compile(
 ADDITIVE_LIST_SEPARATOR = re.compile(r"\s*(?:[,、，،](?:\s*and)?|and)\s*", re.I)
 ARTICLE_BEFORE_INLINE_ELEMENT = re.compile(r"\bthe[ \t]+(?=\x00)", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")

@@ -29,7 +29,8 @@ def review_edition(locale, revision, source, history, initial_ref):
     planned = set(planned_paths(source, state, findings))
     unverified = set(findings["checkpoint_unverified"])
     review_only = {}
-    for category in ("partly_untranslated", "spanish_prose_review", "untranslated_headings", "untranslated_reader_labels"):
+    for category in ("partly_untranslated", "spanish_prose_review", "cyrillic_prose_locations",
+                     "untranslated_headings", "untranslated_reader_labels"):
         for path in findings[category]:
             if path not in planned:
                 entry = review_only.setdefault(path, {

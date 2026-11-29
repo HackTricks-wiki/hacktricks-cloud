@@ -84,6 +84,18 @@ class TranslationBacklogTests(unittest.TestCase):
                 backlog.main()
             self.assertEqual(self.git("rev-parse", "HEAD"), built)
 
+    def test_cyrillic_prose_locations_exclude_known_names_code_and_quotes(self):
+        source = "The project is named библиотека. Read the library guide before starting.\n"
+        chinese = (
+            "这个项目名为 библиотека，启动前请先阅读指南。\n\n"
+            "开始之前请先完成 подготовка\n然后按照图书馆指南操作。\n\n"
+            "这段文字保留示例中的标识符 `подготовка`。\n\n"
+            "> 引用文字中的 подготовка 无须翻译。\n\n"
+            "```text\n这里的 подготовка 来自参考示例。\n```\n"
+        )
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [{"line": 3, "end_line": 4}])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "uk"), [])
+
     def test_reference_report_schedules_mismatches_without_writing_markdown(self):
         chapter = self.root / "src" / "old.md"
         content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"
