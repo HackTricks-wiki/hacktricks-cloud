@@ -490,7 +490,7 @@ INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"
 LOCALIZED_HEADING_LABELS = frozenset({
     "additional resources", "basic information", "examples", "further reading", "overview",
     "related reading", "related resources", "resources", "see also", "useful links",
-    "background", "conclusion", "introduction", "limitations", "summary",
+    "background", "conclusion", "introduction", "limitations", "summary", "protocols", "setter getter",
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
     "naxusai autonomous offensive security", "modern security ai application security training platform",
