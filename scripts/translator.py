@@ -768,9 +768,8 @@ def translate_page_chunks(language, file_path, content_chunks, model, client, br
                                                                spans=html_code)
                 else:
                     prose = translate_text(language, chunk, file_path, model, client=client)
-                invalid_prose = has_prose and (
-                    copied_prose(chunk, prose) or copied_sentence(chunk, prose) or wrong_language(prose, branch)
-                )
+                invalid_prose = (copied_prose(chunk, prose) or copied_sentence(chunk, prose)
+                                 or (has_prose and wrong_language(prose, branch)))
                 if (not invalid_prose and not copied_reader_labels(chunk, prose, branch)
                         and not copied_heading_count(chunk, prose, branch)):
                     break
@@ -803,7 +802,7 @@ def check_page_structure(content, translated_content, branch):
     return translated_content, problems
 
 
-def translate_file(language, file_path, file_dest_path, model, client, branch=None):
+def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None):
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
 
@@ -812,21 +811,24 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     for attempt in range(2):
         translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch)
         translated_content, problems = check_page_structure(content, translated_content, branch)
-        if not problems and suspected_spanish_blocks(translated_content, branch) >= 2:
-            problems = ["returned Spanish prose for another language"]
+        if not problems:
+            if suspected_spanish_blocks(translated_content, branch) >= 2:
+                problems.append("returned Spanish prose for another language")
+            # Inline reference tooltips are visible only after the page is assembled.
+            if copied_reader_labels(content, translated_content, branch):
+                problems.append("returned untranslated reader labels")
+            if copied_heading_count(content, translated_content, branch):
+                problems.append("returned untranslated headings")
         if not problems:
             break
         if attempt == 0:
             print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
+            if fallback_model and (alternate := fallback_model()) != model:
+                model = alternate
+                content_chunks = split_text(content, model)
+                print(f"Retrying the page with translation model {model}")
     else:
         raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
-    # Reference definitions become reader-visible tooltips only once their uses
-    # and definitions are parsed together in the assembled page.
-    if copied_reader_labels(content, translated_content, branch):
-        raise RuntimeError(f"Page {file_path} returned untranslated reader labels")
-    if copied_heading_count(content, translated_content, branch):
-        raise RuntimeError(f"Page {file_path} returned untranslated headings")
-
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
     translated_content = preserve_source_heading_anchors(content, translated_content)
@@ -837,15 +839,18 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
 
 
-def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None):
+def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *, fallback_model=None):
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
         _get_encoding_for_model(model)
     failures = []
+    options = {"branch": branch} if branch else {}
+    if fallback_model is not None:
+        options["fallback_model"] = fallback_model
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_threads) as executor:
         futures = {
             executor.submit(translate_file, language, path, os.path.join(dest_folder, path), model, client,
-                            **({"branch": branch} if branch else {})): path
+                            **options): path
             for path in paths
         }
         for future in concurrent.futures.as_completed(futures):
@@ -959,7 +964,13 @@ if __name__ == "__main__":
                 MAX_TOKENS = 2000
             client = OpenAI(api_key=args.api_key, organization=args.org_id)
             pages = [path for path in translate_files if path != SUMMARY_PATH]
-            translate_selected_files(args.language, pages, dest_folder, model, client, args.threads, args.branch)
+            fallback_model = None if args.model else lru_cache(maxsize=1)(
+                lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
+            )
+            translate_selected_files(
+                args.language, pages, dest_folder, model, client, args.threads, args.branch,
+                fallback_model=fallback_model,
+            )
             if SUMMARY_PATH in translate_files:
                 previous = None
                 if state and SUMMARY_PATH in state:
@@ -973,13 +984,9 @@ if __name__ == "__main__":
                 with open(SUMMARY_PATH, encoding="utf-8", newline="") as source:
                     summary = source.read()
                 chapter_labels = reusable_chapter_labels(summary, source_files, branch)
-                fallback_model = None
-                if args.navigation_only and not args.model:
-                    fallback_model = lru_cache(maxsize=1)(
-                        lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
-                    )
                 translated = translate_summary(
-                    args.language, summary, previous, model, client, branch, chapter_labels, fallback_model,
+                    args.language, summary, previous, model, client, branch, chapter_labels,
+                    fallback_model if args.navigation_only else None,
                 )
                 target = os.path.join(dest_folder, SUMMARY_PATH)
                 os.makedirs(os.path.dirname(target), exist_ok=True)

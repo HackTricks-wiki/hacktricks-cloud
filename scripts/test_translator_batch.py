@@ -802,6 +802,20 @@ class TranslationBatchTests(unittest.TestCase):
         code = "`**[도서관](https://example.org/library)**에서`\n"
         self.assertEqual(repair_cjk_bold_boundaries(code), code)
 
+    def test_page_retries_invalid_markdown_with_the_quality_model(self):
+        source = "See **[the guide](guide.md)** and bring your library card.\n"
+        broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"
+        localized = "Consultez **[le guide](guide.md)** et apportez votre carte.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            english = Path(directory) / "source.md"
+            output = Path(directory) / "translated.md"
+            english.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", side_effect=(broken, localized)) as translate:
+                translator.translate_file("French", english, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual([call.args[3] for call in translate.call_args_list], ["gpt-4o", "gpt-4.1"])
+            self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"
@@ -1179,6 +1193,10 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertFalse(translator.copied_prose(inventory, inventory, majority=True))
         for protected in (f"```text\n{inventory}```\n", f"> {inventory}"):
             self.assertFalse(translator.copied_prose(protected, protected))
+        with patch.object(translator, "translate_text", side_effect=(inventory, french)) as translate:
+            self.assertEqual(translator.translate_page_chunks("French", "src/page.md", [inventory],
+                                                             "gpt-4o", None, "fr"), french)
+        self.assertEqual(translate.call_count, 2)
 
     def test_page_retries_copied_prose_before_writing_output(self):
         english = "This is the original text and it should be translated before publication.\n"
@@ -1338,11 +1356,13 @@ class TranslationBatchTests(unittest.TestCase):
             target = Path(directory) / "output.md"
             source.write_text(link + definition, encoding="utf-8")
             with patch.object(translator, "split_text", return_value=[link, definition]):
-                with patch.object(translator, "translate_text", side_effect=[translated_link, definition]):
+                with patch.object(translator, "translate_text", side_effect=[translated_link, definition] * 2):
                     with self.assertRaisesRegex(RuntimeError, "untranslated reader labels"):
                         translator.translate_file("French", source, target, "gpt-4o", None, "fr")
                 self.assertFalse(target.exists())
-                with patch.object(translator, "translate_text", side_effect=[translated_link, translated_definition]):
+                with patch.object(translator, "translate_text", side_effect=[
+                    translated_link, definition, translated_link, translated_definition,
+                ]):
                     translator.translate_file("French", source, target, "gpt-4o", None, "fr")
             self.assertEqual(target.read_text(encoding="utf-8"), translated_link + translated_definition)
 
