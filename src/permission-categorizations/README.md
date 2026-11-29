@@ -21,7 +21,7 @@ Dla każdej platformy istnieje jeden kanoniczny plik YAML: [AWS](aws.yaml), [GCP
 
 ## Plik Kubernetes
 
-Kolejność `rules` ma znaczenie: stosowana jest pierwsza pasująca reguła. Każda reguła ma unikalne `id`, `match`, `severity` i opis zrozumiały dla użytkownika. Dodaj bardziej szczegółową regułę przed ogólniejszą albo zmień poziom ważności istniejącej reguły. Zachowaj końcową regułę zastępczą bez warunków.
+Kolejność `rules` ma znaczenie: stosowana jest pierwsza pasująca reguła. Każda reguła ma unikalne `id`, `match`, `severity` i pole `description` zrozumiałe dla użytkownika. Dodaj bardziej szczegółową regułę przed ogólniejszą albo zmień poziom ważności istniejącej reguły. Zachowaj końcową regułę zastępczą bez warunków.
 
 Dopasowania używają `all`, `any` i `not` do łączenia warunków albo porównania `field`, `op` i `value`. Dostępne pola to `group`, `resource`, `subresource`, `full` (zasób/podzasób), `verb`, `namespace`, `name`, `path` (adres URL zasobu innego niż zasób, zapisany małymi literami), `non_resource_url`, `mode` i `delegated_verb`. Dostępne operacje to `eq`, `ne`, `in`, `not_in`, `contains`, `prefix`, `suffix` i `truthy` (nie wymaga wartości). `always: true` pasuje do wszystkiego. Wartości grupy, zasobu, podzasobu i czasownika są zapisane małymi literami. Dosłowny symbol wieloznaczny zapisuje się jako `'*'`; dopasowanie uprawnienia z symbolem wieloznacznym musi być jawnie określone w regułach, a nie wynikać z rozwijania wzorców powłoki.
 
