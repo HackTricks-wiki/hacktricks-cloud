@@ -235,6 +235,41 @@ class TranslationBacklogTests(unittest.TestCase):
         path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{example * 2}</main></html>', encoding="utf-8")
         self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guide.html")])
 
+    def test_requested_render_requires_local_images_and_their_built_files(self):
+        book = self.root / "book"
+        (book / "guides").mkdir(parents=True)
+        (book / "images").mkdir()
+        Path("src/guides").mkdir()
+        chapter = "src/guides/guide.md"
+        filename = f"diagram {'detail ' * 16}(1).png"
+        Path(chapter).write_text(
+            f"# Guide\n\n![Bibliothèque](<../images/{filename}>)\n\n"
+            '<img src="/images/map.png" alt="Carte">\n\n'
+            '![Example](https://example.org/image.png)\n',
+            encoding="utf-8",
+        )
+        page = book / "guides/guide.html"
+        diagram = f'<img src="../images/{filename.replace(" ", "%20")}" alt="Bibliothèque">'
+        correct = f'<html lang="fr"><main><h1>Guide</h1>{diagram}<img src="/images/map.png"></main></html>'
+        page.write_text(correct.replace("%20(1)", "%20(2)"), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "local image references are missing or changed"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
+        page.write_text(correct, encoding="utf-8")
+        (book / "images" / "map.png").write_bytes(b"map fixture")
+        with self.assertRaisesRegex(SystemExit, "local images are missing from the rendered book"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
+        (book / "images" / filename).write_bytes(b"diagram fixture")
+        self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guides/guide.html")])
+
+        oversized_name = "diagram-" + "a" * 256 + ".png"
+        source = Path(chapter).read_text(encoding="utf-8").replace(filename, oversized_name)
+        Path(chapter).write_text(source, encoding="utf-8")
+        page.write_text(correct.replace(filename.replace(" ", "%20"), oversized_name), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "local images are missing from the rendered book"):
+            backlog.rendered_chapter_paths([chapter], book, "fr")
+
     def test_requested_render_accepts_typographic_apostrophes_in_a_heading(self):
         book = self.root / "book"
         book.mkdir()

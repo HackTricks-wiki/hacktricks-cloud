@@ -13,6 +13,7 @@ import posixpath
 import re
 import subprocess
 from collections import Counter
+from errno import ENAMETOOLONG
 from html import unescape
 from io import BytesIO
 from pathlib import Path
@@ -22,7 +23,7 @@ from urllib.parse import unquote, urlsplit
 from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
-    LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
+    LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
@@ -322,6 +323,51 @@ def check_rendered_code(source, main):
         raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
 
 
+def rendered_image_path(src, page):
+    if not src:
+        return None
+    url = urlsplit(src)
+    if url.scheme or url.netloc or not url.path:
+        return None
+    path = unquote(url.path)
+    if path.startswith("/"):
+        path = path.lstrip("/")
+    else:
+        path = posixpath.join(page.parent.as_posix(), path)
+    path = posixpath.normpath(path)
+    return path if path.startswith("images/") else None
+
+
+def check_rendered_images(source, main, page, book_dir):
+    expected = Counter()
+    for key, count in markdown_inventory(source).targets.items():
+        if key[0] == "image" or key[:2] == ("img", "src"):
+            if path := rendered_image_path(key[-1], page):
+                expected[path] += count
+    if not expected:
+        return
+
+    parser = ChapterHTML()
+    parser.feed(main)
+    parser.close()
+    rendered = Counter()
+    for key, count in parser.targets.items():
+        if key[:2] == ("img", "src") and (path := rendered_image_path(key[-1], page)):
+            rendered[path] += count
+    if missing := expected - rendered:
+        raise ValueError(f"{sum(missing.values())} local image references are missing or changed in rendered HTML")
+    missing_files = 0
+    for path in expected:
+        try:
+            missing_files += not (book_dir / path).is_file()
+        except OSError as exc:
+            if exc.errno != ENAMETOOLONG:
+                raise
+            missing_files += 1
+    if missing_files:
+        raise ValueError(f"{missing_files} local images are missing from the rendered book")
+
+
 def rendered_chapter_paths(chapters, book_dir, branch):
     paths = {}
     for chapter in chapters:
@@ -351,6 +397,7 @@ def rendered_chapter_paths(chapters, book_dir, branch):
         source = Path(chapter).read_text(encoding="utf-8")
         try:
             check_rendered_code(source, main)
+            check_rendered_images(source, main, page, book_dir)
         except ValueError as exc:
             raise SystemExit(f"{page}: {exc}") from exc
         title = chapter_title(source)
