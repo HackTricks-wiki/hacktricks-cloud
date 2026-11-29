@@ -172,20 +172,36 @@ class TranslationBacklogTests(unittest.TestCase):
         (book / "guide").mkdir(parents=True)
         index = book / "guide/index.html"
         chapter = book / "guide/chapter.html"
-        index.write_text("<main>Guide</main>")
-        chapter.write_text("<main>Chapter</main>")
+        index.write_text('<html lang="af"><main>Guide</main></html>')
+        chapter.write_text('<html lang="af"><main>Chapter</main></html>')
         (book / "unrelated.html").write_text(
             '<h2 id="topic"><span class="translation-source-anchor" id="topic"></span>Topic</h2>'
         )
-        self.assertEqual(backlog.rendered_chapter_paths(["src/guide/chapter.md", "src/guide/README.md"], book),
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide/chapter.md", "src/guide/README.md"], book, "af"),
                          [Path("guide/chapter.html"), Path("guide/index.html")])
         with self.assertRaisesRegex(SystemExit, "nonempty, unique rendered page"):
-            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/index.md"], book)
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/index.md"], book, "af")
         with self.assertRaisesRegex(SystemExit, "duplicates a rendered ID"):
-            backlog.rendered_chapter_paths(["src/unrelated.md"], book)
+            backlog.rendered_chapter_paths(["src/unrelated.md"], book, "af")
         chapter.unlink()
         with self.assertRaisesRegex(SystemExit, "src/guide/chapter.md"):
-            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/chapter.md"], book)
+            backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/chapter.md"], book, "af")
+
+    def test_requested_chapter_render_rejects_redirects_empty_pages_and_wrong_language(self):
+        book = self.root / "book"
+        book.mkdir()
+        chapter = book / "guide.html"
+        for page, error in (
+            ('<html lang="pt"><meta http-equiv="refresh" content="0; url=other.html"></html>', "no main content"),
+            ('<html lang="pt"><main> </main></html>', "no main content"),
+            ('<html lang="en"><main>Guide</main></html>', "expected rendered chapter language pt"),
+        ):
+            with self.subTest(page=page):
+                chapter.write_text(page)
+                with self.assertRaisesRegex(SystemExit, error):
+                    backlog.rendered_chapter_paths(["src/guide.md"], book, "pt")
+        chapter.write_text('<html lang="pt-BR"><main><img src="map.png"></main></html>')
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
 
     def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
         self.git("checkout", "af")

@@ -18,13 +18,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlsplit
 
-from translation_matrix import MENU_LABELS
+from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, spanish_prose_locations, suspected_spanish_blocks,
-    rendered_chapter_bookmarks, translation_request_locations,
+    ChapterHTML, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
 )
 
 INSTALLATION_COMMENTS = {
@@ -301,7 +301,7 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
-def rendered_chapter_paths(chapters, book_dir):
+def rendered_chapter_paths(chapters, book_dir, branch):
     paths = []
     for chapter in chapters:
         page = chapter_html_path(chapter)
@@ -313,6 +313,20 @@ def rendered_chapter_paths(chapters, book_dir):
         check_rendered_anchor_collisions(book_dir, paths)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    language = branch.rsplit("/", 1)[-1]
+    for page in paths:
+        markup = (book_dir / page).read_text(encoding="utf-8")
+        try:
+            main = rendered_chapter_main(markup)
+        except ValueError as exc:
+            raise SystemExit(f"{page}: {exc}") from exc
+        if not main.strip():
+            raise SystemExit(f"{page}: rendered chapter has no main content")
+        html = ChapterHTML()
+        html.feed(markup)
+        html.close()
+        if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
+            raise SystemExit(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
     return paths
 
 
@@ -690,7 +704,7 @@ def main() -> None:
         print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
     elif args.action == "list-rendered-chapters":
         chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
-        pages = rendered_chapter_paths(chapters, args.book_dir)
+        pages = rendered_chapter_paths(chapters, args.book_dir, args.language)
         if args.published_bucket:
             check_published_chapter_bookmarks(args.book_dir, pages, args.published_bucket, args.language)
         for page in pages:

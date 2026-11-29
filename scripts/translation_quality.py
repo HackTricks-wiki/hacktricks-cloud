@@ -469,6 +469,7 @@ class ChapterHTML(HTMLParser):
         self.unmatched_closing = Counter()
         self.crossed_tags = Counter()
         self.tag_stack = []
+        self.language = None
         self.text_labels = []
         self.code_tags = []
         self.code_text = []
@@ -479,6 +480,8 @@ class ChapterHTML(HTMLParser):
         if tag in PAIRED_HTML_TAGS:
             self.tag_stack.append(tag)
         attributes = dict(attrs)
+        if tag == "html" and self.language is None:
+            self.language = attributes.get("lang", "")
         if tag in HTML_TEXT_LABEL_TAGS:
             self.text_labels.append((tag, attributes.get("id"), []))
         elif tag == "a" and attributes.get("href"):
@@ -1404,13 +1407,17 @@ def check_rendered_anchor_collisions(book_dir, pages=None):
             raise ValueError(f"Generated source bookmark duplicates a rendered ID in {chapter.relative_to(book_dir)}")
 
 
-def rendered_chapter_bookmarks(markup):
-    """Extract addressable bookmarks from the chapter, excluding theme controls."""
+def rendered_chapter_main(markup):
     main = re.search(r"<main\b[^>]*>(.*?)</main\s*>", markup, re.I | re.S)
     if not main:
         raise ValueError("Rendered chapter has no main content")
+    return main[1]
+
+
+def rendered_chapter_bookmarks(markup):
+    """Extract addressable bookmarks from the chapter, excluding theme controls."""
     html = ChapterHTML()
-    html.feed(main[1])
+    html.feed(rendered_chapter_main(markup))
     html.close()
     return {ident for _, kind, ident in html.targets if kind in {"id", "name", "translation alias"} and ident}
 
