@@ -754,6 +754,13 @@ class TranslationBatchTests(unittest.TestCase):
             "changed inline or indented code",
         ])
 
+    def test_markdown_checks_find_visible_bold_italic_delimiters(self):
+        source = "This is ***important***. The symbol is `***`. Use \\*\\*\\* in examples.\n"
+        localized = "C'est ***important***. Le symbole est `***`. Utilisez \\*\\*\\* dans les exemples.\n"
+        broken = localized.replace("C'est ***important***.", "Le **texte** est *actuel*. Voici *** un exemple ***.")
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(markdown_problems(source, broken), ["introduced visible Markdown bold markers"])
+
     def test_visible_punctuation_can_move_out_of_bold_without_losing_emphasis(self):
         source = "**Read** [the guide](guide.md)**.**"
         localized = "**Consultez** [le guide](guide.md)."

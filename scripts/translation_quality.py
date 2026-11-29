@@ -503,7 +503,7 @@ WELCOME_LINK_LABELS = {
     "https://github.com/HackTricks-wiki/hacktricks/blob/master/src/LICENSE.md": {"hacktricks license"},
     "https://creativecommons.org/licenses/by-nc/4.0/": {"creative commons cc by-nc 4.0 deed"},
 }
-VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*\*(?!\*)")
+VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
     "list_item_open": "list_entries",
