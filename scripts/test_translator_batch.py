@@ -72,6 +72,51 @@ class TranslationBatchTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_deferred_chapter_commits_wait_for_validation_and_refuse_to_rebase(self):
+        push = Path(translator.__file__).with_name("push_branch_with_retry.sh").resolve()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            remote = root / "remote.git"
+            local = root / "local"
+
+            def git(repo, *args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            git(root, "init", "--bare", "--initial-branch=fr", str(remote))
+            git(root, "clone", str(remote), str(local))
+            git(local, "config", "user.name", "Translator Fixture")
+            git(local, "config", "user.email", "translation@example.org")
+            page = local / "guide.md"
+            page.write_text("Original\n", encoding="utf-8")
+            git(local, "add", "guide.md")
+            git(local, "commit", "-m", "Original")
+            git(local, "push", "origin", "fr")
+            base = git(local, "rev-parse", "HEAD")
+
+            previous = Path.cwd()
+            try:
+                os.chdir(local)
+                page.write_text("Traduction\n", encoding="utf-8")
+                translator.commit_and_push(["guide.md"], "fr", defer_push=True)
+                self.assertEqual(git(remote, "rev-parse", "fr"), base)
+                built = git(local, "rev-parse", "HEAD")
+                subprocess.run(["bash", str(push), "fr", "--validated-base", base], check=True)
+                self.assertEqual(git(remote, "rev-parse", "fr"), built)
+
+                page.write_text("Révision\n", encoding="utf-8")
+                translator.commit_and_push(["guide.md"], "fr", defer_push=True)
+                candidate = git(local, "rev-parse", "HEAD")
+                editor_tip = git(local, "commit-tree", f"{built}^{{tree}}", "-p", built, "-m", "Editorial update")
+                git(local, "push", "origin", f"{editor_tip}:refs/heads/fr")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    subprocess.run(["bash", str(push), "fr", "--validated-base", built], check=True)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    subprocess.run(["bash", str(push), "fr", "--validated-base", editor_tip], check=True)
+                self.assertEqual(git(local, "rev-parse", "HEAD"), candidate)
+                self.assertEqual(git(remote, "rev-parse", "fr"), editor_tip)
+            finally:
+                os.chdir(previous)
+
     @unittest.skipUnless(shutil.which("mdbook"), "mdBook is required for the translation integration test")
     def test_git_and_mdbook_integration_blocks_swapped_links_then_publishes_valid_output(self):
         cli = str(Path(translator.__file__).resolve())

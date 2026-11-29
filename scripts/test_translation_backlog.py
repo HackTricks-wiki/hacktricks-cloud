@@ -329,7 +329,7 @@ class TranslationBacklogTests(unittest.TestCase):
                 translator.cp_translation_to_repo_dir_and_check_gh_branch(
                     "af", staging, ["src/old.md"], "master", {"src/archived.md": archived}, chapters_only=True,
                 )
-            publish.assert_called_once_with(["src/old.md"], "af")
+            publish.assert_called_once_with(["src/old.md"], "af", defer_push=False)
         self.assertEqual(self.git("status", "--porcelain").splitlines(),
                          ["M src/old.md", "?? .translation-source-blobs.json"])
         sources = json.loads(backlog.STATE_PATH.read_text())["sources"]

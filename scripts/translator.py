@@ -423,7 +423,7 @@ def get_unused_files(branch, source_ref=MASTER_BRANCH):
 
 def cp_translation_to_repo_dir_and_check_gh_branch(
     branch, temp_folder, translate_files, source_ref=MASTER_BRANCH, state=None, keep_removed=False,
-    *, assumed_baseline=None, navigation_only=False, chapters_only=False,
+    *, assumed_baseline=None, navigation_only=False, chapters_only=False, defer_push=False,
 ):
     """
     Get the translated files from the temp folder and copy them to the repo directory in the expected branch.
@@ -510,17 +510,20 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
             assumed_baseline=assumed_baseline, retain_removed=navigation_only or chapters_only,
         )
     if translate_files or state is not None:
-        commit_and_push(translate_files, branch)
+        commit_and_push(translate_files, branch, defer_push=defer_push)
     else:
         print("No commiting anything, leaving in language branch")
 
-def commit_and_push(translate_files, branch):
+def commit_and_push(translate_files, branch, *, defer_push=False):
     message = f"Translated {translate_files} to {branch}" if translate_files else f"Sync shared book files for {branch}"
     subprocess.run(["git", "add", "-A"], check=True)
     if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
         print("No translation or shared book changes to publish")
         return
     subprocess.run(["git", "commit", "-m", message[:72]], check=True)
+    if defer_push:
+        print("Commit staged locally for rendered validation")
+        return
     push_script = Path(__file__).resolve().with_name("push_branch_with_retry.sh")
     subprocess.run(["bash", str(push_script), branch], check=True)
     print("Commit created and pushed")
@@ -1076,6 +1079,7 @@ if __name__ == "__main__":
     parser.add_argument('--initial-source-ref', help='English baseline for legacy language branches.')
     parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
     parser.add_argument('--chapters-only', action='store_true', help='Update only the selected chapters and translation checkpoint.')
+    parser.add_argument('--defer-push', action='store_true', help='Keep chapter-only commits local until rendered validation.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
     parser.add_argument('--record-source', action='store_true', help='Commit translation coverage with the translated pages.')
     parser.add_argument('--file-list', help='Newline-delimited file of pages to translate.')
@@ -1147,6 +1151,8 @@ if __name__ == "__main__":
             raise SystemExit("Navigation-only translation requires the same published links and landing page")
     if args.chapters_only and (not args.record_source or not translate_files or SUMMARY_PATH in translate_files):
         parser.error("--chapters-only requires --record-source and explicit chapter files")
+    if args.defer_push and not args.chapters_only:
+        parser.error("--defer-push requires --chapters-only")
 
     with tempfile.TemporaryDirectory() as dest_folder:
         if translate_files:
@@ -1192,4 +1198,5 @@ if __name__ == "__main__":
             args.branch, dest_folder, translate_files, args.source_ref, state,
             keep_removed=args.keep_removed or args.navigation_only,
             assumed_baseline=assumed_baseline, navigation_only=args.navigation_only, chapters_only=args.chapters_only,
+            defer_push=args.defer_push,
         )
