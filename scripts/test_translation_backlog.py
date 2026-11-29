@@ -199,6 +199,31 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertNotIn("src/old.md", report["partly_untranslated"])
         self.assertEqual(report["english_prose_review"], {"src/old.md": 1})
 
+    def test_detailed_audit_reports_a_single_spanish_passage_for_review(self):
+        path = "src/old.md"
+        chapter = Path(path)
+        chapter.write_text(
+            "The library opens at noon.\n\nReaders can consult the collection with a library card. "
+            "They can also ask for more information at the front desk.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English guide")
+        source_ref = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "fr")
+        chapter.write_text(
+            "La bibliothèque ouvre à midi.\n\nLa biblioteca ofrece una colección que los lectores pueden consultar "
+            "con una tarjeta. También pueden pedir más información cuando visiten el mostrador de la entrada.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Localize the guide with one Spanish paragraph")
+        report = backlog.audit(
+            "fr", backlog.markdown_blobs(source_ref), backlog.markdown_blobs("fr"),
+            backlog.english_history(source_ref), detailed=True,
+        )
+        self.assertEqual(report["spanish_prose_review"], {path: 1})
+        self.assertNotIn(path, report["wrong_language"])
+        self.assertNotIn(path, backlog.pending("fr", source_ref, set(), source_ref))
+
     def test_detailed_audit_distinguishes_footer_spacing_from_missing_paragraphs(self):
         intro = "Use the form to request a copy.\n\nKeep the receipt for your records.\n\n"
         french_intro = "Utilisez le formulaire pour demander une copie.\n\nConservez le reçu.\n\n"

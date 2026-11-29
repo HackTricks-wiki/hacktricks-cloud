@@ -314,7 +314,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
         if detailed and review_source != localized:
             normalized = normalize_reference_footer(review_source, localized)
             spanish_blocks = suspected_spanish_blocks(normalized, language)
-            if spanish_blocks >= 2:
+            if spanish_blocks:
                 spanish_review[path] = spanish_blocks
             labels = copied_reader_labels(review_source, normalized, language)
             if labels:
