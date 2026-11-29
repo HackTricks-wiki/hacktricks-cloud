@@ -18,11 +18,12 @@ from urllib.request import Request, urlopen
 
 from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
-    SUMMARY_PATH, checkpoint_for_update, markdown_blobs, normalize_reference_footer, read_blobs, record_translations,
+    SUMMARY_PATH, chapter_validation_problems, checkpoint_for_update, markdown_blobs, normalize_reference_footer,
+    read_blobs, record_translations,
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_RENDERED_FENCES, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
     markdown_inventory, markdown_problems,
@@ -1117,6 +1118,51 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
 
 
+def restore_chapter_fences(source, localized, language):
+    """Copy exact source fences into a localized chapter with an unchanged source checkpoint."""
+    if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_RENDERED_FENCES]:
+        return None
+
+    old_fences = markdown_inventory(source).rendered_fences
+    new_fences = markdown_inventory(localized).rendered_fences
+    if [(fence.section, fence.containers) for fence in old_fences] != [
+        (fence.section, fence.containers) for fence in new_fences
+    ]:
+        return None
+
+    original_spans = fenced_code_spans(source)
+    localized_spans = fenced_code_spans(localized)
+    if len(original_spans) != len(old_fences) or len(localized_spans) != len(new_fences):
+        return None
+
+    updated = localized
+    for (a, b), (start, end) in reversed(list(zip(original_spans, localized_spans))):
+        updated = updated[:start] + source[a:b] + updated[end:]
+    return updated if not chapter_validation_problems(source, updated, language) else None
+
+
+def stage_fence_repairs(paths, dest_folder, source_files, state, baseline, branch):
+    """Stage verified corrections and return pages still requiring translation."""
+    existing = markdown_blobs(branch)
+    inferred = markdown_blobs(baseline) if baseline and any(path not in state for path in paths) else {}
+    reusable = [
+        path for path in paths
+        if path in existing and state.get(path, inferred.get(path)) == source_files[path]
+    ]
+    blobs = read_blobs(existing[path] for path in reusable)
+    repaired = set()
+    for path in reusable:
+        original = Path(path).read_bytes().decode("utf-8")
+        updated = restore_chapter_fences(original, blobs[existing[path]], branch)
+        if updated is not None:
+            output = Path(dest_folder, path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(updated.encode("utf-8"))
+            repaired.add(path)
+            print(f"Restored source code fences without regenerating prose in {path}")
+    return [path for path in paths if path not in repaired]
+
+
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *, fallback_model=None):
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
@@ -1241,13 +1287,15 @@ if __name__ == "__main__":
         parser.error("--defer-push requires --chapters-only")
 
     with tempfile.TemporaryDirectory() as dest_folder:
-        if translate_files:
+        pages = [path for path in translate_files if path != SUMMARY_PATH]
+        if args.chapters_only:
+            pages = stage_fence_repairs(pages, dest_folder, source_files, state, assumed_baseline, branch)
+        if pages or SUMMARY_PATH in translate_files:
             model = select_openai_model(args.model)
             print(f"Using OpenAI model: {model}")
             if "gpt-3.5" in model:
                 MAX_TOKENS = 2000
             client = OpenAI(api_key=args.api_key, organization=args.org_id)
-            pages = [path for path in translate_files if path != SUMMARY_PATH]
             fallback_model = None if args.model else lru_cache(maxsize=1)(
                 lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
             )

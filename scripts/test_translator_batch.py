@@ -1579,6 +1579,48 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(preserve_source_heading_anchors(source, preserved), preserved)
         self.assertEqual(markdown_problems(source, preserved, allow_source_aliases=True), [])
 
+    def test_fence_repair_keeps_localized_prose_and_bookmarks(self):
+        english = (
+            "Before you visit the library, remember to bring the card that we sent you "
+            "because the front desk will ask to see it before you can borrow books."
+        )
+        french = (
+            "Avant votre visite à la bibliothèque, pensez à apporter la carte que nous vous avons envoyée. "
+            "Vous devrez la présenter à l’accueil pour emprunter des livres."
+        )
+        original = f"# Library guide\n\n{english}\n\n```text\nreader --open\n```\n"
+        localized = (
+            '# <span class="translation-source-anchor" id="library-guide"></span>Guide de la bibliothèque\n\n'
+            f"{french}\n\n```text\nlecteur --ouvrir\n```\n"
+        )
+        expected = localized.replace("lecteur --ouvrir", "reader --open")
+        self.assertEqual(translator.restore_chapter_fences(original, localized, "fr"), expected)
+
+        copied = localized.replace(french, english)
+        self.assertIsNone(translator.restore_chapter_fences(original, copied, "fr"))
+        moved = localized.replace("\n```text", "\n## Table des matières\n\n```text")
+        self.assertIsNone(translator.restore_chapter_fences(original + "\n## Index\n", moved, "fr"))
+
+    def test_staging_fence_repairs_requires_a_current_source_checkpoint(self):
+        current, advanced = "src/current.md", "src/advanced.md"
+        previous = {current: "localized-current", advanced: "localized-advanced"}
+        source_files = {current: "source-current", advanced: "source-advanced"}
+        checkpoint = {current: "source-current", advanced: "source-old"}
+        with tempfile.TemporaryDirectory() as dest:
+            with patch.object(translator, "markdown_blobs", return_value=previous), patch.object(
+                translator, "read_blobs", return_value={"localized-current": "existing prose"},
+            ) as read, patch.object(Path, "read_bytes", return_value=b"current source"), patch.object(
+                translator, "restore_chapter_fences", return_value="repaired prose",
+            ) as restore:
+                pending = translator.stage_fence_repairs(
+                    [current, advanced], dest, source_files, checkpoint, None, "fr",
+                )
+            self.assertEqual(pending, [advanced])
+            self.assertEqual(list(read.call_args.args[0]), ["localized-current"])
+            restore.assert_called_once_with("current source", "existing prose", "fr")
+            self.assertEqual(Path(dest, current).read_text(encoding="utf-8"), "repaired prose")
+            self.assertFalse(Path(dest, advanced).exists())
+
     def test_legacy_bookmarks_survive_fixed_inline_formatting(self):
         source = "# Guide\n\nUse **the catalog**.\n\n## Books\n"
         previous = "# Guía práctica\n\nConsulte el catálogo.\n\n## Libros\n"
