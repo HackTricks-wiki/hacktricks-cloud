@@ -1545,6 +1545,30 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn('id="libros"', updated)
         self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
 
+    def test_legacy_bookmarks_survive_list_and_inline_code_damage_with_stable_fences(self):
+        source = (
+            "# Guide\n\n## Open a book\n\nOpen `reader`.\n\n"
+            "```text\nfirst block\n```\n\n## Return a book\n\n"
+            "```text\nsecond block\n```\n"
+        )
+        previous = (
+            "# Guía práctica\n\n## Apertura\n\n- Abra `lector`.\n\n"
+            "```text\nfirst block\n```\n\n## Devolución\n\n"
+            "```text\nsecond block\n```\n"
+        )
+        localized = previous.replace("Apertura", "Cómo abrir").replace("Devolución", "Cómo devolver")
+        localized = localized.replace("- Abra `lector`.", "Abra `reader`.")
+        updated = preserve_legacy_heading_anchors(source, previous, localized)
+        self.assertIn('id="apertura"', updated)
+        self.assertIn('id="devolución"', updated)
+        self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
+
+        swapped = previous.replace("first block", "placeholder").replace("second block", "first block")
+        swapped = swapped.replace("placeholder", "second block")
+        self.assertEqual(preserve_legacy_heading_anchors(source, swapped, localized), localized)
+        uncorroborated = previous.replace("second block", "changed block")
+        self.assertEqual(preserve_legacy_heading_anchors(source, uncorroborated, localized), localized)
+
     def test_legacy_bookmarks_survive_an_added_references_footer(self):
         source = (
             '# Guide\n\n## Next section\n\nRead the instructions.<sup>[[1]](#references)</sup>\n\n'
