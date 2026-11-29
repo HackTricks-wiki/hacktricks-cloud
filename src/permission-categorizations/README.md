@@ -21,7 +21,7 @@ Daar is een kanonieke YAML-lêer per platform: [AWS](aws.yaml), [GCP](gcp.yaml),
 
 ## Kubernetes-lêer
 
-`rules` is georden: die eerste reël wat pas, word gebruik. Elke reël het 'n unieke `id`, 'n `match`, 'n `severity` en 'n beskrywing in gewone taal. Voeg 'n meer spesifieke reël voor 'n breër een, of verander die erns van 'n bestaande reël. Behou die laaste onvoorwaardelike terugval.
+`rules` is georden: die eerste reël wat pas, word gebruik. Elke reël het 'n unieke `id`, 'n `match`, 'n `severity` en 'n `description` in gewone taal. Voeg 'n meer spesifieke reël voor 'n breër een, of verander die erns van 'n bestaande reël. Behou die laaste onvoorwaardelike terugval.
 
 Passings gebruik `all`, `any` en `not` vir samestelling, of 'n vergelyking met `field`, `op` en `value`. Beskikbare velde is `group`, `resource`, `subresource`, `full` (resource/subresource), `verb`, `namespace`, `name`, `path` (URL vir nie-hulpbronne in kleinletters), `non_resource_url`, `mode` en `delegated_verb`. Bewerkings is `eq`, `ne`, `in`, `not_in`, `contains`, `prefix`, `suffix` en `truthy` (geen waarde word vereis nie). `always: true` pas by alles. Waardes vir group, resource, subresource en verb is in kleinletters. 'n Letterlike wildcard word as `'*'` geskryf; passing by 'n wildcard-toekenning word uitdruklik in die reëls aangedui, eerder as deur shell-patroonuitbreiding.
 
