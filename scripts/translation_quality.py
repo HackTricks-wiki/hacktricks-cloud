@@ -267,13 +267,15 @@ def copied_prose(source, translated, *, majority=False):
 
 def copied_sentence(source, translated):
     """Find substantial English sentences embedded inside otherwise translated prose."""
+    terminators = (".", "!", "?", "。", "！", "？", "।", "॥")
+
     def sentences(prose):
-        for sentence in re.split(r"(?<=[.!?])\s+|\n", prose):
+        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？।॥])|\n", prose):
             words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
             if len(words) < 8 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
                 continue
             if len(words) >= 12 or (
-                sentence.rstrip().endswith((".", "!", "?"))
+                sentence.rstrip().endswith(terminators)
                 and not ENGLISH_SHORT_SENTENCE_MARKERS.isdisjoint(words)
             ):
                 yield words

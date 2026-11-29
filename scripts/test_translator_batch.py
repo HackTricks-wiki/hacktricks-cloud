@@ -523,6 +523,18 @@ class TranslationBatchTests(unittest.TestCase):
         name = "National Association for the Library Archive and Reading Room"
         self.assertFalse(copied_sentence(f"{name}\n{rest}", f"{name}\n{localized}"))
 
+    def test_mixed_prose_detects_copied_english_between_local_sentence_marks(self):
+        copied = "You can find the reading guide in your local library"
+        source = f"{copied}."
+        for output in (
+            f"这是引言。{copied}。请开始阅读。",
+            f"यह परिचय है।{copied}।इसका उपयोग करें।",
+        ):
+            with self.subTest(output=output):
+                self.assertTrue(copied_sentence(source, output))
+        localized = "这是引言。您可以在当地的图书馆找到阅读指南。请开始阅读。"
+        self.assertFalse(copied_sentence(source, localized))
+
     def test_mixed_prose_detects_a_copied_sentence_across_soft_wrapping(self):
         first = "This guide contains the information that"
         last = "you need before you can finish the setup."
