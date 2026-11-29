@@ -31,7 +31,7 @@ def review_edition(locale, revision, source, history, initial_ref):
     review_only = {}
     for category in ("partly_untranslated", "spanish_prose_review", "cyrillic_prose_locations",
                      "translation_request_locations", "untranslated_headings", "untranslated_reader_labels",
-                     "structural_review"):
+                     "structural_review", "missing_local_images"):
         for path in findings[category]:
             if path not in planned:
                 entry = review_only.setdefault(path, {

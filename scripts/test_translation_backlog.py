@@ -106,6 +106,32 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
             backlog.verify_requested_translations("zh", "master", {str(chapter)})
 
+    def test_detailed_audit_resolves_local_images_against_the_language_commit(self):
+        self.git("checkout", "-b", "fr")
+        self.git("checkout", "master")
+        source_page = Path("src/new.md")
+        source_page.write_text("New English page.\n\n![Map](images/map.png)\n", encoding="utf-8")
+        Path("src/images").mkdir()
+        image = Path("src/images/map.png")
+        image.write_bytes(b"committed image")
+        self.git("add", "src")
+        self.git("commit", "-m", "Add the English image")
+        self.git("checkout", "fr")
+        source_page.write_text("Nouvelle page.\n\n![Carte](/images/map.png?size=2#view)\n", encoding="utf-8")
+        self.git("add", str(source_page))
+        self.git("commit", "-m", "Localize the page")
+        Path("src/images").mkdir(exist_ok=True)
+        image.write_bytes(b"untracked local image")
+        source = backlog.markdown_blobs("master")
+        history = backlog.english_history("master")
+        report = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(report["missing_local_images"], {"src/new.md": ["images/map.png"]})
+
+        self.git("add", str(image))
+        self.git("commit", "-m", "Add the image to the localized branch")
+        report = backlog.audit("fr", source, backlog.markdown_blobs("fr"), history, detailed=True)
+        self.assertEqual(report["missing_local_images"], {})
+
     def test_reference_report_schedules_mismatches_without_writing_markdown(self):
         chapter = self.root / "src" / "old.md"
         content = b"Read the guide.\r\n\r\n{{#ref}}\r\nold-guide.md\r\n{{#endref}}\r\n"

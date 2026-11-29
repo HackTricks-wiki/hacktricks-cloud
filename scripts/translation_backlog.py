@@ -326,7 +326,10 @@ def check_rendered_code(source, main):
 def rendered_image_path(src, page):
     if not src:
         return None
-    url = urlsplit(src)
+    try:
+        url = urlsplit(src)
+    except ValueError:
+        return None
     if url.scheme or url.netloc or not url.path:
         return None
     path = unquote(url.path)
@@ -338,12 +341,18 @@ def rendered_image_path(src, page):
     return path if path.startswith("images/") else None
 
 
-def check_rendered_images(source, main, page, book_dir):
-    expected = Counter()
+def local_image_references(source, page):
+    references = Counter()
+    if "![" not in source and not re.search(r"<img\b", source, re.I):
+        return references
     for key, count in markdown_inventory(source).targets.items():
-        if key[0] == "image" or key[:2] == ("img", "src"):
-            if path := rendered_image_path(key[-1], page):
-                expected[path] += count
+        if (key[0] == "image" or key[:2] == ("img", "src")) and (path := rendered_image_path(key[-1], page)):
+            references[path] += count
+    return references
+
+
+def check_rendered_images(source, main, page, book_dir):
+    expected = local_image_references(source, page)
     if not expected:
         return
 
@@ -491,6 +500,11 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     fenced_label_review = {}
     rendered_fence_details = {}
     html_code_details = {}
+    missing_local_images = {}
+    image_files = set()
+    if detailed:
+        tree = git("ls-tree", "-r", "--name-only", "-z", checkpoint_ref or branch, "--", "src/images")
+        image_files = {path.removeprefix("src/") for path in tree.decode("utf-8").split("\0") if path}
     footer_spacing = []
     for path in paths:
         original, localized = texts[source[path]], texts[existing[path]]
@@ -518,6 +532,10 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             count = suspected_english_blocks(localized)
             if count:
                 english_review[path] = count
+        if detailed:
+            missing_images = local_image_references(localized, chapter_html_path(path)).keys() - image_files
+            if missing_images:
+                missing_local_images[path] = sorted(missing_images)
         if detailed and review_source != localized:
             normalized = normalize_reference_footer(review_source, localized)
             spanish_blocks = suspected_spanish_blocks(normalized, language, include_mixed_sentences=True)
@@ -574,6 +592,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             reader_labels_in_fences=fenced_label_review,
             rendered_fence_details=rendered_fence_details,
             html_code_details=html_code_details,
+            missing_local_images=missing_local_images,
             reference_footer_spacing=footer_spacing,
             structural_review=structural_review,
             missing_block_details=missing_block_details,
