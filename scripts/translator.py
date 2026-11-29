@@ -872,7 +872,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     content_chunks = split_text(content, model)
     start_time = time.time()
     protect_inline = False
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch,
                                                        protect_inline=protect_inline)
@@ -905,8 +905,13 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                 model = alternate
                 content_chunks = split_text(content, model)
                 print(f"Retrying the page with translation model {model}")
-    else:
-        raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
+        elif (attempt == 1 and fallback_model and not protect_inline
+              and not INLINE_RETRY_PROBLEMS.isdisjoint(problems)):
+            # The quality model can introduce an inline error that the first model did not make.
+            protect_inline = True
+            print(f"Retrying {file_path} with protected inline markup: {', '.join(problems)}")
+        else:
+            raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
     translated_content = preserve_source_heading_anchors(content, translated_content)

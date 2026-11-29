@@ -834,6 +834,22 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual([call.kwargs["protect_inline"] for call in translate.call_args_list], [False, True])
             self.assertEqual(output.read_text(encoding="utf-8"), localized)
 
+    def test_quality_model_with_new_inline_error_gets_one_protected_retry(self):
+        source = "See **[the guide](guide.md)** and bring your library card.\n"
+        localized = "Consultez **[le guide](guide.md)** et apportez votre carte.\n"
+        unformatted = localized.replace("**", "")
+        wrong_link = localized.replace("guide.md", "elsewhere.md")
+        with tempfile.TemporaryDirectory() as directory:
+            english = Path(directory) / "source.md"
+            output = Path(directory) / "translated.md"
+            english.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", side_effect=(unformatted, wrong_link, localized)) as translate:
+                translator.translate_file("French", english, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual([call.args[3] for call in translate.call_args_list], ["gpt-4o", "gpt-4.1", "gpt-4.1"])
+            self.assertEqual([call.kwargs["protect_inline"] for call in translate.call_args_list], [False, False, True])
+            self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
     def test_inline_retry_masks_literals_and_destinations_without_masking_labels(self):
         source = "Read [the guide](guide(v2).md), then open `draft.json`.<sup>[[1]](#references)</sup>\n"
         expected = source.replace("Read [the guide", "Consultez [le guide").replace(", then open", ", puis ouvrez")
