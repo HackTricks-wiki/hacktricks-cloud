@@ -341,6 +341,11 @@ def rendered_image_path(src, page):
     return path if path.startswith("images/") else None
 
 
+def tracked_image_paths(ref):
+    tree = git("ls-tree", "-r", "--name-only", "-z", ref, "--", "src/images")
+    return {path.removeprefix("src/") for path in tree.decode("utf-8").split("\0") if path}
+
+
 def local_image_references(source, page):
     references = Counter()
     if "![" not in source and not re.search(r"<img\b", source, re.I):
@@ -501,10 +506,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     rendered_fence_details = {}
     html_code_details = {}
     missing_local_images = {}
-    image_files = set()
-    if detailed:
-        tree = git("ls-tree", "-r", "--name-only", "-z", checkpoint_ref or branch, "--", "src/images")
-        image_files = {path.removeprefix("src/") for path in tree.decode("utf-8").split("\0") if path}
+    image_files = tracked_image_paths(checkpoint_ref or branch) if detailed else set()
     footer_spacing = []
     for path in paths:
         original, localized = texts[source[path]], texts[existing[path]]

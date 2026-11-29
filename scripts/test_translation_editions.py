@@ -10,6 +10,47 @@ from audit_translation_editions import audit_editions
 
 
 class AuditTranslationEditionsTests(unittest.TestCase):
+    def test_distinguishes_missing_english_images_from_localized_paths_and_assets(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(temporary.name)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        git("init", "-b", "master")
+        git("config", "user.name", "Translation audit")
+        git("config", "user.email", "audit@example.org")
+        Path("src/images").mkdir(parents=True)
+        guide = Path("src/guide.md")
+        guide.write_text(
+            "# Library\n\n![Map](images/map.png)\n\n![Floor plan](images/plan.png)\n",
+            encoding="utf-8",
+        )
+        Path("src/images/plan.png").write_bytes(b"fixture image")
+        git("add", "src")
+        git("commit", "-m", "Commit the English guide and one image")
+        master = git("rev-parse", "HEAD")
+        git("checkout", "-b", "fr")
+        guide.write_text(
+            "# Bibliothèque\n\n![Carte](/images/map.png)\n\n![Plan](images/plan.png)\n\n"
+            "![Salle](images/room.png)\n",
+            encoding="utf-8",
+        )
+        git("rm", "src/images/plan.png")
+        git("commit", "-am", "Localize the guide without committing the image")
+        git("update-ref", "refs/remotes/origin/fr", git("rev-parse", "HEAD"))
+
+        report = audit_editions("master", ("fr",), workers=1, initial_ref=master)
+        self.assertEqual(report["missing_local_image_sources"], {
+            "src/guide.md": {
+                "same_missing_reference_in_english": ["images/map.png"],
+                "asset_exists_in_english": ["images/plan.png"],
+                "absent_from_current_english_page": ["images/room.png"],
+            },
+        })
+
     def test_reports_both_locales_at_their_remote_tracking_revisions(self):
         with tempfile.TemporaryDirectory() as directory:
             original_directory = Path.cwd()

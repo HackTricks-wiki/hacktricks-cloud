@@ -1,12 +1,16 @@
 """Write a read-only report for every translation workflow edition."""
 
 import argparse
+from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 import json
 from pathlib import Path
 
-from translation_backlog import audit, checkpoint_for_update, english_history, git, load_state, markdown_blobs, planned_paths
+from translation_backlog import (
+    audit, chapter_html_path, checkpoint_for_update, english_history, git, load_state,
+    local_image_references, markdown_blobs, planned_paths, read_blobs, tracked_image_paths,
+)
 from translation_matrix import LANGUAGES
 
 
@@ -50,6 +54,32 @@ def review_edition(locale, revision, source, history, initial_ref):
     }
 
 
+def missing_image_sources(source_commit, source, reports):
+    """Compare each failed image path with the pinned English page and asset tree."""
+    broken = defaultdict(set)
+    for report in reports:
+        for page, images in report["findings"]["missing_local_images"].items():
+            broken[page].update(images)
+    if not broken:
+        return {}
+
+    english_files = tracked_image_paths(source_commit)
+    texts = read_blobs(source[page] for page in broken)
+    result = {}
+    for page, images in sorted(broken.items()):
+        english_references = local_image_references(texts[source[page]], chapter_html_path(page))
+        categories = defaultdict(list)
+        for image in sorted(images):
+            if image in english_files:
+                categories["asset_exists_in_english"].append(image)
+            elif image in english_references:
+                categories["same_missing_reference_in_english"].append(image)
+            else:
+                categories["absent_from_current_english_page"].append(image)
+        result[page] = dict(categories)
+    return result
+
+
 def audit_editions(source_ref, locales, *, workers=3, initial_ref=None):
     source_commit = commit_at(source_ref)
     revisions = [commit_at(f"refs/remotes/origin/{locale}") for locale in locales]
@@ -64,6 +94,7 @@ def audit_editions(source_ref, locales, *, workers=3, initial_ref=None):
     return {
         "english_source_commit": source_commit,
         "english_markdown_files": len(source),
+        "missing_local_image_sources": missing_image_sources(source_commit, source, reports),
         "languages": dict(zip(locales, reports)),
     }
 
