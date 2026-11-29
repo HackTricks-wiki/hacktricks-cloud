@@ -6,7 +6,7 @@ from itertools import repeat
 import json
 from pathlib import Path
 
-from translation_backlog import audit, english_history, git, load_state, markdown_blobs, planned_paths
+from translation_backlog import audit, checkpoint_for_update, english_history, git, load_state, markdown_blobs, planned_paths
 from translation_matrix import LANGUAGES
 
 
@@ -18,6 +18,14 @@ def review_edition(locale, revision, source, history, initial_ref):
     localized = markdown_blobs(revision)
     findings = audit(locale, source, localized, history, detailed=True, checkpoint_ref=revision)
     state = load_state(revision, localized.keys(), initial_ref)
+    _, legacy_commit = checkpoint_for_update(revision, initial_ref)
+    if legacy_commit:
+        legacy_blobs = markdown_blobs(legacy_commit)
+        # An inferred baseline gives reviewers historical context.
+        for category in ("missing_block_details", "rendered_fence_details", "html_code_details"):
+            for path, detail in findings[category].items():
+                if detail["comparison_source"] == "current_english":
+                    detail["legacy_baseline_blob"] = legacy_blobs.get(path)
     planned = set(planned_paths(source, state, findings))
     unverified = set(findings["checkpoint_unverified"])
     review_only = {}
@@ -32,6 +40,7 @@ def review_edition(locale, revision, source, history, initial_ref):
     findings["outside_translation_plan"] = review_only
     return {
         "commit": revision,
+        "legacy_baseline_commit": legacy_commit,
         "markdown_files": len(localized),
         "planned_markdown_files": len(planned),
         "counts": {name: len(paths) for name, paths in findings.items()},

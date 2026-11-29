@@ -24,13 +24,19 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                 git("config", "user.email", "audit@example.org")
                 Path("src").mkdir()
                 page = Path("src/guide.md")
-                page.write_text("# Requirements\n\nThis is the first version of the guide and it will help you with the forms.\n")
+                page.write_text(
+                    "# Requirements\n\nThis is the first version of the guide and it will help you with the forms.\n\n"
+                    "Read the [instructions](instructions.md) before continuing.\n",
+                )
                 git("add", "src")
                 git("commit", "-m", "English guide")
                 baseline = git("rev-parse", "HEAD")
                 git("update-ref", "refs/remotes/origin/pt", baseline)
                 git("checkout", "-b", "fr")
-                page.write_text("# Requirements\n\nLa première version du guide explique comment remplir les formulaires.\n")
+                page.write_text(
+                    "# Requirements\n\nLa première version du guide explique comment remplir les formulaires.\n\n"
+                    "[Les instructions](instructions.md)\n",
+                )
                 git("commit", "-am", "French guide")
                 french = git("rev-parse", "HEAD")
                 git("update-ref", "refs/remotes/origin/fr", french)
@@ -41,6 +47,11 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                 self.assertEqual(report["english_markdown_files"], 1)
                 self.assertEqual(set(report["languages"]), {"fr", "pt"})
                 self.assertEqual(report["languages"]["fr"]["commit"], french)
+                self.assertEqual(report["languages"]["fr"]["legacy_baseline_commit"], baseline)
+                omission = report["languages"]["fr"]["findings"]["missing_block_details"]["src/guide.md"]
+                self.assertEqual(omission["comparison_source"], "current_english")
+                self.assertEqual(omission["legacy_baseline_blob"], omission["source_blob"])
+                self.assertEqual(omission["missing"], {"emptied_paragraphs": 1})
                 self.assertEqual(report["languages"]["fr"]["findings"]["untranslated"], [])
                 self.assertEqual(report["languages"]["fr"]["planned_markdown_files"], 0)
                 self.assertEqual(report["languages"]["fr"]["findings"]["outside_translation_plan"], {
@@ -54,6 +65,14 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                 self.assertEqual(portuguese["findings"]["outside_translation_plan"], {})
                 self.assertEqual(git("status", "--porcelain"), "")
                 self.assertEqual(git("rev-parse", "HEAD"), baseline)
+
+                page.write_text(page.read_text().replace("before continuing", "before visiting the library"))
+                git("commit", "-am", "Update English instructions")
+                updated = audit_editions("master", ("fr",), workers=1, initial_ref=baseline)["languages"]["fr"]
+                changed = updated["findings"]["missing_block_details"]["src/guide.md"]
+                self.assertEqual(changed["legacy_baseline_blob"], omission["source_blob"])
+                self.assertNotEqual(changed["source_blob"], changed["legacy_baseline_blob"])
+                self.assertIn("src/guide.md", updated["findings"]["checkpoint_unverified"])
             finally:
                 os.chdir(original_directory)
 
