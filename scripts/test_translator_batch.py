@@ -1641,6 +1641,14 @@ class TranslationBatchTests(unittest.TestCase):
                 previous = f"# Guide de lecture\n\n{prose}\n"
                 self.assertIsNone(translator.restore_chapter_inline_delimiters(source, previous, "fr"))
 
+    def test_chapter_cjk_emphasis_repair_preserves_code_and_reader_text(self):
+        source = "# Station\n\nThis device is called a **station (STA)**.\n\nRun `iw list`.\n"
+        previous = "# 무선 단말 안내\n\n이 장치는 **station (STA)**이라고 부릅니다.\n\n`iw list`를 실행하세요.\n"
+        expected = previous.replace("(STA)**이라고", "(STA)** 이라고")
+        self.assertEqual(translator.restore_chapter_cjk_emphasis(source, previous, "ko"), expected)
+        changed_code = previous.replace("`iw list`", "`ip list`")
+        self.assertIsNone(translator.restore_chapter_cjk_emphasis(source, changed_code, "ko"))
+
     def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}
