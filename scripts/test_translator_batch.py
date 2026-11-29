@@ -1249,6 +1249,30 @@ class TranslationBatchTests(unittest.TestCase):
         translated = translator.translate_text("Spanish", source, "src/page.md", "gpt-4o", client=Client())
         self.assertIn("Lee esto.\n{{#include ./banner.md}}\nMás detalles.", translated)
 
+    def test_recovery_does_not_reuse_a_literal_placeholder_in_the_source(self):
+        source = "Read the label `__HTC_STRUCT_0000__`.\n{{#include ./banner.md}}\nMore details."
+        expected = "Lee la etiqueta `__HTC_STRUCT_0000__`.\n{{#include ./banner.md}}\nMás detalles."
+
+        def create(**kwargs):
+            original = kwargs["messages"][-1]["content"]
+            result = original.replace("Read the label", "Lee la etiqueta").replace("More details.", "Más detalles.")
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=result))])
+
+        with patch.object(FailingClient.chat.completions, "create", side_effect=create) as request:
+            result = translator.translate_around_protected_markup("Spanish", source, "src/page.md", "gpt-4o", FailingClient())
+        self.assertEqual(result, expected)
+        request.assert_called_once()
+
+    def test_literal_placeholder_cannot_skip_protected_markup_validation(self):
+        source = "Read the label `__HTC_STRUCT_0000__`."
+        expected = "Lee la etiqueta `__HTC_STRUCT_0000__`."
+        responses = [SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+                     for text in (expected + "<sup>[[9]](#references)</sup>", expected)]
+        with patch.object(FailingClient.chat.completions, "create", side_effect=responses) as request:
+            result = translator.translate_text("Spanish", source, "src/page.md", "gpt-4o", client=FailingClient())
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_count, 2)
+
     def test_reference_recovery_translates_titles_and_preserves_destinations(self):
         source = (
             "Read this.<sup>[[1]](#references)</sup>\n\n## References\n\n"

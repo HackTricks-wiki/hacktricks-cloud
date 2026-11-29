@@ -58,6 +58,7 @@ HTML_CODE_BODY_RE = re.compile(
     r"""<code\b(?:[^>"']|"[^"]*"|'[^']*')*>(?P<body>.*?)</code\s*>""",
     re.I | re.S,
 )
+MARKUP_PLACEHOLDER_RE = re.compile(r"__HTC_STRUCT_\d+__")
 
 MODEL_PREFIX_ENCODINGS = [
     ("gpt-6", "o200k_base"),
@@ -270,20 +271,27 @@ def translate_around_protected_markup(language, text, file_path, model, client, 
     if not spans:
         raise RuntimeError(f"Cannot isolate changed Markdown structure in {file_path}")
 
-    markers = [f"__HTC_STRUCT_{index:04d}__" for index in range(len(spans))]
+    existing_markers = set(MARKUP_PLACEHOLDER_RE.findall(text))
+    markers = []
+    for index in range(len(spans) + len(existing_markers)):
+        marker = f"__HTC_STRUCT_{index:04d}__"
+        if marker not in existing_markers:
+            markers.append(marker)
+        if len(markers) == len(spans):
+            break
     masked = []
     cursor = 0
     for marker, (start, end) in zip(markers, spans):
         masked.extend((text[cursor:start], marker))
         cursor = end
     masked.append(text[cursor:])
-    translated = translate_text(language, "".join(masked), file_path, model, client=client)
+    masked_text = "".join(masked)
+    translated = translate_text(language, masked_text, file_path, model, client=client, masked=True)
 
-    positions = [translated.find(marker) for marker in markers]
-    markers_preserved = all(translated.count(marker) == 1 for marker in markers) and positions == sorted(positions)
+    markers_preserved = MARKUP_PLACEHOLDER_RE.findall(translated) == MARKUP_PLACEHOLDER_RE.findall(masked_text)
     if markers_preserved:
-        for marker, (start, end) in zip(markers, spans):
-            translated = translated.replace(marker, text[start:end], 1)
+        protected = {marker: text[start:end] for marker, (start, end) in zip(markers, spans)}
+        translated = MARKUP_PLACEHOLDER_RE.sub(lambda match: protected.get(match[0], match[0]), translated)
     if not markers_preserved or not protected_markup_is_intact(text, translated):
         # The model may keep the placeholders but still duplicate a citation or
         # reference outside them. Translate only the prose in either case.
@@ -441,7 +449,7 @@ def nearest_markdown_boundary(text):
     return min(safe_markdown_breaks(text), key=lambda offset: abs(offset - len(text) / 2), default=None)
 
 
-def translate_at_boundary(language, text, file_path, model, cont, client, boundary):
+def translate_at_boundary(language, text, file_path, model, cont, client, boundary, *, masked=False):
     """Retain source whitespace when retrying a model request as two blocks."""
     parts = []
     for fragment in (text[:boundary], text[boundary:]):
@@ -450,12 +458,12 @@ def translate_at_boundary(language, text, file_path, model, cont, client, bounda
             continue
         leading = fragment[:len(fragment) - len(fragment.lstrip())]
         trailing = fragment[len(fragment.rstrip()):]
-        translated = translate_text(language, fragment, file_path, model, cont=cont + 1, client=client)
+        translated = translate_text(language, fragment, file_path, model, cont=cont + 1, client=client, masked=masked)
         parts.append(leading + translated.strip() + trailing)
     return "".join(parts)
 
 
-def translate_text(language, text, file_path, model, cont=0, client=None):
+def translate_text(language, text, file_path, model, cont=0, client=None, *, masked=False):
     if not text:
         return text
     
@@ -526,10 +534,10 @@ Also don't add any extra stuff in your response that is not part of the translat
             if boundary is None:
                 raise RuntimeError(f"Page {file_path} has no safe Markdown boundary for splitting") from e
             print(f"Retrying {file_path} at a Markdown block boundary")
-            return translate_at_boundary(language, text, file_path, model, cont, client, boundary)
+            return translate_at_boundary(language, text, file_path, model, cont, client, boundary, masked=masked)
 
         print("Retrying translation")
-        return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
+        return translate_text(language, text, file_path, model, cont=cont + 1, client=client, masked=masked)
 
     choice = next(iter(getattr(response, "choices", None) or ()), None)
     message = getattr(choice, "message", None)
@@ -544,8 +552,8 @@ Also don't add any extra stuff in your response that is not part of the translat
         if finish_reason == "length":
             boundary = nearest_markdown_boundary(text)
             if boundary is not None:
-                return translate_at_boundary(language, text, file_path, model, cont, client, boundary)
-        return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
+                return translate_at_boundary(language, text, file_path, model, cont, client, boundary, masked=masked)
+        return translate_text(language, text, file_path, model, cont=cont + 1, client=client, masked=masked)
     if file_path == SUMMARY_PATH:
         return response_message
 
@@ -585,7 +593,7 @@ Also don't add any extra stuff in your response that is not part of the translat
     # repair changed or missing source markup, so reject added markup too.
     # Masked intermediate responses are checked by their caller after the
     # source markers have been restored (or retried as separate prose).
-    if "__HTC_STRUCT_" not in text and not protected_markup_is_intact(text, response_message):
+    if not masked and not protected_markup_is_intact(text, response_message):
         if cont >= 2:
             raise RuntimeError(f"Page {file_path} changed protected markup after retries")
         return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
