@@ -22,7 +22,7 @@ from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
-    spanish_prose_locations, suspected_spanish_blocks,
+    PARAGRAPH_DIRECTIVES, spanish_prose_locations, suspected_spanish_blocks,
 )
 
 INSTALLATION_COMMENTS = {
@@ -238,6 +238,35 @@ def requested_chapter_paths(source, requested):
     if not requested or SUMMARY_PATH in requested:
         raise SystemExit("A chapter-only retry requires explicit chapter paths. Use navigation_only for src/SUMMARY.md.")
     return sorted(requested)
+
+
+def verify_requested_translations(branch, source_ref, requested):
+    source = markdown_blobs(source_ref)
+    chapters = requested_chapter_paths(source, requested)
+    verify_requested_chapters_in_summary(chapters, branch)
+    existing = markdown_blobs(branch)
+    state = recorded_sources(branch) or {}
+    missing = [path for path in chapters if path not in existing or state.get(path) != source[path]]
+    if missing:
+        raise SystemExit(f"{branch}: requested pages still pending: {', '.join(missing)}")
+    texts = read_blobs(blob for path in chapters for blob in (source[path], existing[path]))
+    language = branch.rsplit("/", 1)[-1]
+    def protected_sections(text):
+        return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
+                [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
+
+    for path in chapters:
+        original, localized = texts[source[path]], texts[existing[path]]
+        problems = markdown_problems(original, localized, allow_source_aliases=True)
+        if protected_sections(original) != protected_sections(localized):
+            problems.append("changed Markdown code blocks or mdBook directives")
+        if (copied_prose(original, localized) or copied_sentence(original, localized)
+                or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
+                or wrong_language(localized, language) or suspected_spanish_blocks(localized, language) >= 2):
+            problems.append("untranslated or wrong-language reader text")
+        if problems:
+            raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
+    print(f"{branch}: verified {len(chapters)} requested translations for {source_ref}")
 
 
 def summary_chapter_path(suffix):
@@ -651,14 +680,9 @@ def main() -> None:
         record_translations(args.source_ref, file_list(args.file_list), state, assumed_baseline=baseline)
     else:
         if args.only_requested:
-            source = markdown_blobs(args.source_ref)
-            chapters = requested_chapter_paths(source, requested)
-            selected = {path: source[path] for path in chapters}
-            existing = markdown_blobs(args.language)
-            findings = audit(args.language, selected, existing, english_history(args.source_ref))
-            paths = planned_paths(selected, recorded_sources(args.language) or {}, findings)
-        else:
-            paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
+            verify_requested_translations(args.language, args.source_ref, requested)
+            return
+        paths = pending(args.language, args.source_ref, set(), args.initial_source_ref)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
         print(f"{args.language}: no pending translations for {args.source_ref}")

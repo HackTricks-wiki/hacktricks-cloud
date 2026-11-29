@@ -139,6 +139,10 @@ class TranslationBacklogTests(unittest.TestCase):
                 self.git("add", "src/old.md", str(backlog.STATE_PATH))
                 self.git("commit", "-m", "Record only the requested chapter")
                 backlog.main()
+                (self.root / "src/old.md").write_text("Die [opgedateerde bladsy](other.md).\n")
+                self.git("commit", "-am", "Corrupt a committed translation without changing its checkpoint")
+                with self.assertRaisesRegex(SystemExit, "failed chapter validation: changed link"):
+                    backlog.main()
             self.assertIn("src/new.md", backlog.pending("af", "master", set()))
 
     def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
