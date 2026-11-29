@@ -22,9 +22,10 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    CHANGED_INLINE_FORMATTING, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
-    fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
+    fenced_code_blocks, fenced_code_spans, inline_formatting_mismatches, markdown_inventory, markdown_problems,
+    parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
@@ -946,7 +947,7 @@ def check_page_structure(content, translated_content, branch):
         repaired = translated_content
         if "introduced visible Markdown bold markers" in problems:
             repaired = repair_cjk_bold_boundaries(repaired)
-        if "changed Markdown emphasis, strikethrough, or hard line breaks" in problems:
+        if CHANGED_INLINE_FORMATTING in problems:
             repaired = repair_cjk_italic_boundaries(repaired)
         if (
             repaired != translated_content
@@ -957,6 +958,64 @@ def check_page_structure(content, translated_content, branch):
             translated_content = repaired
             problems = []
     return translated_content, problems
+
+
+def retry_inline_formatting(language, file_path, source, localized, model, client, branch, problems):
+    # Tables can put multiple inline tokens on one line. Only retry complete
+    # paragraph or heading ranges that can be parsed on their own.
+    def inline_blocks(text):
+        tokens = parsed_markdown(text).tokens
+        return [(tokens[index - 1].type, token) for index, token in enumerate(tokens) if token.type == "inline"]
+
+    source_blocks, localized_blocks = inline_blocks(source), inline_blocks(localized)
+    if [(parent, token.level) for parent, token in source_blocks] != [
+        (parent, token.level) for parent, token in localized_blocks
+    ]:
+        return localized
+
+    mismatches = inline_formatting_mismatches(markdown_inventory(source), markdown_inventory(localized))
+    if not 0 < len(mismatches) <= 8:
+        return localized
+
+    source_offsets, localized_offsets = markdown_line_offsets(source), markdown_line_offsets(localized)
+    replacements = []
+    for ordinal in sorted(mismatches):
+        parent, old = source_blocks[ordinal - 1]
+        _, new = localized_blocks[ordinal - 1]
+        if parent not in {"paragraph_open", "heading_open"} or not old.map or not new.map:
+            return localized
+        source_start, source_end = (source_offsets[line] for line in old.map)
+        localized_start, localized_end = (localized_offsets[line] for line in new.map)
+        original = source[source_start:source_end]
+        draft = localized[localized_start:localized_end]
+        # Containers with stripped prefixes can make a source slice parse
+        # differently alone. Require one equivalent inline block in each slice.
+        if [(kind, token.content) for kind, token in inline_blocks(original)] != [(parent, old.content)]:
+            return localized
+        if [(kind, token.content) for kind, token in inline_blocks(draft)] != [(parent, new.content)]:
+            return localized
+        if replacements and localized_start < replacements[-1][1]:
+            return localized
+        replacements.append((localized_start, localized_end, original))
+
+    print(f"Retrying {len(replacements)} Markdown blocks in {file_path} after inline formatting validation failed")
+    candidate = localized
+    for start, end, original in reversed(replacements):
+        try:
+            translated = translate_page_chunks(
+                language, file_path, [original], model, client, branch, retry_problems=tuple(problems),
+            )
+        except ChunkLanguageError:
+            return localized
+        translated, block_problems = check_page_structure(original, translated, branch)
+        if block_problems:
+            return localized
+        # Use the localized line ending and keep the separators around the block.
+        terminator = re.search(r"\r\n?$|\n$", localized[start:end])
+        ending = terminator[0] if terminator else ""
+        candidate = candidate[:start] + translated.rstrip("\r\n") + ending + candidate[end:]
+    checked, remaining_problems = check_page_structure(source, candidate, branch)
+    return localized if remaining_problems else checked
 
 
 def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None):
@@ -987,6 +1046,14 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
+        if attempt == 1 and CHANGED_INLINE_FORMATTING in problems and set(problems) <= {
+            CHANGED_INLINE_FORMATTING, "introduced visible Markdown bold markers",
+        }:
+            repaired = retry_inline_formatting(
+                language, file_path, content, translated_content, model, client, branch, problems,
+            )
+            if repaired != translated_content:
+                translated_content, problems = check_page_structure(content, repaired, branch)
         if not problems:
             if introduces_spanish_prose(content, translated_content, branch):
                 problems.append("returned Spanish prose for another language")
@@ -1005,7 +1072,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
             protect_inline = fallback_model is not None and (
                 not INLINE_RETRY_PROBLEMS.isdisjoint(problems)
-                or ("changed Markdown emphasis, strikethrough, or hard line breaks" in problems
+                or (CHANGED_INLINE_FORMATTING in problems
                     and LINK_PUNCTUATION_EMPHASIS_RE.search(content) is not None)
             )
             if fallback_model and (alternate := fallback_model()) != model:

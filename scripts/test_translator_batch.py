@@ -1276,6 +1276,44 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn("changed Markdown emphasis, strikethrough, or hard line breaks", failure["content"])
         self.assertEqual(requests[1][1][-1]["content"], english)
 
+    def test_page_retries_only_malformed_inline_blocks_before_publishing(self):
+        first = "Ask at the library desk before your visit."
+        broken_block = "- Ouvrez le guide dans `reader`."
+        fixed_block = "- Ouvrez **le guide** dans `reader`."
+        source_block = "- Open **the guide** in `reader`."
+        fence = "\n\n```text\n  leave this line intact\n```\n"
+        english = first + "\n\n" + source_block + fence
+        draft = "Demandez conseil à l’accueil.\n\n" + broken_block + fence
+        expected = draft.replace(broken_block, fixed_block)
+
+        def translate(_language, _path, chunks, _model, _client, _branch, **kwargs):
+            if chunks == [source_block + "\n"]:
+                self.assertEqual(kwargs["retry_problems"], (translator.CHANGED_INLINE_FORMATTING,))
+                return fixed_block + "\n"
+            self.assertEqual("".join(chunks), english)
+            return draft
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "translated.md"
+            source.write_text(english, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", side_effect=translate) as requests:
+                translator.translate_file("French", source, target, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual(target.read_text(encoding="utf-8"), expected)
+        self.assertEqual(requests.call_count, 3)
+
+    def test_inline_formatting_retry_refuses_to_change_inline_code(self):
+        source = "Open **the guide** in `reader`.\n"
+        draft = "Ouvrez le guide dans `reader`.\n"
+        altered = "Ouvrez **le guide** dans `other`.\n"
+        with patch.object(translator, "translate_page_chunks", return_value=altered):
+            result = translator.retry_inline_formatting(
+                "French", "src/page.md", source, draft, "gpt-4o", None, "fr",
+                [translator.CHANGED_INLINE_FORMATTING],
+            )
+        self.assertEqual(result, draft)
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"
