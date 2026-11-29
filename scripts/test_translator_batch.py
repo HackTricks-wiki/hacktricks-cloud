@@ -1303,13 +1303,39 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), expected)
         self.assertEqual(requests.call_count, 3)
 
+    def test_page_retries_only_blocks_with_mixed_inline_code_and_emphasis_damage(self):
+        source_block = "Open **the guide** with `reader`.\n"
+        english = source_block + "\nBring your library card.\n"
+        draft_block = "Ouvrez le guide avec `other`.\n"
+        fixed_block = "Ouvrez **le guide** avec `reader`.\n"
+        rest = "\nApportez votre carte de bibliothèque.\n"
+        draft = draft_block + rest
+
+        def translate(_lang, _path, chunks, _model, _client, _branch, **kwargs):
+            if chunks == [source_block]:
+                self.assertTrue(kwargs["protect_inline"])
+                self.assertIn(translator.CHANGED_INLINE_CODE, kwargs["retry_problems"])
+                return fixed_block
+            self.assertEqual("".join(chunks), english)
+            return draft
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "translated.md"
+            source.write_text(english, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", side_effect=translate) as calls:
+                translator.translate_file("French", source, target, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
+            self.assertEqual(target.read_text(encoding="utf-8"), fixed_block + rest)
+        self.assertEqual(calls.call_count, 3)
+
     def test_inline_formatting_retry_uses_validation_feedback_for_a_second_block_draft(self):
         source = "Read **the guide** in `reader`.  \nContinue to the index.\n"
         draft = "Lisez le guide dans `reader`.\nPassez à l’index.\n"
         first = "Lisez **le guide** dans `other`.\nPassez à l’index.\n"
         accepted = "Lisez **le guide** dans `reader`.  \nPassez à l’index.\n"
         with patch.object(translator, "translate_page_chunks", side_effect=(first, accepted)) as calls:
-            result = translator.retry_inline_formatting(
+            result = translator.retry_inline_blocks(
                 "French", "src/page.md", source, draft, "gpt-4o", None, "fr",
                 [translator.CHANGED_INLINE_FORMATTING],
             )
@@ -1325,7 +1351,7 @@ class TranslationBatchTests(unittest.TestCase):
         draft = "Ouvrez le guide dans `reader`.\n"
         altered = "Ouvrez **le guide** dans `other`.\n"
         with patch.object(translator, "translate_page_chunks", return_value=altered):
-            result = translator.retry_inline_formatting(
+            result = translator.retry_inline_blocks(
                 "French", "src/page.md", source, draft, "gpt-4o", None, "fr",
                 [translator.CHANGED_INLINE_FORMATTING],
             )

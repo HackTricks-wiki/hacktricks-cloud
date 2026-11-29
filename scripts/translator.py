@@ -22,9 +22,10 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    CHANGED_INLINE_FORMATTING, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
-    fenced_code_blocks, fenced_code_spans, inline_formatting_mismatches, markdown_inventory, markdown_problems,
+    fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
+    markdown_inventory, markdown_problems,
     parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
@@ -77,7 +78,7 @@ HTML_ATTRIBUTE_RE = re.compile(
 )
 INLINE_RETRY_PROBLEMS = frozenset({
     "changed link, image, or HTML anchor targets",
-    "changed inline or indented code",
+    CHANGED_INLINE_CODE,
     "moved Markdown links, images, or inline code",
     MOVED_HTML_CONTENT,
 })
@@ -960,7 +961,7 @@ def check_page_structure(content, translated_content, branch):
     return translated_content, problems
 
 
-def retry_inline_formatting(language, file_path, source, localized, model, client, branch, problems):
+def retry_inline_blocks(language, file_path, source, localized, model, client, branch, problems):
     # Tables can put multiple inline tokens on one line. Only retry complete
     # paragraph or heading ranges that can be parsed on their own.
     def inline_blocks(text):
@@ -973,7 +974,10 @@ def retry_inline_formatting(language, file_path, source, localized, model, clien
     ]:
         return localized
 
-    mismatches = inline_formatting_mismatches(markdown_inventory(source), markdown_inventory(localized))
+    original_inventory, localized_inventory = map(markdown_inventory, (source, localized))
+    code_mismatches = inline_code_mismatches(original_inventory, localized_inventory)
+    formatting_mismatches = inline_formatting_mismatches(original_inventory, localized_inventory)
+    mismatches = code_mismatches | formatting_mismatches
     if not 0 < len(mismatches) <= 8:
         return localized
 
@@ -996,17 +1000,17 @@ def retry_inline_formatting(language, file_path, source, localized, model, clien
             return localized
         if replacements and localized_start < replacements[-1][1]:
             return localized
-        replacements.append((localized_start, localized_end, original))
+        replacements.append((localized_start, localized_end, original, ordinal in code_mismatches))
 
-    print(f"Retrying {len(replacements)} Markdown blocks in {file_path} after inline formatting validation failed")
+    print(f"Retrying {len(replacements)} Markdown blocks in {file_path} after inline validation failed")
     candidate = localized
-    for start, end, original in reversed(replacements):
+    for start, end, original, protect_literals in reversed(replacements):
         feedback = tuple(problems)
         for attempt in range(2):
             try:
                 translated = translate_page_chunks(
                     language, file_path, [original], model, client, branch,
-                    protect_inline=bool(attempt), retry_problems=feedback,
+                    protect_inline=protect_literals or bool(attempt), retry_problems=feedback,
                 )
             except ChunkLanguageError:
                 return localized
@@ -1060,10 +1064,10 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
-        if attempt == 1 and CHANGED_INLINE_FORMATTING in problems and set(problems) <= {
-            CHANGED_INLINE_FORMATTING, "introduced visible Markdown bold markers",
+        if attempt == 1 and problems and set(problems) <= {
+            CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, "introduced visible Markdown bold markers",
         }:
-            repaired = retry_inline_formatting(
+            repaired = retry_inline_blocks(
                 language, file_path, content, translated_content, model, client, branch, problems,
             )
             if repaired != translated_content:

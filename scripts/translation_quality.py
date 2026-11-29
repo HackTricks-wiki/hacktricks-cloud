@@ -621,6 +621,7 @@ NESTED_BLOCK_TYPES = frozenset({
 })
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
+CHANGED_INLINE_CODE = "changed inline or indented code"
 CHANGED_INLINE_FORMATTING = "changed Markdown emphasis, strikethrough, or hard line breaks"
 MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
 CHANGED_HTML_CODE = "changed HTML code"
@@ -1195,6 +1196,15 @@ def inline_positions_changed(original, localized):
     return normalize(original.inline_positions) != normalize(localized.inline_positions)
 
 
+def inline_code_mismatches(original, localized):
+    """Identify the inline blocks that gained, lost, or changed code spans."""
+    def code_spans(inventory):
+        return Counter(entry for entry in inventory.inline_positions if entry[1] in {"inline code", "linked inline code"})
+
+    old, new = map(code_spans, (original, localized))
+    return {entry[0] for entry in old.keys() | new.keys() if old[entry] != new[entry]}
+
+
 def inline_formatting_mismatches(original, localized):
     """Identify the one-based ordinals of inline blocks with changed formatting."""
     old_runs = original.inline_formatting - original.adjacent_emphasis
@@ -1239,7 +1249,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if old_targets != new_targets:
         problems.append("changed link, image, or HTML anchor targets")
     if original.literals != localized.literals:
-        problems.append("changed inline or indented code")
+        problems.append(CHANGED_INLINE_CODE)
     if original.html_code != localized.html_code:
         problems.append(CHANGED_HTML_CODE)
     if (old_targets == new_targets and original.html_code == localized.html_code
@@ -1719,7 +1729,7 @@ def legacy_heading_layout_matches(source, previous):
     # Old inline styling can be damaged without changing heading placement.
     drift = set(problems) - {CHANGED_RENDERED_FENCES, CHANGED_INLINE_FORMATTING}
     if drift - {"changed Markdown lists, block quotes, tables, or thematic breaks",
-                "changed inline or indented code"}:
+                CHANGED_INLINE_CODE}:
         return False
 
     original = markdown_inventory(source)
