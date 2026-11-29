@@ -420,6 +420,19 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(copied_sentence(source, localized))
         self.assertFalse(copied_sentence(source, "Bienvenue.\n\n```text\n" + copied + "\n```"))
 
+    def test_mixed_prose_detects_a_short_complete_english_sentence(self):
+        copied = "You can return the guide to the front desk."
+        rest = "Fill out the form if you need another copy of your library card."
+        localized = "Remplissez le formulaire pour demander un autre exemplaire de votre carte de bibliothèque."
+        source = f"{copied}\n\n{rest}\n"
+        target = f"{copied}\n\n{localized}\n"
+        self.assertFalse(translator.copied_prose(source, target))
+        self.assertTrue(copied_sentence(source, target))
+        for preserved in (f"> {copied}\n", f"```text\n{copied}\n```\n"):
+            self.assertFalse(copied_sentence(source, f"{preserved}\n{localized}\n"))
+        name = "National Association for the Library Archive and Reading Room"
+        self.assertFalse(copied_sentence(f"{name}\n{rest}", f"{name}\n{localized}"))
+
     def test_mixed_prose_detects_a_copied_sentence_across_soft_wrapping(self):
         first = "This guide contains the information that"
         last = "you need before you can finish the setup."

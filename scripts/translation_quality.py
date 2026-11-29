@@ -92,6 +92,7 @@ ENGLISH_FUNCTION_WORDS = frozenset(
     "who what when where how each from with without into between through before after "
     "for and or but if can could would should will must only also".split()
 )
+ENGLISH_SHORT_SENTENCE_MARKERS = frozenset("the this these those you your their them which was were".split())
 NAVIGATION_WORDS = frozenset(
     {"welcome", "introduction", "overview", "about", "getting started", "table of contents"}
 )
@@ -246,7 +247,12 @@ def copied_sentence(source, translated):
     def sentences(prose):
         for sentence in re.split(r"(?<=[.!?])\s+|\n", prose):
             words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
-            if len(words) >= 12 and len(ENGLISH_FUNCTION_WORDS.intersection(words)) >= 3:
+            if len(words) < 8 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
+                continue
+            if len(words) >= 12 or (
+                sentence.rstrip().endswith((".", "!", "?"))
+                and not ENGLISH_SHORT_SENTENCE_MARKERS.isdisjoint(words)
+            ):
                 yield words
 
     english = set(sentences(reader_text(source, include_quotes=False)))
