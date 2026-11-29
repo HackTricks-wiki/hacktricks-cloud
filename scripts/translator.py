@@ -25,6 +25,7 @@ from translation_quality import (
     MARKDOWN, localize_reference_heading, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
+    suspected_spanish_blocks,
 )
 
 
@@ -803,10 +804,12 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     for attempt in range(2):
         translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch)
         translated_content, problems = check_page_structure(content, translated_content, branch)
+        if not problems and suspected_spanish_blocks(translated_content, branch) >= 2:
+            problems = ["returned Spanish prose for another language"]
         if not problems:
             break
         if attempt == 0:
-            print(f"Retrying {file_path} after Markdown validation failed: {', '.join(problems)}")
+            print(f"Retrying {file_path} after page validation failed: {', '.join(problems)}")
     else:
         raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
     # Reference definitions become reader-visible tooltips only once their uses

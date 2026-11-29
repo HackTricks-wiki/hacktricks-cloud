@@ -14,6 +14,7 @@ import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
+    suspected_spanish_blocks,
 )
 
 
@@ -1238,6 +1239,38 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(source, spanish, "es"), 0)
         self.assertEqual(copied_heading_count(source, spanish, "de"), 3)
         self.assertEqual(copied_heading_count(source, portuguese, "pt"), 0)
+
+    def test_page_retries_spanish_prose_in_an_otherwise_localized_chapter(self):
+        spanish = (
+            "La biblioteca ofrece una colección que los lectores pueden consultar con una tarjeta. "
+            "También pueden pedir más información cuando visiten el mostrador de la entrada.",
+            "Los lectores que necesitan una sala pueden pedir una reserva con el formulario. "
+            "Las solicitudes se revisan desde el mostrador y también pueden enviarse por correo.",
+        )
+        self.assertEqual(suspected_spanish_blocks("\n\n".join(spanish), "fr"), 2)
+        self.assertEqual(suspected_spanish_blocks("\n\n".join(spanish), "es"), 0)
+        self.assertEqual(suspected_spanish_blocks("\n\n".join("> " + text for text in spanish), "fr"), 0)
+        self.assertEqual(suspected_spanish_blocks("```text\n" + "\n\n".join(spanish) + "\n```\n", "fr"), 0)
+        source = (
+            "The library opens at noon.\n\nAll readers need a card to use the collection.\n\n"
+            "Groups can request a room by sending the form to the library.\n\nAsk for help at the desk.\n"
+        )
+        mixed = "La bibliothèque ouvre à midi.\n\n" + "\n\n".join(spanish) + "\n\nDemandez de l'aide à l'accueil.\n"
+        complete = (
+            "La bibliothèque ouvre à midi.\n\nIl faut une carte pour consulter les collections.\n\n"
+            "Les groupes peuvent réserver une salle en envoyant le formulaire à la bibliothèque.\n\n"
+            "Demandez de l'aide à l'accueil.\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "source.md"
+            target = Path(directory) / "output.md"
+            original.write_text(source, encoding="utf-8")
+            with (patch.object(translator, "split_text", return_value=[source]),
+                  patch.object(translator, "wrong_language", return_value=False),
+                  patch.object(translator, "translate_text", side_effect=[mixed, complete]) as request):
+                translator.translate_file("French", original, target, "gpt-4o", None, "fr")
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), complete)
 
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'

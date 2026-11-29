@@ -310,6 +310,26 @@ def suspected_english_blocks(text):
     return count
 
 
+SPANISH_PROSE_MARKERS = frozenset({
+    "con", "cuando", "cuenta", "del", "desde", "el", "esta", "estas", "hace",
+    "las", "los", "más", "pero", "puede", "pueden", "que", "también", "una", "unos",
+})
+
+
+def suspected_spanish_blocks(text, branch):
+    """Count distinct Spanish prose blocks in a non-Spanish edition."""
+    if branch not in LANGUAGE_CODES or branch == "es":
+        return 0
+    candidates = {
+        words[:180] for words in prose_segments(text, include_quotes=False)
+        if len(words) >= 20 and len(SPANISH_PROSE_MARKERS.intersection(words)) >= 3
+    }
+    return sum(
+        language == "es" and confidence >= 0.995
+        for language, confidence in (language_identifier().classify(" ".join(words)) for words in candidates)
+    )
+
+
 def wrong_language(text, branch):
     """Flag consistent, high-confidence evidence of a different language."""
     if branch not in LANGUAGE_CODES:
