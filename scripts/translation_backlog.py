@@ -337,7 +337,9 @@ def rendered_chapter_paths(chapters, book_dir, branch):
 
 
 def heading_text(fragment):
-    return " ".join(unescape(re.sub(r"<[^>]+>", "", fragment)).split())
+    text = unescape(re.sub(r"<[^>]+>", "", fragment))
+    # Renderers can turn straight apostrophes into typographic apostrophes.
+    return " ".join(text.replace("’", "'").split())
 
 
 def check_published_chapter_bookmarks(book_dir, pages, bucket, language):

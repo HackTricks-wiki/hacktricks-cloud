@@ -218,6 +218,15 @@ class TranslationBacklogTests(unittest.TestCase):
         path.write_text('<html lang="pt"><main><h1><a href="#acervo">Guia de <strong>leitura</strong> &amp; notas</a></h1></main></html>')
         self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
 
+    def test_requested_render_accepts_typographic_apostrophes_in_a_heading(self):
+        book = self.root / "book"
+        book.mkdir()
+        (self.root / "src/guide.md").write_text("# Guide d'apprentissage\n", encoding="utf-8")
+        (book / "guide.html").write_text(
+            '<html lang="fr"><main><h1>Guide d&rsquo;apprentissage</h1></main></html>', encoding="utf-8",
+        )
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "fr"), [Path("guide.html")])
+
     def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
         self.git("checkout", "af")
         (self.root / "src/archived.md").write_text("Archived chapter.\n")
