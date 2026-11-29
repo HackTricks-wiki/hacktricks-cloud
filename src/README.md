@@ -70,7 +70,7 @@ Bundled `docker-compose.yml` आपके वर्तमान में checke
 
 ![HackTricks Cloud के GitHub आँकड़े](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>संदर्भ
 
 - [1] [Instagram पर Nacho Piera (@ppieranacho)](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud repository](https://github.com/HackTricks-wiki/hacktricks-cloud)
