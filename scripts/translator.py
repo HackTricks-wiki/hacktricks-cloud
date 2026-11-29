@@ -23,7 +23,8 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_RENDERED_FENCES, MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
+    MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
     markdown_inventory, markdown_problems,
@@ -1141,7 +1142,43 @@ def restore_chapter_fences(source, localized, language):
     return updated if not chapter_validation_problems(source, updated, language) else None
 
 
-def stage_fence_repairs(paths, dest_folder, source_files, state, baseline, branch):
+def restore_chapter_list_indentation(source, localized, language):
+    """Restore flattened bullet lists without changing reader text or code."""
+    if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_NESTED_MARKDOWN]:
+        return None
+
+    def inline_parents(text):
+        tokens = parsed_markdown(text).tokens
+        return [(tokens[index - 1].type, tokens[index - 2].type if index >= 2 else None, token)
+                for index, token in enumerate(tokens) if token.type == "inline"]
+
+    source_blocks, localized_blocks = map(inline_parents, (source, localized))
+    if len(source_blocks) != len(localized_blocks):
+        return None
+    source_lines = source.splitlines(keepends=True)
+    localized_lines = localized.splitlines(keepends=True)
+    for (parent, container, old), (other_parent, other_container, new) in zip(source_blocks, localized_blocks):
+        if parent != other_parent:
+            return None
+        if old.level == new.level:
+            continue
+        if (parent != "paragraph_open" or container != "list_item_open" or other_container != container
+                or old.level < new.level or not old.map or not new.map
+                or old.map[1] - old.map[0] != 1 or new.map[1] - new.map[0] != 1):
+            return None
+        original_line = source_lines[old.map[0]]
+        position = new.map[0]
+        before = re.match(r"^( *)([-+*])[ ]+", original_line)
+        after = re.match(r"^( *)([-+*])[ ]+", localized_lines[position])
+        if not before or not after or before[2] != after[2] or len(before[1]) <= len(after[1]):
+            return None
+        localized_lines[position] = before[1] + localized_lines[position][len(after[1]):]
+
+    updated = "".join(localized_lines)
+    return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
+
+
+def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch):
     """Stage verified corrections and return pages still requiring translation."""
     existing = markdown_blobs(branch)
     inferred = markdown_blobs(baseline) if baseline and any(path not in state for path in paths) else {}
@@ -1153,13 +1190,18 @@ def stage_fence_repairs(paths, dest_folder, source_files, state, baseline, branc
     repaired = set()
     for path in reusable:
         original = Path(path).read_bytes().decode("utf-8")
-        updated = restore_chapter_fences(original, blobs[existing[path]], branch)
+        previous = blobs[existing[path]]
+        updated = restore_chapter_fences(original, previous, branch)
+        repair = "source code fences"
+        if updated is None:
+            updated = restore_chapter_list_indentation(original, previous, branch)
+            repair = "source list indentation"
         if updated is not None:
             output = Path(dest_folder, path)
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(updated.encode("utf-8"))
             repaired.add(path)
-            print(f"Restored source code fences without regenerating prose in {path}")
+            print(f"Restored {repair} without regenerating prose in {path}")
     return [path for path in paths if path not in repaired]
 
 
@@ -1289,7 +1331,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
-            pages = stage_fence_repairs(pages, dest_folder, source_files, state, assumed_baseline, branch)
+            pages = stage_markup_repairs(pages, dest_folder, source_files, state, assumed_baseline, branch)
         if pages or SUMMARY_PATH in translate_files:
             model = select_openai_model(args.model)
             print(f"Using OpenAI model: {model}")
