@@ -1438,6 +1438,13 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(original, original, "fr"), 4)
         self.assertEqual(copied_heading_count(original, localized, "fr"), 0)
 
+    def test_copied_headings_are_reported_alongside_missing_sections(self):
+        source = "# Introduction\n\n## Overview\n\n### Code Example\n\n## Further reading\n"
+        localized = "# Introduction\n\n## Further reading\n\n## Présentation\n"
+        self.assertTrue(markdown_problems(source, localized))
+        self.assertEqual(copied_heading_count(source, localized, "fr"), 1)
+        self.assertEqual(copied_heading_count(source, localized.replace("Further reading", "À lire aussi"), "fr"), 0)
+
     def test_common_section_headings_must_be_localized_unless_shared(self):
         source = ("## Background\n\n## Introduction\n\n## Limitations\n\n## Summary\n\n## Conclusion\n"
                   "\n## Setter & Getter\n\n## Protocols\n")

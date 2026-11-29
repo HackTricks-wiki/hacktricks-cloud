@@ -1174,23 +1174,28 @@ def copied_reader_labels(source, localized, language):
 
 
 def copied_heading_count(source, localized, language):
-    """Count unchanged English and misplaced Spanish headings at matching positions."""
+    """Count untranslated headings even when sections have moved or been lost."""
     if language not in LANGUAGE_CODES:
         return 0
-    original = markdown_inventory(source)
-    translated = markdown_inventory(localized)
-    if original.heading_levels != translated.heading_levels:
-        return 0
+
+    def headings(text):
+        inventory = markdown_inventory(text)
+        return Counter(
+            (level, " ".join(re.findall(r"[^\W\d_]+", label.casefold())))
+            for level, label in zip(inventory.heading_levels, inventory.heading_labels)
+        )
+
+    original = headings(source)
+    translated = headings(localized)
     english_labels = LOCALIZED_HEADING_LABELS - SHARED_HEADING_LABELS.get(language, set())
-    count = 0
-    for before, after in zip(original.heading_labels, translated.heading_labels):
-        label = " ".join(re.findall(r"[^\W\d_]+", before.casefold()))
-        translated = " ".join(re.findall(r"[^\W\d_]+", after.casefold()))
+    copied = Counter()
+    for (level, label), count in original.items():
+        if label in english_labels:
+            copied[level, label] += count
         spanish, accepted = SPANISH_SECTION_LABELS.get(label, (None, ()))
-        if ((label in english_labels and translated == label)
-                or (translated == spanish and language not in accepted)):
-            count += 1
-    return count
+        if spanish and language not in accepted:
+            copied[level, spanish] += count
+    return (copied & translated).total()
 
 
 def missing_markdown_blocks(source, translated):
