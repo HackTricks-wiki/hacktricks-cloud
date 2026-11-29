@@ -643,8 +643,35 @@ def move_files_to_push(source_path, dest_path, relative_file_paths):
             shutil.copy2(source_filepath, dest_filepath)
             print(f"[+] Copied {file_path}")
 
-def copy_files(source_path, dest_path):
-    file_names = ["src/SUMMARY.md", "hacktricks-preprocessor.py", "book.toml", ".gitignore", "src/robots.txt"]
+def has_current_summary_checkpoint(branch, english_summary, *, repo_dir=None):
+    summary = "src/SUMMARY.md"
+    checkpoint = subprocess.run(
+        ["git", "show", f"refs/heads/{branch}:.translation-source-blobs.json"],
+        cwd=repo_dir, capture_output=True, check=False,
+    )
+    if checkpoint.returncode:
+        return False
+    try:
+        recorded = json.loads(checkpoint.stdout)["sources"][summary]
+    except (ValueError, KeyError, TypeError):
+        return False
+    source_blob = subprocess.check_output(
+        ["git", "hash-object", "--", english_summary], cwd=repo_dir, text=True,
+    ).strip()
+    if recorded != source_blob:
+        return False
+    existing = subprocess.run(
+        ["git", "cat-file", "-e", f"refs/heads/{branch}:{summary}"],
+        cwd=repo_dir, capture_output=True, check=False,
+    )
+    return existing.returncode == 0
+
+
+def copy_files(source_path, dest_path, branch):
+    file_names = ["hacktricks-preprocessor.py", "book.toml", ".gitignore", "src/robots.txt"]
+    # The language branch already has a reviewed sidebar for this English source.
+    if not has_current_summary_checkpoint(branch, "src/SUMMARY.md", repo_dir=source_path):
+        file_names.append("src/SUMMARY.md")
     move_files_to_push(source_path, dest_path, file_names)
 
 def translate_file(language, file_path, file_dest_path, model, client):
@@ -840,8 +867,7 @@ if __name__ == "__main__":
         print("You need to indicate either a directory or a list of files to translate.")
         exit(0)
 
-    # Copy Summary
-    copy_files(source_folder, dest_folder)
+    copy_files(source_folder, dest_folder, branch)
 
     # Copy .gitbook folder
     folder_names = ["theme/", "src/images/"]

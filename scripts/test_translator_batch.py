@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -15,6 +18,50 @@ class FailingClient:
 
 
 class TranslationBatchTests(unittest.TestCase):
+    def test_copy_files_preserves_sidebar_for_recorded_english_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            book = root / "book"
+            book.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=book, text=True).strip()
+
+            git("init", "--quiet", "--initial-branch=master")
+            git("config", "user.name", "Translation tests")
+            git("config", "user.email", "translations@example.invalid")
+            summary = book / "src/SUMMARY.md"
+            summary.parent.mkdir()
+            summary.write_text("# Welcome\n", encoding="utf-8")
+            for name in ("hacktricks-preprocessor.py", "book.toml", ".gitignore", "src/robots.txt"):
+                (book / name).write_text(name, encoding="utf-8")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "English source")
+            source_blob = git("rev-parse", "HEAD:src/SUMMARY.md")
+
+            git("checkout", "--quiet", "-b", "es")
+            summary.write_text("# Bienvenida\n", encoding="utf-8")
+            (book / ".translation-source-blobs.json").write_text(
+                json.dumps({"schema": 1, "sources": {"src/SUMMARY.md": source_blob}}),
+                encoding="utf-8",
+            )
+            git("add", ".")
+            git("commit", "--quiet", "-m", "Localized navigation")
+            git("checkout", "--quiet", "master")
+
+            staged = root / "staged"
+            translator.copy_files(book, staged, "es")
+            self.assertFalse((staged / "src/SUMMARY.md").exists())
+            self.assertTrue((staged / "book.toml").is_file())
+            self.assertTrue(translator.has_current_summary_checkpoint("es", summary, repo_dir=book))
+
+            translator.copy_files(book, root / "new-language", "new-language")
+            self.assertEqual((root / "new-language/src/SUMMARY.md").read_bytes(), summary.read_bytes())
+
+            summary.write_text("# New English menu\n", encoding="utf-8")
+            translator.copy_files(book, staged, "es")
+            self.assertEqual((staged / "src/SUMMARY.md").read_bytes(), summary.read_bytes())
+
     def test_api_failure_does_not_publish_english_source(self):
         with self.assertRaisesRegex(RuntimeError, "could not be translated after retries"):
             translator.translate_text("French", "English content", "src/page.md", "gpt-4o", client=FailingClient())

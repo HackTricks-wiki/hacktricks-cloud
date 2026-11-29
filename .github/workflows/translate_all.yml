@@ -10,6 +10,8 @@ on:
       - '.github/**'
       - 'scripts/merge_approved_prs.py'
       - 'scripts/test_merge_approved_prs.py'
+      - 'scripts/translator.py'
+      - 'scripts/test_translator_batch.py'
       - 'autonomous_research/**'
   workflow_dispatch:
     inputs:
@@ -199,9 +201,15 @@ jobs:
 
       - name: Sync SUMMARY.md from master
         run: |
+          set -euo pipefail
           git checkout "$BRANCH"
           git pull
           if [ -f /tmp/master-summary.md ]; then
+            summary_current=$(PYTHONPATH=/tmp python -c 'import sys; from translator import has_current_summary_checkpoint; print(has_current_summary_checkpoint(sys.argv[1], sys.argv[2]))' "$BRANCH" /tmp/master-summary.md)
+            if [ "$summary_current" = True ]; then
+              echo "Keeping the localized SUMMARY.md for the current English revision"
+              exit 0
+            fi
             cp /tmp/master-summary.md src/SUMMARY.md
             git add src/SUMMARY.md
             git commit -m "Sync SUMMARY.md with master" || echo "SUMMARY already up to date"
