@@ -15,13 +15,13 @@ on:
       - 'scripts/translation_backlog.py'
       - 'scripts/compare_and_fix_refs.py'
       - 'scripts/audit_translation_editions.py'
-      - 'scripts/test_translation_editions.py'
       - 'scripts/translation_matrix.py'
       - 'scripts/translation_quality.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'scripts/translator.py'
-      - 'scripts/test_translation_backlog.py'
-      - 'scripts/test_translator_*.py'
+      - 'scripts/test_translat*.py'
+      - 'scripts/test_navigation_l10n.js'
+      - 'scripts/test_search.js'
   pull_request:
     branches: [master]
     paths:
