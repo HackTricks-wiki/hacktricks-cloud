@@ -58,6 +58,10 @@ on:
         description: "Publish localized navigation and search JavaScript only"
         type: boolean
         default: false
+      airflow_rbac_only:
+        description: "Publish the verified Airflow RBAC chapter updates only"
+        type: boolean
+        default: false
       navigation_only:
         description: "Translate and publish sidebar labels only"
         type: boolean
@@ -141,7 +145,7 @@ jobs:
   publish-error-pages:
     name: Publish localized site files
     needs: validate
-    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.error_pages_only || inputs.ui_assets_only) && !inputs.validate_only && !inputs.audit_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.error_pages_only || inputs.ui_assets_only || inputs.airflow_rbac_only) && !inputs.validate_only && !inputs.audit_only }}
     runs-on: ubuntu-latest
     environment: prod
     permissions:
@@ -166,6 +170,11 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-1
+      - name: Publish only the verified Airflow RBAC chapter
+        if: ${{ inputs.airflow_rbac_only && !inputs.error_pages_only && !inputs.ui_assets_only && !inputs.navigation_only && !inputs.landing_only && inputs.files == '' }}
+        env:
+          DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: python3 scripts/publish_airflow_rbac_once.py
       - name: Publish only the localized error pages
         if: ${{ inputs.error_pages_only }}
         shell: bash
@@ -231,7 +240,7 @@ jobs:
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "${paths[@]}" /book.js /theme/ht_searcher.js
 
   select-languages:
-    if: ${{ github.event_name != 'pull_request' && !inputs.validate_only && !inputs.audit_only && !inputs.error_pages_only && !inputs.ui_assets_only }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.validate_only && !inputs.audit_only && !inputs.error_pages_only && !inputs.ui_assets_only && !inputs.airflow_rbac_only }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
