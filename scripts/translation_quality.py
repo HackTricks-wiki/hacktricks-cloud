@@ -575,6 +575,7 @@ CHANGED_HTML_CODE = "changed HTML code"
 INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"})
 LOCALIZED_HEADING_LABELS = frozenset({
     "additional resources", "basic information", "examples", "further reading", "overview",
+    "assumptions and limitations", "unsupervised learning", "unsupervised learning algorithms",
     "related reading", "related resources", "resources", "see also", "useful links",
     "background", "conclusion", "introduction", "limitations", "summary", "protocols", "setter getter",
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
@@ -613,6 +614,7 @@ READER_TABLE_HEADERS = frozenset({
     "default state", "default visibility", "event source", "event type", "expected result",
     "failure means", "log type", "main use", "shared resources", "team settings", "why it matters",
 })
+EXAMPLE_DISCLOSURE_PREFIX = re.compile(r"^examples?\s*[:：–—-]", re.I)
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
@@ -1229,8 +1231,11 @@ def copied_reader_labels(source, localized, language):
         values = Counter()
         for label in labels:
             phrase = tuple(re.findall(r"[^\W\d_]+", label.casefold()))
-            if attribute == "summary" and language in SCRIPTS and {"support", "hacktricks"}.issubset(phrase):
-                phrase = ("support", "hacktricks", "cloud") if "cloud" in phrase else ("support", "hacktricks")
+            if attribute == "summary":
+                if EXAMPLE_DISCLOSURE_PREFIX.match(label):
+                    phrase = ("example",)
+                elif language in SCRIPTS and {"support", "hacktricks"}.issubset(phrase):
+                    phrase = ("support", "hacktricks", "cloud") if "cloud" in phrase else ("support", "hacktricks")
             values[phrase] += 1
         return values
 
@@ -1255,8 +1260,8 @@ def copied_reader_labels(source, localized, language):
                 and "".join(phrase).isascii()
                 and (phrase[-1:] in {("logo",), ("screenshot",), ("diagram",)} or phrase[-2:] == ("github", "stats"))
             )
-            english_support_label = attribute == "summary" and phrase in {
-                ("support", "hacktricks"), ("support", "hacktricks", "cloud"),
+            english_disclosure_label = attribute == "summary" and phrase in {
+                ("example",), ("support", "hacktricks"), ("support", "hacktricks", "cloud"),
             }
             if attribute == "link_label":
                 text = " ".join(phrase)
@@ -1265,7 +1270,7 @@ def copied_reader_labels(source, localized, language):
                         or any(text == " ".join(re.findall(r"[^\W\d_]+", label)) for label in welcome_labels)
                         or (substantial_english and phrase[0] in {"check", "follow", "learn", "read", "see", "view"})):
                     counts["link_labels"] += count
-            elif substantial_english or english_image_description or english_support_label:
+            elif substantial_english or english_image_description or english_disclosure_label:
                 counts[categories[attribute]] += count
     return dict(counts)
 

@@ -709,6 +709,20 @@ class TranslationBatchTests(unittest.TestCase):
             source, localized.replace('Soutenir <strong>HackTricks</strong>', ''),
         ))
 
+    def test_copied_example_disclosure_prefix_and_short_headings(self):
+        source = (
+            "# Unsupervised Learning Algorithms\n\n## Assumptions and Limitations\n\n"
+            "<details><summary>Example -- Reading room</summary></details>\n"
+        )
+        mixed = source.replace("Example -- Reading room", "Example : Salle de lecture")
+        self.assertEqual(copied_heading_count(source, mixed, "fr"), 2)
+        self.assertEqual(copied_reader_labels(source, mixed, "fr"), {"disclosure_labels": 1})
+        localized = (mixed.replace("Unsupervised Learning Algorithms", "Algorithmes d’apprentissage non supervisé")
+                     .replace("Assumptions and Limitations", "Hypothèses et limites")
+                     .replace("Example :", "Exemple :"))
+        self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
+        self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
+
     def test_markdown_preserves_disclosure_wrappers_and_settings(self):
         source = (
             '<details open name="rooms">\n<summary>Reading room</summary>\n\n'
