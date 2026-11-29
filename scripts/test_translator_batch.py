@@ -610,6 +610,34 @@ class TranslationBatchTests(unittest.TestCase):
         for variant in (links_swapped, code_swapped):
             self.assertEqual(markdown_problems(source, variant), ["moved Markdown links, images, or inline code"])
 
+    def test_markdown_checks_preserve_raw_html_content_positions(self):
+        source = (
+            '## Forms\n\n'
+            '<div><a href="form.pdf" id="form">Get the form</a></div>\n\n'
+            'Download with <code>fetch</code>.\n\n'
+            '## Receipts\n\n'
+            '<div><a href="receipt.pdf" id="receipt">Get the receipt</a></div>\n\n'
+            'Submit with <code>send</code>.\n'
+        )
+        translated = (source.replace("Forms", "Formulaires").replace("Receipts", "Reçus")
+                      .replace("Get the form", "Obtenir le formulaire").replace("Get the receipt", "Obtenir le reçu")
+                      .replace("Download with", "Téléchargez avec").replace("Submit with", "Envoyez avec")
+                      .replace('href="form.pdf" id="form"', 'id="form" href="form.pdf"'))
+        self.assertEqual(markdown_problems(source, translated), [])
+        with_alias = translated.replace(
+            "## Formulaires", '## Formulaires\n\n<span class="translation-source-anchor" id="forms"></span>',
+        )
+        self.assertEqual(markdown_problems(source, with_alias, allow_source_aliases=True), [])
+        for old, new in (("form.pdf", "receipt.pdf"), ("fetch", "send")):
+            with self.subTest(old=old):
+                swapped = translated.replace(old, "TEMP").replace(new, old).replace("TEMP", new)
+                self.assertEqual(markdown_problems(source, swapped), ["moved HTML links, images, anchors, or code"])
+        moved = translated.replace(
+            "Téléchargez avec <code>fetch</code>.\n\n## Reçus",
+            "## Reçus\n\nTéléchargez avec <code>fetch</code>.",
+        )
+        self.assertIn("moved HTML links, images, anchors, or code", markdown_problems(source, moved))
+
     def test_copied_action_link_labels_are_detected_in_raw_html_and_markdown(self):
         source = (
             '<div><a href="guide.html"><strong>Read</strong> more</a></div>\n\n'
@@ -986,6 +1014,22 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("French", english, output, "gpt-4o", None, "fr",
                                           fallback_model=lambda: "gpt-4.1")
             self.assertEqual([call.args[3] for call in translate.call_args_list], ["gpt-4o", "gpt-4.1"])
+            self.assertEqual([call.kwargs["protect_inline"] for call in translate.call_args_list], [False, True])
+            self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
+    def test_page_uses_protected_retry_when_html_links_are_exchanged(self):
+        source = ('Open <a href="guide.md">the guide</a>.\n\n'
+                  'Fill out <a href="form.md">the form</a>.\n')
+        localized = ('Consultez <a href="guide.md">le guide</a>.\n\n'
+                     'Remplissez <a href="form.md">le formulaire</a>.\n')
+        swapped = localized.replace("guide.md", "TEMP").replace("form.md", "guide.md").replace("TEMP", "form.md")
+        with tempfile.TemporaryDirectory() as directory:
+            english = Path(directory) / "source.md"
+            output = Path(directory) / "translated.md"
+            english.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", side_effect=(swapped, localized)) as translate:
+                translator.translate_file("French", english, output, "gpt-4o", None, "fr",
+                                          fallback_model=lambda: "gpt-4.1")
             self.assertEqual([call.kwargs["protect_inline"] for call in translate.call_args_list], [False, True])
             self.assertEqual(output.read_text(encoding="utf-8"), localized)
 

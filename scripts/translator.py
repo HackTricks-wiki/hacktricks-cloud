@@ -22,7 +22,7 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    MARKDOWN, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    MARKDOWN, MOVED_HTML_CONTENT, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, suspected_spanish_blocks, translation_request_locations,
@@ -76,6 +76,7 @@ INLINE_RETRY_PROBLEMS = frozenset({
     "changed link, image, or HTML anchor targets",
     "changed inline or indented code",
     "moved Markdown links, images, or inline code",
+    MOVED_HTML_CONTENT,
 })
 
 MODEL_PREFIX_ENCODINGS = [
