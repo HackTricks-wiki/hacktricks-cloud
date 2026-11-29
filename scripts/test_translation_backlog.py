@@ -335,6 +335,41 @@ class TranslationBacklogTests(unittest.TestCase):
         sources = json.loads(backlog.STATE_PATH.read_text())["sources"]
         self.assertEqual(sources, {"src/archived.md": archived, "src/old.md": self.git("rev-parse", "master:src/old.md")})
 
+    def test_same_source_chapter_retry_preserves_previous_heading_bookmarks(self):
+        page = Path("src/old.md")
+        page.write_text("# Reader guide\n\n## Reading room\n", encoding="utf-8")
+        self.git("commit", "-am", "Add the English reader guide")
+        self.git("checkout", "af")
+        page.write_text(
+            '# <span class="translation-source-anchor" id="reader-guide"></span>'
+            '<span class="translation-source-anchor" id="lesershandleiding"></span>Lesersgids\n'
+            '\n## Leeskamer\n',
+            encoding="utf-8",
+        )
+        backlog.record_translations("master", [str(page)], {})
+        self.git("add", str(page), str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Publish the previous reader guide")
+
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory, page)
+            staged.parent.mkdir()
+            staged.write_text(
+                '# <span class="translation-source-anchor" id="reader-guide"></span>Gids vir lesers\n'
+                '\n## Leeslokaal\n',
+                encoding="utf-8",
+            )
+            state = backlog.recorded_sources("af")
+            with patch.object(translator, "commit_and_push"):
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "af", directory, [str(page)], "master", state, chapters_only=True,
+                )
+
+        localized = page.read_text(encoding="utf-8")
+        self.assertEqual(localized.count('id="reader-guide"'), 1)
+        for bookmark in ("lesersgids", "lesershandleiding", "leeskamer"):
+            self.assertIn(f'id="{bookmark}"', localized)
+        self.assertEqual(backlog.chapter_title(localized), "Gids vir lesers")
+
     def test_historical_english_copy_is_pending_despite_checkpoint(self):
         path = self.root / "src/old.md"
         english = "This is the original text and it should be translated before publication.\n"

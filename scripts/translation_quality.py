@@ -1582,6 +1582,7 @@ def rendered_chapter_bookmarks(markup):
 
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
 SETEXT_HEADING_INDENT = re.compile(r"^ {0,3}")
+HEADING_ALIAS = re.compile(rf'<span class="{SOURCE_ANCHOR_CLASS}" id="([^"]+)"></span>')
 HEADING_LINK_TAGS = re.compile(
     r"""(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)*""",
     re.I,
@@ -1642,7 +1643,7 @@ def chapter_headings(text):
             suffix += 1
         generated.add(anchor)
         supported = (
-            bool(base) and not attributes and HEADING_LINK_TAGS.fullmatch(markup) is not None
+            bool(base) and not attributes and HEADING_LINK_TAGS.fullmatch(HEADING_ALIAS.sub("", markup)) is not None
             and not any(child.type == "image" for child in children)
         )
         prefix = None
@@ -1687,8 +1688,9 @@ def localize_reference_heading(text, label):
     return updated
 
 
-def preserve_source_heading_anchors(source, localized):
-    """Keep source bookmarks when translation changes an mdBook section ID."""
+def preserve_source_heading_anchors(source, localized, *, carry_aliases=False):
+    """Keep heading IDs and optionally existing translation aliases."""
+    source_lines = re.split(r"\r\n?|\n", source) if carry_aliases else ()
     source_headings = list(chapter_headings(source))
     target_headings = list(chapter_headings(localized))
     if [heading.level for heading in source_headings] != [heading.level for heading in target_headings]:
@@ -1700,14 +1702,24 @@ def preserve_source_heading_anchors(source, localized):
                 if len(target) == 3 and target[1] in {"id", "name", "translation alias"})
     lines = re.split(r"(\r\n?|\n)", localized)
     for original, target in zip(source_headings, target_headings):
-        if original.alias_offset is None or target.alias_offset is None or original.anchor in used:
+        if original.alias_offset is None or target.alias_offset is None:
             continue
+        anchors = [original.anchor]
+        if carry_aliases:
+            source_line = source_lines[original.line]
+            offset = original.alias_offset
+            while alias := HEADING_ALIAS.match(source_line, offset):
+                anchors.append(alias[1])
+                offset = alias.end()
         line_index = target.line * 2
         line = lines[line_index]
         index = target.alias_offset
-        alias = f'<span class="{SOURCE_ANCHOR_CLASS}" id="{original.anchor}"></span>'
-        lines[line_index] = line[:index] + alias + line[index:]
-        used.add(original.anchor)
+        aliases = []
+        for anchor in anchors:
+            if anchor not in used:
+                aliases.append(f'<span class="{SOURCE_ANCHOR_CLASS}" id="{anchor}"></span>')
+                used.add(anchor)
+        lines[line_index] = line[:index] + "".join(aliases) + line[index:]
     return "".join(lines)
 
 
@@ -1718,7 +1730,10 @@ def chapter_title(text):
         if token.type != "heading_open" or token.tag != "h1":
             continue
         title = tokens[index + 1].content
-        title = re.sub(r'^<span class="translation-source-anchor" id="[^"]+"></span>', "", title).strip()
+        offset = 0
+        while alias := HEADING_ALIAS.match(title, offset):
+            offset = alias.end()
+        title = title[offset:].strip()
         content = MARKDOWN.parseInline(title)[0].children or ()
         if title and "\n" not in title and all(
             item.type not in {"html_inline", "image", "link_open"} for item in content
