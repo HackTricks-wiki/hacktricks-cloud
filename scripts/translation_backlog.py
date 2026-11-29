@@ -614,14 +614,14 @@ def main() -> None:
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
-    parser.add_argument("--landing", action="store_true", help="Check that mdBook's first chapter is the landing page")
+    parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
     parser.add_argument("--detailed", action="store_true",
                         help="Include mixed-prose and Markdown differences in the read-only audit")
     args = parser.parse_args()
     if args.detailed and args.action != "audit":
         parser.error("--detailed is only supported by audit")
-    if args.landing and args.action != "verify-navigation":
-        parser.error("--landing is only supported by verify-navigation")
+    if args.landing and args.action not in {"verify-navigation", "localize-welcome-links"}:
+        parser.error("--landing is only supported by verify-navigation and localize-welcome-links")
     if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths"}:
         parser.error("--only-requested requires plan, verify, or check-retry-paths")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
@@ -643,6 +643,8 @@ def main() -> None:
         for filepath, localize in (
             (SUMMARY_PATH, localize_cloud_welcome_links), ("src/README.md", localize_cloud_landing_faq),
         ):
+            if args.landing and filepath == SUMMARY_PATH:
+                continue
             path = Path(filepath)
             original = path.read_bytes().decode("utf-8")
             localized = localize(original, args.language)

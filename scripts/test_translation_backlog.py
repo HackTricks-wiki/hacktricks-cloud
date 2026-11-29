@@ -736,6 +736,14 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.localize_cloud_landing_faq(source, "pt"), expected)
         self.assertEqual(backlog.localize_cloud_landing_faq(expected, "pt"), expected)
 
+        summary = f"- [Valores e perguntas frequentes$$external:{english}$$]()\r\n".encode()
+        Path("src/SUMMARY.md").write_bytes(summary)
+        Path("src/README.md").write_bytes(source.encode())
+        with patch.object(sys, "argv", ["translation_backlog.py", "localize-welcome-links", "--language", "pt", "--landing"]):
+            backlog.main()
+        self.assertEqual(Path("src/README.md").read_bytes(), expected.encode())
+        self.assertEqual(Path("src/SUMMARY.md").read_bytes(), summary)
+
     def test_landing_installation_localizes_only_instructional_comments(self):
         code = (
             '```bash\r\n# Download latest version of hacktricks cloud\r\n'
