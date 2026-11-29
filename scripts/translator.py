@@ -54,6 +54,10 @@ PROTECTED_MARKUP_RE = re.compile(
     r"|^- \[\d+\] \[[^\]\r\n]+\]\([^\r\n]+\)[ \t]*(?=\r?$)",
     re.MULTILINE,
 )
+HTML_CODE_BODY_RE = re.compile(
+    r"""<code\b(?:[^>"']|"[^"]*"|'[^']*')*>(?P<body>.*?)</code\s*>""",
+    re.I | re.S,
+)
 
 MODEL_PREFIX_ENCODINGS = [
     ("gpt-6", "o200k_base"),
@@ -251,26 +255,27 @@ def protected_markup_is_intact(source, translated):
     )
 
 
-def translate_around_protected_markup(language, text, file_path, model, client):
-    """Retry malformed Markdown with structural spans held outside model output."""
-    matches = list(PROTECTED_MARKUP_RE.finditer(text))
-    if not matches:
+def translate_around_protected_markup(language, text, file_path, model, client, *, spans=None):
+    """Translate Markdown while keeping selected source ranges out of model output."""
+    if spans is None:
+        spans = [match.span() for match in PROTECTED_MARKUP_RE.finditer(text)]
+    if not spans:
         raise RuntimeError(f"Cannot isolate changed Markdown structure in {file_path}")
 
-    markers = [f"__HTC_STRUCT_{index:04d}__" for index in range(len(matches))]
+    markers = [f"__HTC_STRUCT_{index:04d}__" for index in range(len(spans))]
     masked = []
     cursor = 0
-    for marker, match in zip(markers, matches):
-        masked.extend((text[cursor:match.start()], marker))
-        cursor = match.end()
+    for marker, (start, end) in zip(markers, spans):
+        masked.extend((text[cursor:start], marker))
+        cursor = end
     masked.append(text[cursor:])
     translated = translate_text(language, "".join(masked), file_path, model, client=client)
 
     positions = [translated.find(marker) for marker in markers]
     markers_preserved = all(translated.count(marker) == 1 for marker in markers) and positions == sorted(positions)
     if markers_preserved:
-        for marker, match in zip(markers, matches):
-            translated = translated.replace(marker, match.group(), 1)
+        for marker, (start, end) in zip(markers, spans):
+            translated = translated.replace(marker, text[start:end], 1)
     if not markers_preserved or not protected_markup_is_intact(text, translated):
         # The model may keep the placeholders but still duplicate a citation or
         # reference outside them. Translate only the prose in either case.
@@ -288,15 +293,15 @@ def translate_around_protected_markup(language, text, file_path, model, client):
 
         fragments = []
         cursor = 0
-        for match in matches:
-            fragments.extend((prose(text[cursor:match.start()]), match.group()))
-            cursor = match.end()
+        for start, end in spans:
+            fragments.extend((prose(text[cursor:start]), text[start:end]))
+            cursor = end
         fragments.append(prose(text[cursor:]))
         translated = "".join(fragments)
 
     if not protected_markup_is_intact(text, translated):
         raise RuntimeError(f"Could not preserve protected markup in {file_path}")
-    prose_words = re.findall(r"\b[A-Za-z]{3,}\b", PROTECTED_MARKUP_RE.sub("", text))
+    prose_words = re.findall(r"\b[A-Za-z]{3,}\b", " ".join(masked[::2]))
     if translated == text and len(prose_words) >= 30:
         raise RuntimeError(f"Protected retry left translatable prose unchanged in {file_path}")
     return translated
@@ -729,8 +734,13 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             leading = re.match(r'\s*', chunk).group()
             trailing = re.search(r'\s*$', chunk).group()
             has_prose = bool(english_segments(chunk))
+            html_code = [match.span("body") for match in HTML_CODE_BODY_RE.finditer(chunk) if match["body"]]
             for attempt in range(3):
-                prose = translate_text(language, chunk, file_path, model, client=client)
+                if html_code:
+                    prose = translate_around_protected_markup(language, chunk, file_path, model, client,
+                                                               spans=html_code)
+                else:
+                    prose = translate_text(language, chunk, file_path, model, client=client)
                 invalid_prose = has_prose and (
                     copied_prose(chunk, prose) or copied_sentence(chunk, prose) or wrong_language(prose, branch)
                 )

@@ -81,6 +81,40 @@ class CodeBlockPreservationTests(unittest.TestCase):
         self.assertEqual(translator.protected_code_blocks(result), [code])
         self.assertFalse(any('Library illustration' in text for text in sent))
 
+    def test_inline_html_code_is_masked_while_its_tooltip_and_prose_translate(self):
+        source = (
+            'English prose <code title="Library command">catalog &amp; shelf</code>.\n\n'
+            '## References\n\n- [1] [Library guide](https://example.org/guide)\n'
+        )
+        sent = []
+
+        def prose(_language, text, *_args, **_kwargs):
+            sent.append(text)
+            return (text.replace('English prose', 'French prose')
+                    .replace('Library command', 'Commande de la bibliothèque')
+                    .replace('Library guide', 'Guide de la bibliothèque').strip())
+
+        result = self.translate(source, prose)
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn('catalog &amp; shelf', sent[0])
+        self.assertIn('<code title="Library command">__HTC_STRUCT_0000__</code>', sent[0])
+        self.assertIn('- [1] [Library guide]', sent[0])
+        self.assertIn('<code title="Commande de la bibliothèque">catalog &amp; shelf</code>', result)
+        self.assertIn('- [1] [Guide de la bibliothèque](https://example.org/guide)', result)
+
+    def test_inline_html_code_falls_back_to_prose_when_model_drops_the_marker(self):
+        source = 'English prose <code>catalog</code> English prose.\n'
+        sent = []
+
+        def prose(_language, text, *_args, **_kwargs):
+            sent.append(text)
+            return text.replace('English prose', 'French prose').replace('__HTC_STRUCT_0000__', '').strip()
+
+        result = self.translate(source, prose)
+        self.assertGreater(len(sent), 1)
+        self.assertFalse(any('catalog' in text for text in sent))
+        self.assertEqual(result, source.replace('English prose', 'French prose'))
+
     def test_stripped_model_output_preserves_html_code_separators(self):
         source = ('# English prose\n\n<details>\n\n<summary>English prose</summary>\n\n'
                   '```python\nexample = 1\n```\n\n</details>\n\nEnglish prose\n')
