@@ -548,8 +548,8 @@ ADDITIVE_LIST_SEPARATOR = re.compile(r"\s*(?:[,、，،](?:\s*and)?|and)\s*", re
 ARTICLE_BEFORE_INLINE_ELEMENT = re.compile(r"\bthe[ \t]+(?=\x00)", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
-CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
-CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:。！？、；：，…"
+CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:%()。！？、；：，％…（）「」『』《》【】〈〉〔〕［］“”‘’"
+CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:%。！？、；：，％…"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
