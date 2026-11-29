@@ -14,7 +14,7 @@ import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
-    introduces_spanish_prose, suspected_spanish_blocks,
+    introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
 )
 
 
@@ -1497,6 +1497,25 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertNotIn('id="ignored-heading"', preserved)
         self.assertEqual(preserve_source_heading_anchors(source, preserved), preserved)
         self.assertEqual(markdown_problems(source, preserved, allow_source_aliases=True), [])
+
+    def test_legacy_bookmarks_survive_an_added_references_footer(self):
+        source = (
+            '# Guide\n\n## Next section\n\nRead the instructions.<sup>[[1]](#references)</sup>\n\n'
+            '## References\n\n- [1] [Library](https://example.org)\n'
+        )
+        previous = '# Guide pratique\n\n## Suite du guide\n\nLisez les instructions.\n'
+        localized = (
+            '# Guide de lecture\n\n## Lire ensuite\n\nSuivez les instructions.<sup>[[1]](#references)</sup>\n\n'
+            '## <span class="translation-source-anchor" id="references"></span>Références\n\n'
+            '- [1] [Bibliothèque](https://example.org)\n'
+        )
+        updated = preserve_legacy_heading_anchors(source, previous, localized)
+        self.assertIn('id="guide-pratique"', updated)
+        self.assertIn('id="suite-du-guide"', updated)
+        self.assertEqual(updated.count('id="references"'), 1)
+        self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
+        changed = previous.replace("Lisez les instructions.", "- Lisez les instructions.")
+        self.assertEqual(preserve_legacy_heading_anchors(source, changed, localized), localized)
 
     def test_translation_does_not_add_an_anchor_with_an_existing_id(self):
         source = "# Introduction\n\n## Details\n"

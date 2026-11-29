@@ -1720,12 +1720,13 @@ def legacy_heading_layout_matches(source, previous):
     ]
 
 
-def preserve_source_heading_anchors(source, localized, *, carry_aliases=False):
+def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, trailing_footer=False):
     """Keep heading IDs and optionally existing translation aliases."""
     source_lines = re.split(r"\r\n?|\n", source) if carry_aliases else ()
     source_headings = list(chapter_headings(source))
     target_headings = list(chapter_headings(localized))
-    if [heading.level for heading in source_headings] != [heading.level for heading in target_headings]:
+    matched = target_headings[:-1] if trailing_footer else target_headings
+    if [heading.level for heading in source_headings] != [heading.level for heading in matched]:
         return localized
 
     used = {heading.anchor for heading in target_headings}
@@ -1733,7 +1734,7 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False):
     used.update(target[-1] for target in raw_targets
                 if len(target) == 3 and target[1] in {"id", "name", "translation alias"})
     lines = re.split(r"(\r\n?|\n)", localized)
-    for original, target in zip(source_headings, target_headings):
+    for original, target in zip(source_headings, matched):
         if original.alias_offset is None or target.alias_offset is None:
             continue
         anchors = [original.anchor]
@@ -1753,6 +1754,34 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False):
                 used.add(anchor)
         lines[line_index] = line[:index] + "".join(aliases) + line[index:]
     return "".join(lines)
+
+
+def preserve_legacy_heading_anchors(source, previous, localized):
+    """Carry bookmarks when an older chapter's usable layout can be verified."""
+    if legacy_heading_layout_matches(source, previous):
+        return preserve_source_heading_anchors(previous, localized, carry_aliases=True)
+
+    source_headings = list(chapter_headings(source))
+    localized_headings = list(chapter_headings(localized))
+    if (not source_headings or source_headings[-1].anchor != "references"
+            or [heading.level for heading in source_headings] != [heading.level for heading in localized_headings]):
+        return localized
+
+    source_end = markdown_line_offsets(source)[source_headings[-1].line]
+    localized_lines = markdown_line_offsets(localized)
+    footer = localized_headings[-1]
+    localized_end = localized_lines[footer.line]
+    footer_heading = localized[localized_end:localized_lines[footer.line + 1]]
+    if footer.anchor != "references" and "references" not in HEADING_ALIAS.findall(footer_heading):
+        return localized
+
+    # Some old translations have the original body but predate the references
+    # section and numbered citations. Compare the body without those additions.
+    source_body = re.sub(r"<sup>(?:\[\[\d+\]\]\(#references\))+</sup>", "", source[:source_end])
+    if not legacy_heading_layout_matches(source_body, previous):
+        return localized
+
+    return preserve_source_heading_anchors(previous, localized, carry_aliases=True, trailing_footer=True)
 
 
 def chapter_title(text):
