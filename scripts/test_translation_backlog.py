@@ -95,6 +95,29 @@ class TranslationBacklogTests(unittest.TestCase):
                 backlog.main()
             self.assertEqual(self.git("rev-parse", "HEAD"), built)
 
+    def test_automatic_push_plans_and_verifies_only_its_changed_chapters(self):
+        before = self.git("rev-parse", "HEAD")
+        (self.root / "src" / "old.md").write_text("English v3\n")
+        self.git("add", "src")
+        self.git("commit", "-m", "automatic push")
+        after = self.git("rev-parse", "HEAD")
+        (self.root / "src" / "later.md").write_text("A later push\n")
+        self.git("add", "src")
+        self.git("commit", "-m", "later push")
+
+        extras = self.root / "reference-repairs.txt"
+        extras.write_text("src/new.md\n")
+        output = self.root / "pending.txt"
+        scope = ["--language", "af", "--push-range", before, after]
+        with patch.object(sys, "argv", ["backlog", "plan", *scope, "--extras", str(extras), "--output", str(output)]):
+            backlog.main()
+        self.assertEqual(output.read_text(), "src/old.md\n")
+        with patch.object(sys, "argv", ["backlog", "verify", *scope]):
+            with self.assertRaisesRegex(SystemExit, r"1 pages still pending; first: \['src/old.md'\]"):
+                backlog.main()
+        self.assertIn("src/new.md", backlog.pending("af", "master", set()))
+        self.assertIn("src/later.md", backlog.pending("af", "master", set()))
+
     def test_cyrillic_prose_locations_exclude_known_names_code_and_quotes(self):
         source = "The project is named библиотека. Read the library guide before starting.\n"
         chinese = (
