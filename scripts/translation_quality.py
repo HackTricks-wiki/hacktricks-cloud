@@ -621,6 +621,8 @@ NESTED_BLOCK_TYPES = frozenset({
 })
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
+VISIBLE_BOLD_DELIMITERS = "introduced visible Markdown bold markers"
+CHANGED_NESTED_MARKDOWN = "changed Markdown lists, block quotes, tables, or thematic breaks"
 CHANGED_INLINE_CODE = "changed inline or indented code"
 CHANGED_INLINE_FORMATTING = "changed Markdown emphasis, strikethrough, or hard line breaks"
 MOVED_RENDERED_FENCES = "moved rendered Markdown code fences"
@@ -1235,7 +1237,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if original.heading_levels != localized.heading_levels:
         problems.append("changed Markdown heading order or nesting")
     if original.nested_blocks != localized.nested_blocks:
-        problems.append("changed Markdown lists, block quotes, tables, or thematic breaks")
+        problems.append(CHANGED_NESTED_MARKDOWN)
     if original.callouts != localized.callouts:
         problems.append("changed Markdown callout types or positions")
     if original.tab_positions != localized.tab_positions:
@@ -1275,7 +1277,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if inline_formatting_mismatches(original, localized):
         problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
-        problems.append("introduced visible Markdown bold markers")
+        problems.append(VISIBLE_BOLD_DELIMITERS)
     missing_labels = {key[2] for key, labels in original.reader_labels.items()
                       if key[2] not in {"link_label", "table_header", "table_permission"}
                       and len(localized.reader_labels.get(key, ())) < len(labels)}
@@ -1728,8 +1730,7 @@ def legacy_heading_layout_matches(source, previous):
     problems = markdown_problems(source, previous, allow_source_aliases=True)
     # Old inline styling can be damaged without changing heading placement.
     drift = set(problems) - {CHANGED_RENDERED_FENCES, CHANGED_INLINE_FORMATTING}
-    if drift - {"changed Markdown lists, block quotes, tables, or thematic breaks",
-                CHANGED_INLINE_CODE}:
+    if drift - {CHANGED_NESTED_MARKDOWN, CHANGED_INLINE_CODE, VISIBLE_BOLD_DELIMITERS}:
         return False
 
     original = markdown_inventory(source)

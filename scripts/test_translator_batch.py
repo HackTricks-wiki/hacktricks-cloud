@@ -1601,7 +1601,16 @@ class TranslationBatchTests(unittest.TestCase):
         moved = localized.replace("\n```text", "\n## Table des matières\n\n```text")
         self.assertIsNone(translator.restore_chapter_fences(original + "\n## Index\n", moved, "fr"))
 
-    def test_staging_fence_repairs_requires_a_current_source_checkpoint(self):
+    def test_list_indentation_repair_changes_only_leading_spaces(self):
+        source = "# Guide\n\n- Books\n  - Fiction\n  - Nonfiction\n- Periodicals\n"
+        previous = "# Guide de lecture\n\n- Livres\n- Romans\n- Essais\n- Revues\n"
+        expected = "# Guide de lecture\n\n- Livres\n  - Romans\n  - Essais\n- Revues\n"
+        self.assertEqual(translator.restore_chapter_list_indentation(source, previous, "fr"), expected)
+        self.assertIsNone(translator.restore_chapter_list_indentation(source, previous.replace("- Essais\n", ""), "fr"))
+        different_marker = previous.replace("- Romans\n", "* Romans\n")
+        self.assertIsNone(translator.restore_chapter_list_indentation(source, different_marker, "fr"))
+
+    def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}
         source_files = {current: "source-current", advanced: "source-advanced"}
@@ -1612,7 +1621,7 @@ class TranslationBatchTests(unittest.TestCase):
             ) as read, patch.object(Path, "read_bytes", return_value=b"current source"), patch.object(
                 translator, "restore_chapter_fences", return_value="repaired prose",
             ) as restore:
-                pending = translator.stage_fence_repairs(
+                pending = translator.stage_markup_repairs(
                     [current, advanced], dest, source_files, checkpoint, None, "fr",
                 )
             self.assertEqual(pending, [advanced])
@@ -1647,6 +1656,10 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn('id="apertura"', updated)
         self.assertIn('id="devolución"', updated)
         self.assertEqual(markdown_problems(source, updated, allow_source_aliases=True), [])
+
+        broken_bold = previous.replace("Abra ", "Abra **")
+        self.assertIn(translator.VISIBLE_BOLD_DELIMITERS, markdown_problems(source, broken_bold))
+        self.assertEqual(preserve_legacy_heading_anchors(source, broken_bold, localized), updated)
 
         swapped = previous.replace("first block", "placeholder").replace("second block", "first block")
         swapped = swapped.replace("placeholder", "second block")
