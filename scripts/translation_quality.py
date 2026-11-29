@@ -647,9 +647,9 @@ READER_ACTION_LINKS = frozenset({
     "back to top", "click here", "continue reading", "learn more", "read more", "view on github",
 })
 READER_TABLE_HEADERS = frozenset({
-    "audit log method", "billing information", "cloudtrail event", "default behavior",
+    "audit log method", "audit service method", "billing information", "cloudtrail event", "default behavior",
     "default state", "default visibility", "event source", "event type", "expected result",
-    "failure means", "log type", "main use", "shared resources", "team settings", "why it matters",
+    "failure means", "log type", "logged by default", "main use", "shared resources", "team settings", "why it matters",
 })
 READER_TABLE_PERMISSIONS = frozenset({
     "full access", "full access except delete", "limited read only", "no access", "read only",

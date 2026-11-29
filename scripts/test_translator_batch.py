@@ -680,6 +680,19 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "hi"), {})
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_audit_table_reports_untranslated_logging_headers(self):
+        source = (
+            "| Action | Audit service/method | Logged by default? | `Log type` |\n"
+            "| --- | --- | --- | --- |\n"
+            "| Open guide | Library | Yes | `library.read` |\n"
+        )
+        mixed = source.replace("Open guide", "Ouvrir le guide").replace("Library", "Bibliothèque").replace("Yes", "Oui")
+        localized = (mixed.replace("Audit service/method", "Service ou méthode d’audit")
+                     .replace("Logged by default?", "Journalisé par défaut ?"))
+        self.assertEqual(copied_reader_labels(source, mixed, "fr"), {"table_headers": 2})
+        self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_short_english_table_permissions_are_detected_without_flagging_literals(self):
         source = (
             "| Role | Permissions | Example value |\n"
