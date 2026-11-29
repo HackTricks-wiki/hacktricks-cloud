@@ -178,7 +178,9 @@ jobs:
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          python3 scripts/publish_airflow_rbac_once.py
+          python3 -m venv "$RUNNER_TEMP/airflow-sdk"
+          "$RUNNER_TEMP/airflow-sdk/bin/python" -m pip install --disable-pip-version-check 'boto3==1.40.45'
+          "$RUNNER_TEMP/airflow-sdk/bin/python" scripts/publish_airflow_rbac_once.py
       - name: Publish only the localized error pages
         if: ${{ inputs.error_pages_only }}
         shell: bash

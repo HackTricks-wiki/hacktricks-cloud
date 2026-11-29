@@ -10,6 +10,9 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
+import boto3
+from botocore.exceptions import ClientError
+
 PATH = "pentesting-ci-cd/apache-airflow-security/airflow-rbac"
 BUCKET = "hacktricks-cloud"
 MAIN = re.compile(r"<main>(?P<body>.*?)</main>", re.S)
@@ -115,11 +118,11 @@ def prepare_chapter(root, language, spec):
     return key, output, meta["ETag"]
 
 
-def publish(root, item):
+def publish(root, item, s3):
     key, file, etag = item
     if file is not None:
-        aws("s3api", "put-object", "--bucket", BUCKET, "--key", key, "--body", str(file),
-            "--content-type", "text/html", "--server-side-encryption", "AES256", "--if-match", etag)
+        s3.put_object(Bucket=BUCKET, Key=key, Body=file.read_bytes(), ContentType="text/html",
+                      ServerSideEncryption="AES256", IfMatch=etag)
         check = root / file.name.replace(".reviewed.", ".published.")
         aws("s3api", "get-object", "--bucket", BUCKET, "--key", key, str(check))
         if check.read_bytes() != file.read_bytes():
@@ -151,10 +154,11 @@ def main():
             staged = list(pool.map(lambda language: prepare_chapter(root, language, REVISIONS[language]), REVISIONS))
         published = []
         errors = []
+        s3 = boto3.client("s3")
         for item in staged:
             try:
-                published.append(publish(root, item))
-            except (RuntimeError, subprocess.CalledProcessError) as error:
+                published.append(publish(root, item, s3))
+            except (ClientError, RuntimeError, subprocess.CalledProcessError) as error:
                 errors.append(str(error))
         if published:
             result = aws("cloudfront", "create-invalidation", "--distribution-id", distribution, "--paths", *published)
