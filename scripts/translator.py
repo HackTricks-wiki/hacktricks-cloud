@@ -739,14 +739,8 @@ def protected_code_blocks(text):
     return [text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)]
 
 
-def translate_file(language, file_path, file_dest_path, model, client, branch=None):
-    with open(file_path, 'r', encoding='utf-8', newline='') as f:
-        content = f.read()
-    
-    content_chunks = split_text(content, model)
-
+def translate_page_chunks(language, file_path, content_chunks, model, client, branch):
     translated_content = ''
-    start_time = time.time()
     for chunk in content_chunks:
         # Don't translate code blocks
         if not chunk.strip() or fenced_code_spans(chunk, include_unfenced=True) == [(0, len(chunk))]:
@@ -774,17 +768,17 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             else:
                 raise RuntimeError(f"Page {file_path} returned untranslated or wrong-language text")
             translated_content += leading + prose.strip() + trailing
-    
-    elapsed_time = time.time() - start_time
+    return translated_content
 
-    # Chunk-level checks cannot detect a citation/heading added across chunk
-    # boundaries. Never write or checkpoint a structurally broken page.
+
+def check_page_structure(content, translated_content, branch):
+    # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
     if not protected_markup_is_intact(content, translated_content):
-        raise RuntimeError(f"Page {file_path} changed protected markup")
+        return translated_content, ["changed protected markup"]
     protected_code = protected_code_blocks(content)
     if protected_code != protected_code_blocks(translated_content):
-        raise RuntimeError(f"Page {file_path} changed fenced code blocks, indented code, or HTML code blocks")
+        return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
     problems = markdown_problems(content, translated_content)
     if branch in {"ja", "ko", "zh"} and "introduced visible Markdown bold markers" in problems:
         repaired = repair_cjk_bold_boundaries(translated_content)
@@ -796,7 +790,23 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         ):
             translated_content = repaired
             problems = []
-    if problems:
+    return translated_content, problems
+
+
+def translate_file(language, file_path, file_dest_path, model, client, branch=None):
+    with open(file_path, 'r', encoding='utf-8', newline='') as f:
+        content = f.read()
+
+    content_chunks = split_text(content, model)
+    start_time = time.time()
+    for attempt in range(2):
+        translated_content = translate_page_chunks(language, file_path, content_chunks, model, client, branch)
+        translated_content, problems = check_page_structure(content, translated_content, branch)
+        if not problems:
+            break
+        if attempt == 0:
+            print(f"Retrying {file_path} after Markdown validation failed: {', '.join(problems)}")
+    else:
         raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
     # Reference definitions become reader-visible tooltips only once their uses
     # and definitions are parsed together in the assembled page.
@@ -810,7 +820,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     with open(file_dest_path, 'w', encoding='utf-8', newline='') as f:
         f.write(preserve_source_heading_anchors(content, translated_content))
     
-    print(f"Page {file_path} translated in {file_dest_path} in {elapsed_time:.2f} seconds")
+    print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
 
 
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None):

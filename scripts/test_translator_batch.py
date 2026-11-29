@@ -1445,10 +1445,28 @@ class TranslationBatchTests(unittest.TestCase):
             with open(source, "w") as f:
                 f.write("# Title\n\nPlain text.\n")
             with patch.object(translator, "split_text", return_value=["# Title", "Plain text."]):
-                with patch.object(translator, "translate_text", side_effect=["# Title", "Texte.<sup>[[1]](#references)</sup>"]):
+                with patch.object(translator, "translate_text",
+                                  side_effect=["# Titre", "Texte.<sup>[[1]](#references)</sup>"] * 2) as translate:
                     with self.assertRaisesRegex(RuntimeError, "changed protected markup"):
                         translator.translate_file("French", source, target, "gpt-4o", None)
+                self.assertEqual(translate.call_count, 4)
             self.assertFalse(__import__("os").path.exists(target))
+
+    def test_page_retries_a_changed_markdown_destination_before_writing(self):
+        source_text = "Read [the guide](guide.md) before the visit.\n"
+        accepted = "Lisez [le guide](guide.md) avant la visite.\n"
+        rejected = accepted.replace("(guide.md)", "(other.md)")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "localized.md"
+            source.write_text(source_text, encoding="utf-8")
+            target.write_text("Existing translation\n", encoding="utf-8")
+            with patch.object(translator, "split_text", return_value=[source_text]), patch.object(
+                translator, "translate_text", side_effect=[rejected, accepted],
+            ) as translate:
+                translator.translate_file("French", source, target, "gpt-4o", None, "fr")
+            self.assertEqual(translate.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), accepted)
 
 
 if __name__ == "__main__":
