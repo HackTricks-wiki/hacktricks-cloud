@@ -1257,6 +1257,35 @@ def chapter_headings(text):
         yield ChapterHeading(line, token.tag, anchor, prefix.end() if prefix is not None else None)
 
 
+def localize_reference_heading(text, label):
+    """Translate the visible bibliography label and retain the citation bookmark."""
+    if not label or label == "References" or "## References" not in text:
+        return text
+    lines = re.split(r"(\r\n?|\n)", text)
+    original = list(chapter_headings(text))
+    selected = [
+        index for index, heading in enumerate(original)
+        if heading.anchor == "references" and heading.level == "h2" and heading.alias_offset is not None
+        and re.fullmatch(r"## References[ \t]*", lines[heading.line * 2])
+    ]
+    if len(selected) != 1:
+        return text
+    targets = markdown_inventory(text).targets
+    if any(key[1] in {"id", "name", "translation alias"} and key[-1] == "references" for key in targets):
+        return text
+    index = selected[0]
+    line_number = original[index].line * 2
+    lines[line_number] = lines[line_number].replace(
+        "## References", f'## <span class="{SOURCE_ANCHOR_CLASS}" id="references"></span>{label}', 1,
+    )
+    updated = "".join(lines)
+    headings = list(chapter_headings(updated))
+    if (headings[:index] != original[:index] or headings[index + 1:] != original[index + 1:]
+            or len(headings) != len(original) or any(heading.anchor == "references" for heading in headings)):
+        return text
+    return updated
+
+
 def preserve_source_heading_anchors(source, localized):
     """Keep source bookmarks when translation changes an mdBook section ID."""
     source_headings = list(chapter_headings(source))

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
-    missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
+    localize_reference_heading, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
 )
 
 
@@ -1130,7 +1130,23 @@ class TranslationBatchTests(unittest.TestCase):
                 translator, "translate_text", return_value=without_separator
             ):
                 translator.translate_file("French", source, target, "gpt-4o", None, "fr")
-            self.assertEqual(target.read_text(encoding="utf-8"), french)
+            self.assertEqual(target.read_text(encoding="utf-8"), localize_reference_heading(french, "Références"))
+
+    def test_reference_heading_keeps_the_citation_anchor_and_ignores_code(self):
+        code = "```markdown\r\n## References\r\n```\r\n"
+        references = "## References\r\n\r\n- [1] [Library](https://example.org/library)\r\n"
+        opening = "A guide.<sup>[[1]](#references)</sup>\r\n\r\n"
+        original = opening + code + "\r\n" + references
+        expected = opening + code + "\r\n" + references.replace(
+            "## References", '## <span class="translation-source-anchor" id="references"></span>Referências',
+        )
+        transformed = localize_reference_heading(original, "Referências")
+        self.assertEqual(transformed, expected)
+        self.assertEqual(markdown_problems(original, transformed, allow_source_aliases=True), [])
+        self.assertEqual(localize_reference_heading(transformed, "Referências"), transformed)
+        self.assertEqual(localize_reference_heading(code, "Referências"), code)
+        conflict = original + "\r\n## Referências\r\n"
+        self.assertEqual(localize_reference_heading(conflict, "Referências"), conflict)
 
     def test_page_retries_copied_prose_before_writing_output(self):
         english = "This is the original text and it should be translated before publication.\n"
@@ -1164,7 +1180,7 @@ class TranslationBatchTests(unittest.TestCase):
             ) as translate:
                 translator.translate_file("French", source, target, "gpt-4o", None, "fr")
             self.assertEqual(translate.call_count, 2)
-            self.assertEqual(target.read_text(encoding="utf-8"), localized)
+            self.assertEqual(target.read_text(encoding="utf-8"), localize_reference_heading(localized, "Références"))
 
     def test_linked_sponsor_headings_keep_brands_but_translate_descriptions(self):
         source = (

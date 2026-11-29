@@ -16,12 +16,13 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
     SUMMARY_PATH, checkpoint_for_update, markdown_blobs, normalize_reference_footer, record_translations,
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    MARKDOWN, markdown_line_offsets,
+    MARKDOWN, localize_reference_heading, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments, fenced_code_blocks, fenced_code_spans, markdown_problems, preserve_source_heading_anchors, repair_cjk_bold_boundaries, summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
 )
@@ -817,8 +818,10 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
+    translated_content = preserve_source_heading_anchors(content, translated_content)
+    translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
     with open(file_dest_path, 'w', encoding='utf-8', newline='') as f:
-        f.write(preserve_source_heading_anchors(content, translated_content))
+        f.write(translated_content)
     
     print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
 
