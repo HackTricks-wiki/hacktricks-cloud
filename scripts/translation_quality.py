@@ -627,6 +627,9 @@ READER_TABLE_HEADERS = frozenset({
     "default state", "default visibility", "event source", "event type", "expected result",
     "failure means", "log type", "main use", "shared resources", "team settings", "why it matters",
 })
+READER_TABLE_PERMISSIONS = frozenset({
+    "full access", "full access except delete", "limited read only", "no access", "read only",
+})
 EXAMPLE_DISCLOSURE_PREFIX = re.compile(r"^examples?\s*[:：–—-]", re.I)
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
@@ -934,13 +937,16 @@ def markdown_inventory(text):
         elif token.type in TABLE_CELL_TYPES:
             children = tokens[index + 1].children or ()
             table_cells[-1][-1].append(visible_inline_content(children))
-            if token.type == "th_open" and not any(
+            if not any(
                 child.type in {"code_inline", "image", "html_inline"} for child in children
             ):
                 label = "".join(child.content for child in children if child.type == "text").strip()
-                if label:
+                if token.type == "th_open" and label:
                     location = (len(table_cells), len(table_cells[-1][-1]))
                     reader_labels[("Markdown table", location, "table_header")].append(label)
+                elif " ".join(label.casefold().replace("-", " ").split()) in READER_TABLE_PERMISSIONS:
+                    location = (len(table_cells), len(table_cells[-1]), len(table_cells[-1][-1]))
+                    reader_labels[("Markdown table", location, "table_permission")].append(label)
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -1158,7 +1164,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed Markdown emphasis, strikethrough, or hard line breaks")
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append("introduced visible Markdown bold markers")
-    missing_labels = {key[2] for key, labels in original.reader_labels.items() if key[2] not in {"link_label", "table_header"}
+    missing_labels = {key[2] for key, labels in original.reader_labels.items()
+                      if key[2] not in {"link_label", "table_header", "table_permission"}
                       and len(localized.reader_labels.get(key, ())) < len(labels)}
     if missing_labels - HTML_TEXT_LABEL_TAGS:
         problems.append("missing image alternative text, tooltip, or accessible label")
@@ -1260,6 +1267,9 @@ def copied_reader_labels(source, localized, language):
         if language == "de" and attribute == "link_label" and destination in WELCOME_LINK_LABELS:
             localized_labels = [label for label in localized_labels if not GERMAN_REPOSITORY_LABEL.fullmatch(label)]
         for phrase, count in (words(labels, attribute) & words(localized_labels, attribute)).items():
+            if attribute == "table_permission":
+                counts["table_permissions"] += count
+                continue
             if attribute == "table_header":
                 if " ".join(phrase) in READER_TABLE_HEADERS:
                     counts["table_headers"] += count

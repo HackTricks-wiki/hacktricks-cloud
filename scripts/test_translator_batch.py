@@ -633,6 +633,20 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "hi"), {})
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_short_english_table_permissions_are_detected_without_flagging_literals(self):
+        source = (
+            "| Role | Permissions | Example value |\n"
+            "| --- | --- | --- |\n"
+            "| Owner | Full access | `No access` |\n"
+            "| Viewer | **Read only** | `Full access` |\n"
+        )
+        mixed = source.replace("Role | Permissions | Example value", "Rôle | Autorisations | Valeur d’exemple")
+        mixed = mixed.replace("**Read only**", "**Read-only**")
+        self.assertEqual(copied_reader_labels(source, mixed, "fr"), {"table_permissions": 2})
+        localized = mixed.replace(" | Full access |", " | Accès complet |").replace("**Read-only**", "**Lecture seule**")
+        self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_markdown_allows_inline_code_to_follow_translated_word_order(self):
         source = "Use `small` instead of `large` for the [preview](preview.md).\n"
         localized = "À la place de `large`, utilisez `small` pour l’[aperçu](preview.md).\n"
