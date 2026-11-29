@@ -1143,7 +1143,7 @@ def restore_chapter_fences(source, localized, language):
 
 
 def restore_chapter_list_indentation(source, localized, language):
-    """Restore flattened bullet lists without changing reader text or code."""
+    """Restore flattened lists without changing their markers, reader text, or code."""
     if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_NESTED_MARKDOWN]:
         return None
 
@@ -1157,6 +1157,7 @@ def restore_chapter_list_indentation(source, localized, language):
         return None
     source_lines = source.splitlines(keepends=True)
     localized_lines = localized.splitlines(keepends=True)
+    list_marker = re.compile(r"^( *)([-+*]|[0-9]{1,9}[.)]) +")
     for (parent, container, old), (other_parent, other_container, new) in zip(source_blocks, localized_blocks):
         if parent != other_parent:
             return None
@@ -1168,8 +1169,8 @@ def restore_chapter_list_indentation(source, localized, language):
             return None
         original_line = source_lines[old.map[0]]
         position = new.map[0]
-        before = re.match(r"^( *)([-+*])[ ]+", original_line)
-        after = re.match(r"^( *)([-+*])[ ]+", localized_lines[position])
+        before = list_marker.match(original_line)
+        after = list_marker.match(localized_lines[position])
         if not before or not after or before[2] != after[2] or len(before[1]) <= len(after[1]):
             return None
         localized_lines[position] = before[1] + localized_lines[position][len(after[1]):]

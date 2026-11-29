@@ -1610,6 +1610,16 @@ class TranslationBatchTests(unittest.TestCase):
         different_marker = previous.replace("- Romans\n", "* Romans\n")
         self.assertIsNone(translator.restore_chapter_list_indentation(source, different_marker, "fr"))
 
+    def test_list_indentation_repair_preserves_ordered_markers(self):
+        source = "# Guide\n\n1. Books\n   1. Fiction\n   2. Nonfiction\n2. Periodicals\n"
+        previous = "# Guide de lecture\n\n1. Livres\n1. Romans\n2. Essais\n2. Revues\n"
+        expected = "# Guide de lecture\n\n1. Livres\n   1. Romans\n   2. Essais\n2. Revues\n"
+        self.assertEqual(translator.restore_chapter_list_indentation(source, previous, "fr"), expected)
+        for marker in ("3.", "1)"):
+            with self.subTest(marker=marker):
+                changed = previous.replace("1. Romans", f"{marker} Romans")
+                self.assertIsNone(translator.restore_chapter_list_indentation(source, changed, "fr"))
+
     def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}
