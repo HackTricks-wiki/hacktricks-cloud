@@ -11,13 +11,13 @@ class CodeBlockPreservationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             origin = os.path.join(directory, 'source.md')
             target = os.path.join(directory, 'translated.md')
-            with open(origin, 'w') as stream:
+            with open(origin, 'w', encoding='utf-8', newline='') as stream:
                 stream.write(source)
             with patch.object(translator, 'reportTokens', side_effect=lambda text, _model: len(text)):
                 with patch.object(translator, 'translate_text', side_effect=translate_prose or
                                   (lambda _language, text, *_args, **_kwargs: text.replace('English prose', 'French prose'))):
                     translator.translate_file('French', origin, target, 'test-model', None)
-            with open(target) as stream:
+            with open(target, encoding='utf-8', newline='') as stream:
                 return stream.read()
 
     def test_preserves_python_indentation_and_blank_lines(self):
@@ -51,6 +51,21 @@ class CodeBlockPreservationTests(unittest.TestCase):
             with patch.object(translator, 'reportTokens', side_effect=lambda text, _model: len(text)):
                 chunks = translator.split_text(code, 'test-model')
         self.assertEqual(chunks, [code])
+
+    def test_code_keeps_original_line_endings_and_is_never_sent_to_translation(self):
+        fence = '```text\r\nlibrary sample\r\n```\r\n'
+        indented = '    Indented library sample\r\n    ~~~text\r\n    A literal fence'
+        source = 'English prose\r\n\r\n' + fence + '\r\nEnglish prose\n\n' + indented
+        captured = []
+
+        def prose(_language, text, *_args, **_kwargs):
+            captured.append(text)
+            return text.replace('English prose', 'French prose').strip()
+
+        localized = self.translate(source, prose)
+        self.assertEqual(localized, source.replace('English prose', 'French prose'))
+        self.assertEqual(translator.protected_code_blocks(localized), [fence, indented])
+        self.assertFalse(any('library sample' in text for text in captured))
 
     def test_stripped_model_output_preserves_html_code_separators(self):
         source = ('# English prose\n\n<details>\n\n<summary>English prose</summary>\n\n'

@@ -597,7 +597,7 @@ def split_text(text, model):
 
     chunks = []
     cursor = 0
-    for start, end in fenced_code_spans(text):
+    for start, end in fenced_code_spans(text, include_indented=True):
         chunks.extend(prose_chunks(text[cursor:start]))
         chunks.append(text[start:end])
         cursor = end
@@ -707,8 +707,12 @@ def translate_summary(
     return result
 
 
+def protected_code_blocks(text):
+    return [text[start:end] for start, end in fenced_code_spans(text, include_indented=True)]
+
+
 def translate_file(language, file_path, file_dest_path, model, client, branch=None):
-    with open(file_path, 'r', encoding='utf-8') as f:
+    with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
     
     content_chunks = split_text(content, model)
@@ -717,10 +721,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     start_time = time.time()
     for chunk in content_chunks:
         # Don't translate code blocks
-        if not chunk.strip() or fenced_code_spans(chunk) == [(0, len(chunk))]:
+        if not chunk.strip() or fenced_code_spans(chunk, include_indented=True) == [(0, len(chunk))]:
             translated_content += chunk
-            if chunk and not chunk.endswith('\n'):
-                translated_content += '\n'
         else:
             # Model responses are stripped. Preserve the source separators so
             # fences following HTML summaries still start a Markdown block.
@@ -747,8 +749,9 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     translated_content = normalize_reference_footer(content, translated_content)
     if not protected_markup_is_intact(content, translated_content):
         raise RuntimeError(f"Page {file_path} changed protected markup")
-    if fenced_code_blocks(content) != fenced_code_blocks(translated_content):
-        raise RuntimeError(f"Page {file_path} changed fenced code blocks")
+    protected_code = protected_code_blocks(content)
+    if protected_code != protected_code_blocks(translated_content):
+        raise RuntimeError(f"Page {file_path} changed fenced code blocks or indented code")
     problems = markdown_problems(content, translated_content)
     if branch in {"ja", "ko", "zh"} and "introduced visible Markdown bold markers" in problems:
         repaired = repair_cjk_bold_boundaries(translated_content)
@@ -756,7 +759,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             repaired != translated_content
             and not markdown_problems(content, repaired)
             and protected_markup_is_intact(content, repaired)
-            and fenced_code_blocks(content) == fenced_code_blocks(repaired)
+            and protected_code == protected_code_blocks(repaired)
         ):
             translated_content = repaired
             problems = []
@@ -771,7 +774,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
-    with open(file_dest_path, 'w', encoding='utf-8') as f:
+    with open(file_dest_path, 'w', encoding='utf-8', newline='') as f:
         f.write(preserve_source_heading_anchors(content, translated_content))
     
     print(f"Page {file_path} translated in {file_dest_path} in {elapsed_time:.2f} seconds")

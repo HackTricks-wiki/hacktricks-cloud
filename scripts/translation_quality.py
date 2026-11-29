@@ -22,15 +22,15 @@ def markdown_line_offsets(text):
     return offsets
 
 
-def fenced_code_spans(text, *, tokens=None):
-    """Locate code fences, including ones that open on a list marker."""
-    if "```" not in text and "~~~" not in text:
+def fenced_code_spans(text, *, tokens=None, include_indented=False):
+    """Locate code fences and optionally include indented code blocks."""
+    if not include_indented and "```" not in text and "~~~" not in text:
         return []
     offsets = markdown_line_offsets(text)
     if tokens is None:
         tokens = MARKDOWN.parse(text)
-    native = [(offsets[token.map[0]], offsets[token.map[1]])
-              for token in tokens if token.type == "fence"]
+    native = [(offsets[token.map[0]], offsets[token.map[1]]) for token in tokens
+              if token.type == "fence" or (include_indented and token.type == "code_block")]
     spans = []
     cursor = 0
     for start, end in [*native, (len(text), len(text))]:
