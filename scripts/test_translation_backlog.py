@@ -45,6 +45,17 @@ class TranslationBacklogTests(unittest.TestCase):
         self.initial_ref.start()
         self.addCleanup(self.initial_ref.stop)
 
+    def test_rendered_code_requires_each_expected_inline_literal(self):
+        source = "Review `a&b` on the first page and `a&b` on the next page."
+        rendered = (
+            "<p>Review <code>a&amp;b</code> on the first page and "
+            "<code>a&amp;b</code> on the next page.</p>"
+        )
+        backlog.check_rendered_code(source, rendered)
+        missing = rendered.replace("<code>a&amp;b</code>", "a&amp;b", 1)
+        with self.assertRaisesRegex(ValueError, "1 inline code spans are missing or changed"):
+            backlog.check_rendered_code(source, missing + "<pre><code>a&amp;b</code></pre>")
+
     def test_changed_and_added_pages_resume_from_recorded_blobs(self):
         self.assertEqual(
             backlog.pending("af", "master", set()),
