@@ -1010,6 +1010,17 @@ class TranslationBatchTests(unittest.TestCase):
         chinese = "**容器网络接口（CNI）**定义插件的行为。\n"
         self.assertEqual(repair_cjk_bold_boundaries(chinese), "**容器网络接口（CNI）** 定义插件的行为。\n")
 
+    def test_page_repair_restores_italic_ui_labels_next_to_cjk_text(self):
+        source = "Choose _File → Open_ or _Browse_ again and inspect `draft_name`.\n"
+        localized = "_File → Open_을 선택하거나 _Browse_를 다시 선택한 다음 `draft_name`을 확인합니다.\n"
+        expected = "_File → Open_ 을 선택하거나 _Browse_ 를 다시 선택한 다음 `draft_name`을 확인합니다.\n"
+        self.assertEqual(translator.check_page_structure(source, localized, "ko"), (expected, []))
+        self.assertEqual(translator.check_page_structure(source, expected, "ko"), (expected, []))
+        with_an_extra_label = localized.replace("다시", "_Other_를")
+        unchanged, problems = translator.check_page_structure(source, with_an_extra_label, "ko")
+        self.assertEqual(unchanged, with_an_extra_label)
+        self.assertIn("changed Markdown emphasis, strikethrough, or hard line breaks", problems)
+
     def test_cjk_bold_repair_keeps_the_slash_in_prefixed_labels(self):
         source = "Choose the **/Help** option and continue.\n"
         for before, expected in (

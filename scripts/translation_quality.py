@@ -777,6 +777,28 @@ def repair_cjk_bold_boundaries(text):
     return repaired
 
 
+ITALIC_LABEL = re.compile(r"(?<![\w\\])_[A-Za-z][A-Za-z0-9 .()/→-]*_(?!_)")
+
+
+def repair_cjk_italic_boundaries(text):
+    """Restore an italic UI label when the following CJK text obscures its closing delimiter."""
+    offsets = markdown_line_offsets(text)
+    insertions = set()
+    for token in parsed_markdown(text).tokens:
+        if token.type != "inline" or not token.map:
+            continue
+        start, end = (offsets[line] for line in token.map)
+        raw = text[start:end]
+        visible = {match[0] for child in token.children or () if child.type == "text"
+                   for match in ITALIC_LABEL.finditer(child.content)}
+        for match in ITALIC_LABEL.finditer(raw):
+            if match[0] in visible and raw.count(match[0]) == 1 and CJK_TEXT.match(raw, match.end()):
+                insertions.add(start + match.end())
+    for position in sorted(insertions, reverse=True):
+        text = text[:position] + " " + text[position:]
+    return text
+
+
 class RenderedFence(NamedTuple):
     payload: tuple[str, str]
     section: int
