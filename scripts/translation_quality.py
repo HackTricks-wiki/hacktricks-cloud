@@ -546,6 +546,7 @@ LOCALIZED_HEADING_LABELS = frozenset({
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
     "classification head", "code example", "code representation", "entry length", "key components",
     "key concepts", "mathematical definition", "parameters to tune",
+    "generate text functions", "loss functions", "pre train example", "text evaluation", "text generation", "training functions",
     "naxusai autonomous offensive security", "modern security ai application security training platform",
     "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })

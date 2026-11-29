@@ -188,13 +188,9 @@ def markdown_blobs(ref: str) -> dict[str, str]:
 
 
 def read_checkpoint(branch):
-    try:
-        state_json = subprocess.check_output(
-            ["git", "show", f"{branch}:{STATE_PATH}"], stderr=subprocess.DEVNULL
-        )
-        state = json.loads(state_json.decode("utf-8"))
-    except subprocess.CalledProcessError:
+    if not git("ls-tree", branch, "--", str(STATE_PATH)):
         return None
+    state = json.loads(git("show", f"{branch}:{STATE_PATH}").decode("utf-8"))
     if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("sources"), dict):
         raise ValueError(f"Invalid translation state on {branch}")
     return state

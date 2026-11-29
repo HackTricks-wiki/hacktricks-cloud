@@ -527,6 +527,11 @@ class TranslationBacklogTests(unittest.TestCase):
                                backlog.english_history("master"), detailed=True)
         self.assertIn("src/old.md", result["checkpoint_unverified"])
 
+    def test_unavailable_revision_is_not_a_legacy_checkpoint(self):
+        self.assertIsNone(backlog.read_checkpoint("af"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            backlog.checkpoint_for_update("refs/remotes/origin/not-fetched")
+
     def test_reuse_navigation_requires_the_current_exact_chapter_title(self):
         page = self.root / "src/old.md"
         page.write_text("# Read the guide\n")
