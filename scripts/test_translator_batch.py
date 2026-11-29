@@ -122,16 +122,20 @@ class TranslationBatchTests(unittest.TestCase):
                 "--file-paths", "src/guide.md,src/SUMMARY.md",
             ]
 
-            def run(result):
+            def run(result, files="src/guide.md,src/SUMMARY.md"):
                 def complete(**kwargs):
                     text = kwargs["messages"][-1]["content"]
-                    output = result if text == source else "# 1. Bienvenue !\n# 2. Guide de lecture"
+                    if text == source:
+                        output = result
+                    else:
+                        self.assertIn("src/SUMMARY.md", files)
+                        output = "# 1. Bienvenue !\n# 2. Guide de lecture"
                     return SimpleNamespace(choices=[
                         SimpleNamespace(message=SimpleNamespace(content=output), finish_reason="stop")
                     ])
 
                 client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
-                with patch("openai.OpenAI", return_value=client), patch.object(sys, "argv", args):
+                with patch("openai.OpenAI", return_value=client), patch.object(sys, "argv", [*args[:-1], files]):
                     runpy.run_path(cli, run_name="__main__")
 
             previous = Path.cwd()
@@ -176,6 +180,12 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertEqual(set(git("diff-tree", "-r", "--no-commit-id", "--name-only", "fr").splitlines()), {
                     "src/guide.md", "src/SUMMARY.md", ".translation-source-blobs.json",
                 })
+                published_summary = git("rev-parse", "origin/fr:src/SUMMARY.md")
+                self.assertNotEqual(published_summary, git("rev-parse", f"{revision}:src/SUMMARY.md"))
+                git("checkout", "--detach", revision)
+                run(localized.replace("Consultez", "Parcourez"), files="src/guide.md")
+                self.assertIn("Parcourez", git("show", "origin/fr:src/guide.md"))
+                self.assertEqual(git("rev-parse", "origin/fr:src/SUMMARY.md"), published_summary)
                 subprocess.run(["mdbook", "build"], cwd=repo, check=True, capture_output=True)
                 localized_summary = (repo / "src/SUMMARY.md").read_text(encoding="utf-8")
                 toc = (repo / "book/toc.html").read_text(encoding="utf-8")
