@@ -208,7 +208,7 @@ jobs:
         shell: bash
         env:
           DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
-          UI_ASSET_BASELINE: a1f6d0dee32e98b752f5dab7e5a83d74ae0d04a5
+          UI_ASSET_BASELINE: eeb500cb8f0549201180cfee910cb13217b175c5
         run: |
           set -euo pipefail
           workdir=$(mktemp -d)
