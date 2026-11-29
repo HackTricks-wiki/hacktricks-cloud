@@ -991,6 +991,22 @@ class TranslationBatchTests(unittest.TestCase):
         chinese = "**容器网络接口（CNI）**定义插件的行为。\n"
         self.assertEqual(repair_cjk_bold_boundaries(chinese), "**容器网络接口（CNI）** 定义插件的行为。\n")
 
+    def test_cjk_bold_repair_keeps_the_slash_in_prefixed_labels(self):
+        source = "Choose the **/Help** option and continue.\n"
+        for before, expected in (
+            ("次に**/Help**を選択して続行します。\n", "次に **/Help**を選択して続行します。\n"),
+            ("선택은**/Help**에서 계속합니다.\n", "선택은 **/Help**에서 계속합니다.\n"),
+            ("选择**/Help**选项并继续。\n", "选择 **/Help**选项并继续。\n"),
+        ):
+            with self.subTest(before=before):
+                self.assertEqual(repair_cjk_bold_boundaries(before), expected)
+                self.assertEqual(markdown_problems(source, expected), [])
+                self.assertEqual(repair_cjk_bold_boundaries(expected), expected)
+        directory = "打开**/docs/**目录。\n"
+        self.assertEqual(repair_cjk_bold_boundaries(directory), "打开 **/docs/** 目录。\n")
+        sample = "`选择**/Help**选项`\n"
+        self.assertEqual(repair_cjk_bold_boundaries(sample), sample)
+
     def test_cjk_bold_repair_keeps_balanced_parentheticals_in_labels(self):
         source = "**The reading room (open for 15 minutes)** is available.\n"
         korean = "**열람실(최대 15분)**은 이용 가능합니다.\n"

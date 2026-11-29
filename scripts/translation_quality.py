@@ -664,6 +664,7 @@ CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:%()。！？、；：，％…（）「」『』《》【】〈〉〔〕［］“”‘’"
 CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:%。！？、；：，％…"
 CJK_PARENTHETICAL_END = re.compile(r".+(?:\([^()\r\n]+\)|（[^（）\r\n]+）)$")
+SLASH_PREFIXED_LABEL = re.compile(r"/[A-Za-z][A-Za-z0-9_./-]*")
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
@@ -690,6 +691,13 @@ def repair_cjk_bold_boundaries(text):
                 boundaries = CJK_BOLD_BOUNDARIES
                 if followed_by_cjk and CJK_PARENTHETICAL_END.fullmatch(phrase.strip(CJK_BOLD_LABEL_END)):
                     boundaries = CJK_BOLD_LABEL_END
+                if SLASH_PREFIXED_LABEL.fullmatch(phrase):
+                    # Preserve the punctuation of a path or menu label inside the bold span.
+                    prefix = " " if location and CJK_TEXT.fullmatch(raw_block[location - 1]) else ""
+                    suffix = " " if followed_by_cjk and phrase.endswith((".", "/", "-", "_")) else ""
+                    if prefix or suffix:
+                        changes[start + location] = (original, prefix + original + suffix)
+                        continue
                 if not CJK_TEXT.search(phrase):
                     # Keep punctuation such as the closing parenthesis in "Query (Q)".
                     if not followed_by_cjk:
