@@ -1405,6 +1405,10 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(source, source, "de"), 7)
         self.assertEqual(copied_heading_count(source, source, "fr"), 4)
         self.assertEqual(copied_heading_count(source, french, "fr"), 0)
+        source = "## Code Example\n\n## Classification head\n\n## GPTModel\n"
+        vietnamese = "## Ví dụ mã\n\n## Đầu phân loại\n\n## GPTModel\n"
+        self.assertEqual(copied_heading_count(source, source, "vi"), 2)
+        self.assertEqual(copied_heading_count(source, vietnamese, "vi"), 0)
 
     def test_spanish_generic_headings_are_rejected_in_other_locales(self):
         source = "## Basic Information\n\n### Security perspective\n\n## Enumerate resources\n"

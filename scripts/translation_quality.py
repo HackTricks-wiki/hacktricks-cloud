@@ -544,6 +544,8 @@ LOCALIZED_HEADING_LABELS = frozenset({
     "background", "conclusion", "introduction", "limitations", "summary", "protocols", "setter getter",
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
+    "classification head", "code example", "code representation", "entry length", "key components",
+    "key concepts", "mathematical definition", "parameters to tune",
     "naxusai autonomous offensive security", "modern security ai application security training platform",
     "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })
