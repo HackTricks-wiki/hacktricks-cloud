@@ -380,7 +380,7 @@ class ChapterHTML(HTMLParser):
 
 
 MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
-HEADING_ATTRIBUTES = re.compile(r"\s+\{([^{}]+)\}\s*$")
+HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
 TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
 CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
 NESTED_BLOCK_TYPES = frozenset({
@@ -418,7 +418,7 @@ MARKDOWN_BLOCK_NAMES = {
     "td_open": "table_data_cells",
 }
 TABLE_CELL_TYPES = frozenset({"th_open", "td_open"})
-VISIBLE_TABLE_HTML = re.compile(r"<(?:img|input|svg|video|audio|iframe|canvas|math)\b", re.I)
+VISIBLE_INLINE_HTML = re.compile(r"<(?:img|input|svg|video|audio|iframe|canvas|math)\b", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
@@ -494,6 +494,7 @@ class MarkdownInventory(NamedTuple):
     table_cells: tuple[tuple[tuple[bool, ...], ...], ...]
     heading_levels: tuple[str, ...]
     heading_labels: tuple[str, ...]
+    populated_headings: tuple[bool, ...]
     nested_blocks: tuple[tuple[str, str | None], ...]
     callouts: tuple[tuple[int, str], ...]
     targets: Counter
@@ -558,6 +559,15 @@ def authored_callout_text(text):
     return reader_text("\n\n".join(paragraphs), include_quotes=False)
 
 
+def visible_inline_content(children):
+    return any(
+        child.type == "image"
+        or child.type in {"text", "code_inline"} and child.content.strip()
+        or child.type == "html_inline" and VISIBLE_INLINE_HTML.match(child.content)
+        for child in children
+    )
+
+
 @lru_cache(maxsize=128)
 def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
@@ -566,6 +576,7 @@ def markdown_inventory(text):
     table_cells = []
     heading_levels = []
     heading_labels = []
+    populated_headings = []
     nested_blocks = []
     callouts = []
     quote_number = 0
@@ -590,6 +601,7 @@ def markdown_inventory(text):
             children = heading.children or ()
             if attributes:
                 children = MARKDOWN.parseInline(heading.content[:attributes.start()])[0].children or ()
+            populated_headings.append(visible_inline_content(children))
             text = "".join(child.content if child.type == "text" else " "
                            for child in children if child.type in {"text", "softbreak", "hardbreak"})
             heading_labels.append(text if not any(child.type in {"code_inline", "image"} for child in children) else "")
@@ -620,12 +632,7 @@ def markdown_inventory(text):
             table_cells[-1].append([])
         elif token.type in TABLE_CELL_TYPES:
             children = tokens[index + 1].children or ()
-            table_cells[-1][-1].append(any(
-                child.type == "image"
-                or child.type in {"text", "code_inline"} and child.content.strip()
-                or child.type == "html_inline" and VISIBLE_TABLE_HTML.match(child.content)
-                for child in children
-            ))
+            table_cells[-1][-1].append(visible_inline_content(children))
 
         if token.type == "blockquote_open":
             quote_number += 1
@@ -704,7 +711,8 @@ def markdown_inventory(text):
     reader_labels.update(html.reader_labels)
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
-        tuple(heading_levels), tuple(heading_labels), tuple(nested_blocks), tuple(callouts), targets, literals,
+        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings),
+        tuple(nested_blocks), tuple(callouts), targets, literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
@@ -723,6 +731,12 @@ def emptied_table_cells(original, localized):
     )
 
 
+def emptied_headings(original, localized):
+    if original.heading_levels != localized.heading_levels:
+        return 0
+    return sum(before and not after for before, after in zip(original.populated_headings, localized.populated_headings))
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -732,6 +746,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("missing Markdown sections, paragraphs, list entries, or table cells")
     if emptied_table_cells(original, localized):
         problems.append("emptied Markdown table cells")
+    if emptied_headings(original, localized):
+        problems.append("emptied Markdown headings")
     if original.heading_levels != localized.heading_levels:
         problems.append("changed Markdown heading order or nesting")
     if original.nested_blocks != localized.nested_blocks:
@@ -871,6 +887,8 @@ def missing_markdown_blocks(source, translated):
     }
     if emptied := emptied_table_cells(original, localized):
         missing["emptied_table_cells"] = emptied
+    if emptied := emptied_headings(original, localized):
+        missing["emptied_headings"] = emptied
     return missing
 
 

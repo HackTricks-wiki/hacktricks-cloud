@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
-    repair_cjk_bold_boundaries, suspected_english_blocks,
+    missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
 )
 
 
@@ -785,6 +785,21 @@ class TranslationBatchTests(unittest.TestCase):
                     "changed Markdown lists, block quotes, tables, or thematic breaks",
                     markdown_problems(original, localized.replace(old, new)),
                 )
+
+    def test_markdown_rejects_emptying_a_heading_while_preserving_its_bookmark(self):
+        source = (
+            "## Opening hours {#opening-hours}\n\n"
+            "## {#intentionally-empty}\n\n"
+            "## `schedule`\n\n"
+            "## ![Library icon](library.svg)\n"
+        )
+        localized = source.replace("Opening hours", "Horaires").replace("Library icon", "Icône de la bibliothèque")
+        self.assertEqual(markdown_problems(source, localized), [])
+        for replacement in ("", "&nbsp;", "<!-- empty -->", "<br>"):
+            with self.subTest(replacement=replacement):
+                broken = localized.replace("Horaires ", f"{replacement} " if replacement else "")
+                self.assertEqual(markdown_problems(source, broken), ["emptied Markdown headings"])
+                self.assertEqual(missing_markdown_blocks(source, broken), {"emptied_headings": 1})
 
     def test_markdown_rejects_emptying_a_populated_table_cell(self):
         source = (
