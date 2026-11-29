@@ -810,6 +810,14 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(markdown_problems(source, repaired), [])
         self.assertEqual(repair_cjk_bold_boundaries("**Query (Q):** example\n"), "**Query (Q):** example\n")
 
+    def test_cjk_bold_repair_handles_quoted_ascii_words_before_particles(self):
+        source = 'Use **"Hello shiny sun!"** as the example.\n'
+        korean = '예시로 **"Hello shiny sun!"**을 사용합니다.\n'
+        repaired = '예시로 "**Hello shiny sun!**"을 사용합니다.\n'
+        self.assertEqual(repair_cjk_bold_boundaries(korean), repaired)
+        self.assertEqual(markdown_problems(source, repaired), [])
+        self.assertEqual(repair_cjk_bold_boundaries(f'`{korean.strip()}`\n'), f'`{korean.strip()}`\n')
+
     def test_page_retries_invalid_markdown_with_the_quality_model(self):
         source = "See **[the guide](guide.md)** and bring your library card.\n"
         broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"

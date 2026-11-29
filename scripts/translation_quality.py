@@ -577,7 +577,10 @@ def repair_cjk_bold_boundaries(text):
                     # Keep punctuation such as the closing parenthesis in "Query (Q)".
                     if not CJK_TEXT.match(raw_block, location + len(original)):
                         continue
-                    boundaries = CJK_BOLD_LABEL_END
+                    if phrase[0] == phrase[-1] and phrase[0] in "\"'":
+                        boundaries = phrase[0]
+                    else:
+                        boundaries = CJK_BOLD_LABEL_END
                 body = phrase.strip(boundaries)
                 if not body or body == phrase:
                     continue
