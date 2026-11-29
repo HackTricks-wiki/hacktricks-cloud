@@ -1195,6 +1195,16 @@ def inline_positions_changed(original, localized):
     return normalize(original.inline_positions) != normalize(localized.inline_positions)
 
 
+def inline_formatting_mismatches(original, localized):
+    """Identify the one-based ordinals of inline blocks with changed formatting."""
+    old_runs = original.inline_formatting - original.adjacent_emphasis
+    new_runs = localized.inline_formatting - localized.adjacent_emphasis
+    return {
+        key[0] for key in original.inline_formatting.keys() | localized.inline_formatting.keys()
+        if original.inline_formatting[key] != localized.inline_formatting[key] and old_runs[key] != new_runs[key]
+    }
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -1252,10 +1262,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
     if (old_targets == new_targets and original.literals == localized.literals
             and inline_positions_changed(original, localized)):
         problems.append("moved Markdown links, images, or inline code")
-    old_runs = original.inline_formatting - original.adjacent_emphasis
-    new_runs = localized.inline_formatting - localized.adjacent_emphasis
-    if any(original.inline_formatting[key] != localized.inline_formatting[key] and old_runs[key] != new_runs[key]
-           for key in original.inline_formatting.keys() | localized.inline_formatting.keys()):
+    if inline_formatting_mismatches(original, localized):
         problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append("introduced visible Markdown bold markers")
