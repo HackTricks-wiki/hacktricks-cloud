@@ -170,6 +170,9 @@ class TranslationBacklogTests(unittest.TestCase):
     def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
         book = self.root / "book"
         (book / "guide").mkdir(parents=True)
+        (self.root / "src/guide").mkdir()
+        (self.root / "src/guide/README.md").write_text("Guide\n")
+        (self.root / "src/guide/chapter.md").write_text("Chapter\n")
         index = book / "guide/index.html"
         chapter = book / "guide/chapter.html"
         index.write_text('<html lang="af"><main>Guide</main></html>')
@@ -191,6 +194,7 @@ class TranslationBacklogTests(unittest.TestCase):
         book = self.root / "book"
         book.mkdir()
         chapter = book / "guide.html"
+        (self.root / "src/guide.md").write_text("![Map](map.png)\n")
         for page, error in (
             ('<html lang="pt"><meta http-equiv="refresh" content="0; url=other.html"></html>', "no main content"),
             ('<html lang="pt"><main> </main></html>', "no main content"),
@@ -201,6 +205,17 @@ class TranslationBacklogTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, error):
                     backlog.rendered_chapter_paths(["src/guide.md"], book, "pt")
         chapter.write_text('<html lang="pt-BR"><main><img src="map.png"></main></html>')
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
+
+    def test_requested_render_rejects_a_different_chapter_in_the_correct_language(self):
+        book = self.root / "book"
+        book.mkdir()
+        path = book / "guide.html"
+        (self.root / "src/guide.md").write_text('# <span class="translation-source-anchor" id="guide"></span>Guia de **leitura** &amp; notas\n')
+        path.write_text('<html lang="pt"><main><h1>Acervo da biblioteca</h1></main></html>')
+        with self.assertRaisesRegex(SystemExit, "rendered heading does not match src/guide.md"):
+            backlog.rendered_chapter_paths(["src/guide.md"], book, "pt")
+        path.write_text('<html lang="pt"><main><h1><a href="#acervo">Guia de <strong>leitura</strong> &amp; notas</a></h1></main></html>')
         self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "pt"), [Path("guide.html")])
 
     def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):

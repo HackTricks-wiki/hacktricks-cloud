@@ -13,6 +13,7 @@ import posixpath
 import re
 import subprocess
 from collections import Counter
+from html import unescape
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -302,19 +303,19 @@ def chapter_html_path(chapter):
 
 
 def rendered_chapter_paths(chapters, book_dir, branch):
-    paths = []
+    paths = {}
     for chapter in chapters:
         page = chapter_html_path(chapter)
         rendered = book_dir / page
         if not rendered.is_file() or rendered.stat().st_size == 0 or page in paths:
             raise SystemExit(f"Requested chapter must have a nonempty, unique rendered page: {chapter}")
-        paths.append(page)
+        paths[page] = chapter
     try:
         check_rendered_anchor_collisions(book_dir, paths)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     language = branch.rsplit("/", 1)[-1]
-    for page in paths:
+    for page, chapter in paths.items():
         markup = (book_dir / page).read_text(encoding="utf-8")
         try:
             main = rendered_chapter_main(markup)
@@ -327,7 +328,16 @@ def rendered_chapter_paths(chapters, book_dir, branch):
         html.close()
         if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
             raise SystemExit(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
-    return paths
+        title = chapter_title(Path(chapter).read_text(encoding="utf-8"))
+        if title:
+            heading = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", main, re.I | re.S)
+            if not heading or heading_text(heading[1]) != heading_text(MARKDOWN.renderInline(title)):
+                raise SystemExit(f"{page}: rendered heading does not match {chapter}")
+    return list(paths)
+
+
+def heading_text(fragment):
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", fragment)).split())
 
 
 def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
