@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 from functools import lru_cache
 import hashlib
 import json
@@ -963,13 +964,14 @@ def check_page_structure(content, translated_content, branch):
     return translated_content, problems
 
 
+def inline_blocks(text):
+    tokens = parsed_markdown(text).tokens
+    return [(previous.type, token) for previous, token in zip(tokens, tokens[1:]) if token.type == "inline"]
+
+
 def retry_inline_blocks(language, file_path, source, localized, model, client, branch, problems):
     # Tables can put multiple inline tokens on one line. Only retry complete
     # paragraph or heading ranges that can be parsed on their own.
-    def inline_blocks(text):
-        tokens = parsed_markdown(text).tokens
-        return [(tokens[index - 1].type, token) for index, token in enumerate(tokens) if token.type == "inline"]
-
     source_blocks, localized_blocks = inline_blocks(source), inline_blocks(localized)
     if [(parent, token.level) for parent, token in source_blocks] != [
         (parent, token.level) for parent, token in localized_blocks
@@ -1179,6 +1181,53 @@ def restore_chapter_list_indentation(source, localized, language):
     return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
 
 
+SIMPLE_CODE_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.:/ -]*[A-Za-z0-9])?")
+
+
+def restore_chapter_inline_delimiters(source, localized, language):
+    """Fix unambiguous backticks around unchanged text in aligned paragraphs."""
+    if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_INLINE_CODE]:
+        return None
+    original, draft = inline_blocks(source), inline_blocks(localized)
+    if [(parent, token.level) for parent, token in original] != [(parent, token.level) for parent, token in draft]:
+        return None
+
+    mismatches = inline_code_mismatches(markdown_inventory(source), markdown_inventory(localized))
+    lines = localized.splitlines(keepends=True)
+    for ordinal in sorted(mismatches):
+        parent, expected = original[ordinal - 1]
+        _, current = draft[ordinal - 1]
+        if parent != "paragraph_open" or not current.map or current.map[1] - current.map[0] != 1:
+            return None
+        line = current.map[0]
+        if lines[line].rstrip("\r\n") != current.content:
+            return None
+        old = Counter(token.content for token in expected.children if token.type == "code_inline")
+        new = Counter(token.content for token in current.children if token.type == "code_inline")
+        missing, extra = old - new, new - old
+        # A changed code value may appear as both an addition and a removal.
+        if bool(missing) == bool(extra):
+            return None
+        for literal, count in (missing or extra).items():
+            if count != 1 or not SIMPLE_CODE_LABEL.fullmatch(literal):
+                return None
+            protected = f"`{literal}`"
+            if missing:
+                pattern = re.compile(r"(?<![A-Za-z0-9_`\\])" + re.escape(literal) + r"(?![A-Za-z0-9_`])")
+                if (literal in new or len(pattern.findall(lines[line])) != 1
+                        or not any(token.type == "text" and pattern.search(token.content) for token in current.children)):
+                    return None
+                lines[line] = pattern.sub(lambda _: protected, lines[line])
+            else:
+                pattern = re.compile(r"(?<![`\\])" + re.escape(protected) + r"(?!`)")
+                if literal in old or len(pattern.findall(lines[line])) != 1:
+                    return None
+                lines[line] = pattern.sub(lambda _: literal, lines[line])
+
+    updated = "".join(lines)
+    return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
+
+
 def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch):
     """Stage verified corrections and return pages still requiring translation."""
     existing = markdown_blobs(branch)
@@ -1197,6 +1246,9 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
         if updated is None:
             updated = restore_chapter_list_indentation(original, previous, branch)
             repair = "source list indentation"
+        if updated is None:
+            updated = restore_chapter_inline_delimiters(original, previous, branch)
+            repair = "source inline code markers"
         if updated is not None:
             output = Path(dest_folder, path)
             output.parent.mkdir(parents=True, exist_ok=True)

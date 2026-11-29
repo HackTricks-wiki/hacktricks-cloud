@@ -1620,6 +1620,27 @@ class TranslationBatchTests(unittest.TestCase):
                 changed = previous.replace("1. Romans", f"{marker} Romans")
                 self.assertIsNone(translator.restore_chapter_list_indentation(source, changed, "fr"))
 
+    def test_inline_delimiter_repair_preserves_prose_and_fences(self):
+        fence = "\n```text\nnamespace: backend\n```\n"
+        source = "# Guide\n\nRead the `namespace: backend` setting.\n\nReview the selector.\n" + fence
+        previous = "# Guide de lecture\n\nLisez le paramètre namespace: backend.\n\nVérifiez le `selector`.\n" + fence
+        expected = previous.replace("paramètre namespace: backend", "paramètre `namespace: backend`")
+        expected = expected.replace("`selector`", "selector")
+        self.assertEqual(translator.restore_chapter_inline_delimiters(source, previous, "fr"), expected)
+
+    def test_inline_delimiter_repair_leaves_ambiguous_or_changed_literals_for_review(self):
+        source = "# Guide\n\nRead the `selector` setting.\n"
+        for prose in (
+            "Lisez le paramètre exemple.",
+            "Lisez le paramètre `exemple`.",
+            "Lisez selector ou selector selon le contexte.",
+            "Lisez la valeur [selector](https://example.com).",
+            "Lisez le paramètre\nselector.",
+        ):
+            with self.subTest(prose=prose):
+                previous = f"# Guide de lecture\n\n{prose}\n"
+                self.assertIsNone(translator.restore_chapter_inline_delimiters(source, previous, "fr"))
+
     def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}
