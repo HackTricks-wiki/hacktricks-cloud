@@ -737,6 +737,19 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
         self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
 
+    def test_copied_technical_example_headings_require_translation(self):
+        source = (
+            "# Neural Networks\n\n## PyTorch\n\n### CNN Code training example\n\n"
+            "### Transformer Architecture <sup>[[1]](#references)</sup>\n"
+        )
+        copied = source.replace("Neural Networks", "Réseaux de neurones")
+        self.assertEqual(copied_heading_count(source, copied, "fr"), 2)
+        localized = copied.replace("CNN Code training example", "Exemple d’entraînement d’un CNN").replace(
+            "Transformer Architecture", "Architecture Transformer",
+        )
+        self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_source_heading_check_ignores_protected_examples(self):
         source = (
             "# Valid heading\r\n\r\n###\u00a0Reading room\r\n\r\n"
