@@ -23,7 +23,7 @@ HackTricks Cloud는 [CloudPEASS](https://github.com/peass-ng/CloudPEASS)와 [Blu
 
 `rules`는 순서가 중요하며, 처음으로 일치하는 규칙이 적용됩니다. 각 규칙에는 고유한 `id`, `match`, `severity`, 그리고 일반 언어로 작성된 `description`이 있습니다. 더 구체적인 규칙을 더 포괄적인 규칙보다 앞에 추가하거나 기존 규칙의 심각도를 변경하세요. 마지막의 무조건적 대체 규칙은 그대로 유지하세요.
 
-매칭 조건은 조합에 `all`, `any`, `not`을 사용하거나, 비교에 `field`, `op`, `value`를 사용합니다. 사용할 수 있는 필드는 `group`, `resource`, `subresource`, `full` (resource/subresource), `verb`, `namespace`, `name`, `path` (소문자로 된 non-resource URL), `non_resource_url`, `mode`, `delegated_verb`입니다. 연산자는 `eq`, `ne`, `in`, `not_in`, `contains`, `prefix`, `suffix`, `truthy`입니다 (`truthy`에는 값이 필요하지 않습니다). `always: true`는 모든 항목에 일치합니다. 그룹, 리소스, 하위 리소스, verb 값은 소문자입니다. 리터럴 와일드카드는 `'*'`로 작성합니다. 와일드카드 권한 부여와의 매칭은 셸 패턴 확장이 아니라 규칙에 명시적으로 지정합니다.
+매칭 조건은 조합에 `all`, `any`, `not`을 사용하거나, 비교에 `field`, `op`, `value`를 사용합니다. 사용할 수 있는 필드는 `group`, `resource`, `subresource`, `full` (resource/subresource), `verb`, `namespace`, `name`, `path` (소문자로 된 non-resource URL), `non_resource_url`, `mode`, `delegated_verb`입니다. 연산자는 `eq`, `ne`, `in`, `not_in`, `contains`, `prefix`, `suffix`, `truthy`입니다 (값은 필요하지 않습니다). `always: true`는 모든 항목에 일치합니다. 그룹, 리소스, 하위 리소스, verb 값은 소문자입니다. 리터럴 와일드카드는 `'*'`로 작성합니다. 와일드카드 권한 부여와의 매칭은 셸 패턴 확장이 아니라 규칙에 명시적으로 지정합니다.
 
 `severity_when`은 일치 조건에 따라 다른 심각도를 선택할 수 있습니다. `severity: delegated`는 제한된 impersonation에만 사용되며, `delegated_severities` 맵은 위임된 작업의 분류를 조건부 등급으로 변환합니다. 설명의 자리 표시자는 `{full}`, `{verb}`처럼 사용 가능한 필드를 참조할 수 있습니다. 규칙은 데이터이며 Python이나 셸 코드로 실행되지 않습니다.
 
