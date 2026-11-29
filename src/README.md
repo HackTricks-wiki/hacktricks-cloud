@@ -70,7 +70,7 @@ Die saamgebondelde `docker-compose.yml` bedien jou tak wat tans uitgecheck is by
 
 ![HackTricks Cloud se GitHub-statistieke](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>Verwysings
 
 - [1] [Nacho Piera (@ppieranacho) op Instagram](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud-bewaarplek](https://github.com/HackTricks-wiki/hacktricks-cloud)
