@@ -911,6 +911,20 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertEqual(markdown_problems(source, broken), ["emptied prose in Markdown paragraphs"])
                 self.assertEqual(missing_markdown_blocks(source, broken), {"emptied_paragraphs": 1})
 
+    def test_paragraph_prose_allows_commas_to_replace_a_list_conjunction(self):
+        source = "`catalog`, [Hours](hours.md), and `map`."
+        localized = "`catalog`、[開館時間](hours.md)、`map`。"
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(missing_markdown_blocks(source, localized), {})
+        for source_text, translated_text in (
+            (source, localized.replace("、", " ")),
+            (source.replace("and", "or"), localized),
+            ("Find " + source, localized),
+        ):
+            with self.subTest(source=source_text):
+                self.assertEqual(markdown_problems(source_text, translated_text),
+                                 ["emptied prose in Markdown paragraphs"])
+
     def test_markdown_rejects_emptying_a_heading_while_preserving_its_bookmark(self):
         source = (
             "## Opening hours {#opening-hours}\n\n"

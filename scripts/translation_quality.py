@@ -457,6 +457,7 @@ PARAGRAPH_DIRECTIVES = re.compile(
     r"<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>|<!--.*?-->",
     re.I | re.S,
 )
+ADDITIVE_LIST_SEPARATOR = re.compile(r"\s*(?:[,、，،](?:\s*and)?|and)\s*", re.I)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
@@ -527,13 +528,18 @@ class RenderedFence(NamedTuple):
     containers: tuple[tuple[str, int], ...]
 
 
+class ParagraphProse(NamedTuple):
+    has_letters: bool
+    additive_list: bool
+
+
 class MarkdownInventory(NamedTuple):
     blocks: Counter
     table_cells: tuple[tuple[tuple[bool, ...], ...], ...]
     heading_levels: tuple[str, ...]
     heading_labels: tuple[str, ...]
     populated_headings: tuple[bool, ...]
-    paragraphs_with_prose: tuple[bool, ...]
+    paragraph_prose: tuple[ParagraphProse, ...]
     nested_blocks: tuple[tuple[str, str | None], ...]
     callouts: tuple[tuple[int, str], ...]
     targets: Counter
@@ -609,21 +615,31 @@ def visible_inline_content(children):
     )
 
 
-def paragraph_contains_prose(children):
+def paragraph_prose(children):
     fragments = []
     in_link = False
     for child in children:
         if child.type == "link_open":
             in_link = True
+            fragments.append("\0")
         elif child.type == "link_close":
             in_link = False
+        elif not in_link and child.type in {"code_inline", "image"}:
+            fragments.append("\0")
         elif not in_link and child.type in {"text", "html_inline"}:
             fragments.append(child.content)
         elif not in_link and child.type in {"softbreak", "hardbreak"}:
             fragments.append("\n")
     rendered = PARAGRAPH_DIRECTIVES.sub("", "".join(fragments))
     rendered = TASK_LIST_MARKER.sub("", CALLOUT_MARKER.sub("", rendered))
-    return any(character.isalpha() for character in re.sub(r"<[^>]*>", "", rendered))
+    rendered = re.sub(r"<[^>]*>", "", rendered)
+    parts = rendered.split("\0")
+    # A translated enumeration may use commas for every separator, including English "and".
+    additive_list = (
+        len(parts) > 2 and not any(character.isalnum() for character in parts[0] + parts[-1])
+        and all(ADDITIVE_LIST_SEPARATOR.fullmatch(separator) for separator in parts[1:-1])
+    )
+    return ParagraphProse(any(character.isalpha() for character in rendered), additive_list)
 
 
 @lru_cache(maxsize=128)
@@ -636,7 +652,7 @@ def markdown_inventory(text):
     heading_levels = []
     heading_labels = []
     populated_headings = []
-    paragraphs_with_prose = []
+    paragraphs = []
     nested_blocks = []
     callouts = []
     quote_number = 0
@@ -711,7 +727,7 @@ def markdown_inventory(text):
         if token.type == "inline":
             inline_block += 1
             if tokens[index - 1].type == "paragraph_open":
-                paragraphs_with_prose.append(paragraph_contains_prose(token.children or ()))
+                paragraphs.append(paragraph_prose(token.children or ()))
             if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":
                 marker = TASK_LIST_MARKER.match(token.content)
                 if marker:
@@ -776,7 +792,7 @@ def markdown_inventory(text):
     reader_labels.update(html.reader_labels)
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
-        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs_with_prose),
+        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs),
         tuple(nested_blocks), tuple(callouts), targets, empty_links, literals, html.code_literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
@@ -803,10 +819,11 @@ def emptied_headings(original, localized):
 
 
 def emptied_paragraph_prose(original, localized):
-    if (len(original.paragraphs_with_prose) != len(localized.paragraphs_with_prose)
+    if (len(original.paragraph_prose) != len(localized.paragraph_prose)
             or original.nested_blocks != localized.nested_blocks or original.inline_positions != localized.inline_positions):
         return 0
-    return sum(before and not after for before, after in zip(original.paragraphs_with_prose, localized.paragraphs_with_prose))
+    return sum(before.has_letters and not after.has_letters and not (before.additive_list and after.additive_list)
+               for before, after in zip(original.paragraph_prose, localized.paragraph_prose))
 
 
 def emptied_links(original, localized):
