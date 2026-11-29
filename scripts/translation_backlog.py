@@ -308,19 +308,24 @@ VERBATIM_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "yaml", "yml", "jso
 
 def check_rendered_code(source, main):
     # These plain fences have no renderer options that hide or rewrite lines.
-    expected = Counter(token.content.rstrip("\n") for token in parsed_markdown(source).tokens
-                       if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
-    if not expected:
+    tokens = parsed_markdown(source).tokens
+    expected_fences = Counter(token.content.rstrip("\n") for token in tokens
+                              if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
+    expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
+                              if child.type == "code_inline")
+    if not expected_fences and not expected_inline:
         return
     parser = ChapterHTML(capture_code=True)
     parser.feed(main)
     parser.close()
-    rendered = Counter()
+    rendered_fences = Counter()
     for (tag, text), count in parser.code_literals.items():
         if tag == "pre":
-            rendered[text.rstrip("\n")] += count
-    if missing := expected - rendered:
+            rendered_fences[text.rstrip("\n")] += count
+    if missing := expected_fences - rendered_fences:
         raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
+    if missing := expected_inline - parser.code_literals:
+        raise ValueError(f"{sum(missing.values())} inline code spans are missing or changed in rendered HTML")
 
 
 def rendered_image_path(src, page):
