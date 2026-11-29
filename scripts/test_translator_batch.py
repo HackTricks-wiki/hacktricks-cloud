@@ -693,6 +693,20 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_runtime_defaults_table_catches_partly_translated_headers(self):
+        source = (
+            "| Runtime / platform | Default state | Default behavior | Common manual weakening |\n"
+            "| --- | --- | --- | --- |\n"
+            "| Platform | Enabled | Runs normally | None |\n"
+        )
+        mixed = (source.replace("Default state", "既定の状態").replace("Default behavior", "既定の動作")
+                 .replace("| Platform | Enabled | Runs normally | None |", "| プラットフォーム | 有効 | 通常動作 | なし |"))
+        localized = (mixed.replace("Runtime / platform", "ランタイム／プラットフォーム")
+                     .replace("Common manual weakening", "保護を弱める一般的な手動設定"))
+        self.assertEqual(copied_reader_labels(source, mixed, "ja"), {"table_headers": 2})
+        self.assertEqual(copied_reader_labels(source, localized, "ja"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_short_english_table_permissions_are_detected_without_flagging_literals(self):
         source = (
             "| Role | Permissions | Example value |\n"
