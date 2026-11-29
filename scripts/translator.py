@@ -540,12 +540,8 @@ Also don't add any extra stuff in your response that is not part of the translat
         return translate_text(language, text, file_path, model, cont=cont + 1, client=client)
     if file_path == SUMMARY_PATH:
         return response_message
-    response_message = response_message.replace("bypassy", "bypasses") # PL translations translates that from time to time
-    response_message = response_message.replace("Bypassy", "Bypasses")
-    response_message = response_message.replace("-privec.md", "-privesc.md") # PL translations translates that from time to time
 
-    # Restore source directives after all model-provided text normalization.
-    # This preserves exact mdBook syntax while retaining translated prose.
+    # Restore exact mdBook directives from the source.
     restored = preserve_ref_blocks(text, response_message)
     if restored == text and response_message != text and MDBOOK_REF_BLOCK_RE.search(text):
         print(f"Retrying {file_path} with protected reference blocks")

@@ -205,6 +205,22 @@ class TranslationBatchTests(unittest.TestCase):
             )
         self.assertEqual(create.call_count, 2)
 
+    def test_model_output_keeps_literal_names_and_link_destinations(self):
+        source = "See [the guide](reading-privec.md) for the `Bypassy` example.\n"
+        localized = "Zobacz [poradnik](reading-privec.md) z przykładem `Bypassy`.\n"
+        response = SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content=localized), finish_reason="stop",
+        )])
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "source.md"
+            output = Path(directory) / "output.md"
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "reportTokens", return_value=1), patch.object(
+                FailingClient.chat.completions, "create", return_value=response,
+            ):
+                translator.translate_file("Polish", original, output, "gpt-4o", FailingClient(), "pl")
+            self.assertEqual(output.read_text(encoding="utf-8"), localized)
+
     def test_summary_keeps_verified_product_name_with_english_connective(self):
         source = "# Summary\n\n- [Az - Defender for Cloud](guide.md)\n"
         with patch.object(translator, "translate_text") as translate:
