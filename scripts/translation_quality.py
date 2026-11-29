@@ -452,6 +452,11 @@ MARKDOWN_BLOCK_NAMES = {
 }
 TABLE_CELL_TYPES = frozenset({"th_open", "td_open"})
 VISIBLE_INLINE_HTML = re.compile(r"<(?:img|input|svg|video|audio|iframe|canvas|math)\b", re.I)
+PARAGRAPH_DIRECTIVES = re.compile(
+    r"\{\{#ref\}\}.*?\{\{#endref\}\}|\{\{#[^{}]*\}\}|"
+    r"<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>|<!--.*?-->",
+    re.I | re.S,
+)
 CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:()。！？、；：，…（）「」『』《》【】〈〉〔〕［］“”‘’"
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
@@ -528,6 +533,7 @@ class MarkdownInventory(NamedTuple):
     heading_levels: tuple[str, ...]
     heading_labels: tuple[str, ...]
     populated_headings: tuple[bool, ...]
+    paragraphs_with_prose: tuple[bool, ...]
     nested_blocks: tuple[tuple[str, str | None], ...]
     callouts: tuple[tuple[int, str], ...]
     targets: Counter
@@ -603,6 +609,23 @@ def visible_inline_content(children):
     )
 
 
+def paragraph_contains_prose(children):
+    fragments = []
+    in_link = False
+    for child in children:
+        if child.type == "link_open":
+            in_link = True
+        elif child.type == "link_close":
+            in_link = False
+        elif not in_link and child.type in {"text", "html_inline"}:
+            fragments.append(child.content)
+        elif not in_link and child.type in {"softbreak", "hardbreak"}:
+            fragments.append("\n")
+    rendered = PARAGRAPH_DIRECTIVES.sub("", "".join(fragments))
+    rendered = TASK_LIST_MARKER.sub("", CALLOUT_MARKER.sub("", rendered))
+    return any(character.isalpha() for character in re.sub(r"<[^>]*>", "", rendered))
+
+
 @lru_cache(maxsize=128)
 def markdown_inventory(text):
     """Inventory structural blocks and protected content with a CommonMark parser."""
@@ -613,6 +636,7 @@ def markdown_inventory(text):
     heading_levels = []
     heading_labels = []
     populated_headings = []
+    paragraphs_with_prose = []
     nested_blocks = []
     callouts = []
     quote_number = 0
@@ -686,6 +710,8 @@ def markdown_inventory(text):
                     fence_containers.pop()
         if token.type == "inline":
             inline_block += 1
+            if tokens[index - 1].type == "paragraph_open":
+                paragraphs_with_prose.append(paragraph_contains_prose(token.children or ()))
             if index >= 2 and tokens[index - 2].type == "list_item_open" and tokens[index - 1].type == "paragraph_open":
                 marker = TASK_LIST_MARKER.match(token.content)
                 if marker:
@@ -750,7 +776,7 @@ def markdown_inventory(text):
     reader_labels.update(html.reader_labels)
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
-        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings),
+        tuple(heading_levels), tuple(heading_labels), tuple(populated_headings), tuple(paragraphs_with_prose),
         tuple(nested_blocks), tuple(callouts), targets, empty_links, literals, html.code_literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
@@ -776,6 +802,13 @@ def emptied_headings(original, localized):
     return sum(before and not after for before, after in zip(original.populated_headings, localized.populated_headings))
 
 
+def emptied_paragraph_prose(original, localized):
+    if (len(original.paragraphs_with_prose) != len(localized.paragraphs_with_prose)
+            or original.nested_blocks != localized.nested_blocks or original.inline_positions != localized.inline_positions):
+        return 0
+    return sum(before and not after for before, after in zip(original.paragraphs_with_prose, localized.paragraphs_with_prose))
+
+
 def emptied_links(original, localized):
     return sum(
         count for href, count in (localized.empty_links - original.empty_links).items()
@@ -794,6 +827,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("emptied Markdown table cells")
     if emptied_headings(original, localized):
         problems.append("emptied Markdown headings")
+    if emptied_paragraph_prose(original, localized):
+        problems.append("emptied prose in Markdown paragraphs")
     if emptied_links(original, localized):
         problems.append("emptied Markdown link labels")
     if original.heading_levels != localized.heading_levels:
@@ -980,6 +1015,8 @@ def missing_markdown_blocks(source, translated):
         missing["emptied_table_cells"] = emptied
     if emptied := emptied_headings(original, localized):
         missing["emptied_headings"] = emptied
+    if emptied := emptied_paragraph_prose(original, localized):
+        missing["emptied_paragraphs"] = emptied
     if emptied := emptied_links(original, localized):
         missing["emptied_links"] = emptied
     return missing

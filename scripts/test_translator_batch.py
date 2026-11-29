@@ -888,6 +888,29 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertEqual(markdown_problems(source, broken), ["emptied Markdown link labels"])
                 self.assertEqual(missing_markdown_blocks(source, broken), {"emptied_links": 1})
 
+    def test_markdown_rejects_losing_prose_around_a_link_or_code(self):
+        source = (
+            "> [!NOTE]\n> Read [the guide](guide.md) at the library.\n\n"
+            "Use `catalog` to look up a title.\n\n"
+            "[Map](map.md)\n\n"
+            "{{#include ./banner.md}}\n"
+        )
+        localized = (
+            "> [!NOTE]\n> Consultez [le guide](guide.md) à la bibliothèque.\n\n"
+            "Utilisez `catalog` pour rechercher un titre.\n\n"
+            "[Plan](map.md)\n\n"
+            "{{#include ./banner.md}}\n"
+        )
+        self.assertEqual(markdown_problems(source, localized), [])
+        for before, after in (
+            ("Consultez [le guide](guide.md) à la bibliothèque.", "[le guide](guide.md)"),
+            ("Utilisez `catalog` pour rechercher un titre.", "`catalog`"),
+        ):
+            with self.subTest(before=before):
+                broken = localized.replace(before, after)
+                self.assertEqual(markdown_problems(source, broken), ["emptied prose in Markdown paragraphs"])
+                self.assertEqual(missing_markdown_blocks(source, broken), {"emptied_paragraphs": 1})
+
     def test_markdown_rejects_emptying_a_heading_while_preserving_its_bookmark(self):
         source = (
             "## Opening hours {#opening-hours}\n\n"
