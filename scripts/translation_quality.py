@@ -737,6 +737,7 @@ def markdown_inventory(text):
                 if marker:
                     nested_blocks.append(("task list item", marker[1].lower()))
         inline_tokens = token.children or ()
+        punctuation_bold_closings = set()
         for position, inline in enumerate(inline_tokens):
             if inline.type == "text":
                 visible_bold_markers += len(VISIBLE_BOLD_MARKER.findall(inline.content))
@@ -744,12 +745,19 @@ def markdown_inventory(text):
             elif inline.type in INLINE_FORMAT_TYPES:
                 if inline.type == "hardbreak":
                     html.handle_data(" ")
+                if inline.type == "strong_open" and position + 2 < len(inline_tokens):
+                    data, closing = inline_tokens[position + 1:position + 3]
+                    if (data.type == "text" and closing.type == "strong_close"
+                            and all(char.isspace() or unicodedata.category(char).startswith("P") for char in data.content)):
+                        punctuation_bold_closings.add(position + 2)
+                        continue
                 # Adjacent emphasis on words in the same phrase can merge when
                 # the word order changes. Whitespace between them has no text
                 # that needs to remain outside the emphasis.
                 if inline.type in {"em_open", "strong_open"} and position >= 2:
                     previous, separator = inline_tokens[position - 2:position]
-                    if (previous.type == inline.type.replace("_open", "_close")
+                    if (position - 2 not in punctuation_bold_closings
+                            and previous.type == inline.type.replace("_open", "_close")
                             and previous.level == separator.level == inline.level
                             and separator.type == "text" and not separator.content.strip()):
                         adjacent_emphasis[(inline_block, inline.type)] += 1
