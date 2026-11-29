@@ -483,11 +483,13 @@ INLINE_FORMAT_TYPES = frozenset({"em_open", "strong_open", "s_open", "hardbreak"
 LOCALIZED_HEADING_LABELS = frozenset({
     "additional resources", "basic information", "examples", "further reading", "overview",
     "related reading", "related resources", "resources", "see also", "useful links",
+    "background", "conclusion", "introduction", "limitations", "summary",
     "disclaimer", "getting started", "github stats", "hacktricks friends", "hacktricks partners",
     "how to contribute", "license", "license disclaimer", "prerequisites", "requirements", "troubleshooting",
     "naxusai autonomous offensive security", "modern security ai application security training platform",
     "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })
+SHARED_HEADING_LABELS = {"fr": {"conclusion", "introduction", "limitations"}}
 SPANISH_SECTION_LABELS = {
     "basic information": ("información básica", {"es"}),
     "enumerate resources": ("enumerar recursos", {"es", "pt"}),
@@ -1080,12 +1082,13 @@ def copied_heading_count(source, localized, language):
     translated = markdown_inventory(localized)
     if original.heading_levels != translated.heading_levels:
         return 0
+    english_labels = LOCALIZED_HEADING_LABELS - SHARED_HEADING_LABELS.get(language, set())
     count = 0
     for before, after in zip(original.heading_labels, translated.heading_labels):
         label = " ".join(re.findall(r"[^\W\d_]+", before.casefold()))
         translated = " ".join(re.findall(r"[^\W\d_]+", after.casefold()))
         spanish, accepted = SPANISH_SECTION_LABELS.get(label, (None, ()))
-        if ((label in LOCALIZED_HEADING_LABELS and translated == label)
+        if ((label in english_labels and translated == label)
                 or (translated == spanish and language not in accepted)):
             count += 1
     return count

@@ -1239,6 +1239,13 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(original, original, "fr"), 4)
         self.assertEqual(copied_heading_count(original, localized, "fr"), 0)
 
+    def test_common_section_headings_must_be_localized_unless_shared(self):
+        source = "## Background\n\n## Introduction\n\n## Limitations\n\n## Summary\n\n## Conclusion\n"
+        french = source.replace("Background", "Contexte").replace("Summary", "Résumé")
+        self.assertEqual(copied_heading_count(source, source, "de"), 5)
+        self.assertEqual(copied_heading_count(source, source, "fr"), 2)
+        self.assertEqual(copied_heading_count(source, french, "fr"), 0)
+
     def test_spanish_generic_headings_are_rejected_in_other_locales(self):
         source = "## Basic Information\n\n### Security perspective\n\n## Enumerate resources\n"
         spanish = "## Información básica\n\n### Perspectiva de seguridad\n\n## Enumerar recursos\n"
