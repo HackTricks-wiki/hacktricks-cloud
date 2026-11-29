@@ -70,7 +70,7 @@ Bundled `docker-compose.yml` služi vašu trenutno checkout-ovanu granu na [http
 
 ![HackTricks Cloud Github statistika](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>Литература
 
 - [1] [Nacho Piera (@ppieranacho) na Instagramu](https://www.instagram.com/ppieranacho/)
 - [2] [HackTricks-wiki/hacktricks-cloud repozitorijum](https://github.com/HackTricks-wiki/hacktricks-cloud)
