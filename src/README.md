@@ -70,7 +70,7 @@ The bundled `docker-compose.yml` phục vụ branch hiện đang được checko
 
 ![Thống kê GitHub của HackTricks Cloud](https://repobeats.axiom.co/api/embed/1dfdbb0435f74afa9803cd863f01daac17cda336.svg)<sup>[[14]](#references)</sup>
 
-## References
+## <span class="translation-source-anchor" id="references"></span>Tài liệu tham khảo
 
 - [1] [Nacho Piera (@ppieranacho) trên Instagram](https://www.instagram.com/ppieranacho/)
 - [2] [Kho lưu trữ HackTricks-wiki/hacktricks-cloud](https://github.com/HackTricks-wiki/hacktricks-cloud)
