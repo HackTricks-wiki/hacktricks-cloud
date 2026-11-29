@@ -799,6 +799,23 @@ class TranslationBatchTests(unittest.TestCase):
                     markdown_problems(original, localized.replace(old, new)),
                 )
 
+    def test_markdown_rejects_altered_html_code_with_surrounding_prose(self):
+        source = (
+            "Open <code>list &amp; sort</code> to check the catalog.\n\n"
+            "<pre><code>Catalog example: Saturday</code></pre> Read the guide.\n"
+        )
+        localized = (
+            "Ouvrez <code>list &amp; sort</code> pour consulter le catalogue.\n\n"
+            "<pre><code>Catalog example: Saturday</code></pre> Consultez le guide.\n"
+        )
+        self.assertEqual(markdown_problems(source, localized), [])
+        for original, replacement in (("list &amp; sort", "list only"), ("Saturday", "Sunday")):
+            with self.subTest(original=original):
+                self.assertEqual(
+                    markdown_problems(source, localized.replace(original, replacement)),
+                    ["changed HTML code"],
+                )
+
     def test_markdown_rejects_emptying_link_labels_while_preserving_targets(self):
         source = (
             "Consult the [library guide](guide.md \"Read the guide\") at the desk.\n\n"

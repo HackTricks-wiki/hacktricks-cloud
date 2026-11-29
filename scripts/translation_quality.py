@@ -22,15 +22,27 @@ def markdown_line_offsets(text):
     return offsets
 
 
-def fenced_code_spans(text, *, tokens=None, include_indented=False):
-    """Locate code fences and optionally include indented code blocks."""
-    if not include_indented and "```" not in text and "~~~" not in text:
+HTML_PRE = re.compile(r"""^[ \t]*<pre\b(?:[^>"']|"[^"]*"|'[^']*')*>.*?</pre\s*>""", re.I | re.S)
+
+
+def standalone_html_pre(content):
+    match = HTML_PRE.match(content)
+    return match is not None and not content[match.end():].strip()
+
+
+def fenced_code_spans(text, *, tokens=None, include_unfenced=False):
+    """Locate code fences and optionally include indented and raw HTML blocks."""
+    if not include_unfenced and "```" not in text and "~~~" not in text:
         return []
     offsets = markdown_line_offsets(text)
     if tokens is None:
         tokens = MARKDOWN.parse(text)
-    native = [(offsets[token.map[0]], offsets[token.map[1]]) for token in tokens
-              if token.type == "fence" or (include_indented and token.type == "code_block")]
+    native = [
+        (offsets[token.map[0]], offsets[token.map[1]]) for token in tokens
+        if token.type == "fence" or (include_unfenced and (
+            token.type == "code_block" or (token.type == "html_block" and standalone_html_pre(token.content))
+        ))
+    ]
     spans = []
     cursor = 0
     for start, end in [*native, (len(text), len(text))]:
@@ -332,10 +344,11 @@ PAIRED_HTML_TAGS = frozenset({
 })
 HTML_TEXT_LABEL_TAGS = frozenset({"figcaption", "summary"})
 HTML_TEXT_LABEL_OPEN = re.compile(r"<(?:figcaption|summary)\b", re.I)
+HTML_CODE_TAGS = frozenset({"code", "pre"})
 
 
 class ChapterHTML(HTMLParser):
-    def __init__(self):
+    def __init__(self, *, capture_code=False):
         super().__init__(convert_charrefs=True)
         self.targets = Counter()
         self.reader_labels = defaultdict(list)
@@ -343,6 +356,10 @@ class ChapterHTML(HTMLParser):
         self.crossed_tags = Counter()
         self.tag_stack = []
         self.text_labels = []
+        self.code_tags = []
+        self.code_text = []
+        self.code_literals = Counter()
+        self.capture_code = capture_code
 
     def handle_starttag(self, tag, attrs):
         if tag in PAIRED_HTML_TAGS:
@@ -350,6 +367,8 @@ class ChapterHTML(HTMLParser):
         attributes = dict(attrs)
         if tag in HTML_TEXT_LABEL_TAGS:
             self.text_labels.append((tag, attributes.get("id"), []))
+        if self.capture_code and tag in HTML_CODE_TAGS:
+            self.code_tags.append(tag)
         generated_alias = tag == "span" and attributes.get("class") == SOURCE_ANCHOR_CLASS
         destination = attributes.get("src") or attributes.get("href")
         for name, value in attrs:
@@ -364,8 +383,15 @@ class ChapterHTML(HTMLParser):
     def handle_data(self, data):
         for _, _, parts in self.text_labels:
             parts.append(data)
+        if self.code_tags:
+            self.code_text.append(data)
 
     def handle_endtag(self, tag):
+        if self.code_tags and self.code_tags[-1] == tag:
+            self.code_tags.pop()
+            if not self.code_tags:
+                self.code_literals[(tag, "".join(self.code_text))] += 1
+                self.code_text.clear()
         if self.text_labels and self.text_labels[-1][0] == tag:
             label_tag, destination, parts = self.text_labels.pop()
             label = "".join(parts).strip()
@@ -506,6 +532,7 @@ class MarkdownInventory(NamedTuple):
     targets: Counter
     empty_links: Counter
     literals: Counter
+    html_code: Counter
     inline_positions: tuple[tuple[int, str, str], ...]
     inline_formatting: Counter
     adjacent_emphasis: Counter
@@ -598,7 +625,7 @@ def markdown_inventory(text):
     container_counts = Counter()
     fenced_reader_labels = Counter()
     inline_block = 0
-    html = ChapterHTML()
+    html = ChapterHTML(capture_code=True)
     tokens = MARKDOWN.parse(text, env)
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
@@ -723,7 +750,7 @@ def markdown_inventory(text):
     return MarkdownInventory(
         blocks, tuple(tuple(tuple(row) for row in table) for table in table_cells),
         tuple(heading_levels), tuple(heading_labels), tuple(populated_headings),
-        tuple(nested_blocks), tuple(callouts), targets, empty_links, literals,
+        tuple(nested_blocks), tuple(callouts), targets, empty_links, literals, html.code_literals,
         tuple(inline_positions), inline_formatting, adjacent_emphasis, visible_bold_markers, reader_labels,
         tuple(rendered_fences), fenced_reader_labels, Counter(html.tag_stack),
         html.unmatched_closing, html.crossed_tags,
@@ -782,6 +809,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         problems.append("changed link, image, or HTML anchor targets")
     if original.literals != localized.literals:
         problems.append("changed inline or indented code")
+    if original.html_code != localized.html_code:
+        problems.append("changed HTML code")
     if original.rendered_fences != localized.rendered_fences:
         if [fence.payload for fence in original.rendered_fences] != [
             fence.payload for fence in localized.rendered_fences

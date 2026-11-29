@@ -67,6 +67,20 @@ class CodeBlockPreservationTests(unittest.TestCase):
         self.assertEqual(translator.protected_code_blocks(localized), [fence, indented])
         self.assertFalse(any('library sample' in text for text in captured))
 
+    def test_standalone_html_pre_is_kept_out_of_translation_requests(self):
+        code = '<pre data-example="a > b"><code>\nLibrary illustration &amp; notation\n</code></pre>\r\n'
+        source = 'English prose\n\n' + code + '\r\nEnglish prose\n'
+        sent = []
+
+        def prose(_language, text, *_args, **_kwargs):
+            sent.append(text)
+            return text.replace('English prose', 'French prose').strip()
+
+        result = self.translate(source, prose)
+        self.assertEqual(result, source.replace('English prose', 'French prose'))
+        self.assertEqual(translator.protected_code_blocks(result), [code])
+        self.assertFalse(any('Library illustration' in text for text in sent))
+
     def test_stripped_model_output_preserves_html_code_separators(self):
         source = ('# English prose\n\n<details>\n\n<summary>English prose</summary>\n\n'
                   '```python\nexample = 1\n```\n\n</details>\n\nEnglish prose\n')
