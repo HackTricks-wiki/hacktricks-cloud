@@ -610,6 +610,20 @@ class TranslationBatchTests(unittest.TestCase):
         for variant in (links_swapped, code_swapped):
             self.assertEqual(markdown_problems(source, variant), ["moved Markdown links, images, or inline code"])
 
+    def test_copied_action_link_labels_are_detected_in_raw_html_and_markdown(self):
+        source = (
+            '<div><a href="guide.html"><strong>Read</strong> more</a></div>\n\n'
+            'See <a href="details.html">Continue reading</a> or [back to top](#top).\n\n'
+            '<a href="sample.html"><code>Read more</code></a> and '
+            '<a href="literal.html">`Read more`</a>.\n'
+        )
+        localized = (source.replace('>Read</strong> more', '>En savoir</strong> plus')
+                     .replace('>Continue reading<', '>Continuer la lecture<')
+                     .replace('[back to top]', '[Retour en haut]'))
+        self.assertEqual(copied_reader_labels(source, source, "fr"), {"link_labels": 3})
+        self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_markdown_allows_inline_code_to_follow_translated_word_order(self):
         source = "Use `small` instead of `large` for the [preview](preview.md).\n"
         localized = "À la place de `large`, utilisez `small` pour l’[aperçu](preview.md).\n"

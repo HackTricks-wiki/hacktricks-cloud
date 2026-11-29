@@ -481,6 +481,8 @@ class ChapterHTML(HTMLParser):
         attributes = dict(attrs)
         if tag in HTML_TEXT_LABEL_TAGS:
             self.text_labels.append((tag, attributes.get("id"), []))
+        elif tag == "a" and attributes.get("href"):
+            self.text_labels.append((tag, attributes["href"], []))
         if self.capture_code and tag in HTML_CODE_TAGS:
             self.code_tags.append(tag)
         generated_alias = tag == "span" and attributes.get("class") == SOURCE_ANCHOR_CLASS
@@ -494,9 +496,10 @@ class ChapterHTML(HTMLParser):
                 self.targets[(tag, name, value)] += 1
 
 
-    def handle_data(self, data):
-        for _, _, parts in self.text_labels:
-            parts.append(data)
+    def handle_data(self, data, *, literal_code=False):
+        for tag, _, parts in self.text_labels:
+            if tag != "a" or not (literal_code or self.code_tags):
+                parts.append(data)
         if self.code_tags:
             self.code_text.append(data)
 
@@ -509,8 +512,9 @@ class ChapterHTML(HTMLParser):
         if self.text_labels and self.text_labels[-1][0] == tag:
             label_tag, destination, parts = self.text_labels.pop()
             label = "".join(parts).strip()
-            if label:
-                self.reader_labels[(label_tag, destination, label_tag)].append(label)
+            attribute = "link_label" if label_tag == "a" else label_tag
+            if label and (label_tag != "a" or not label.startswith(("http://", "https://"))):
+                self.reader_labels[(label_tag, destination, attribute)].append(label)
         if tag not in PAIRED_HTML_TAGS:
             return
         if self.tag_stack and self.tag_stack[-1] == tag:
@@ -572,7 +576,9 @@ GERMAN_REPOSITORY_LABEL = re.compile(
     r"(?:HackTricks(?:-Cloud)?-Repository|HackTricks-wiki/hacktricks(?:-cloud)? — GitHub-Repository)",
     re.IGNORECASE,
 )
-READER_ACTION_LINKS = frozenset({"click here", "read more", "learn more", "view on github"})
+READER_ACTION_LINKS = frozenset({
+    "back to top", "click here", "continue reading", "learn more", "read more", "view on github",
+})
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
@@ -931,7 +937,7 @@ def markdown_inventory(text):
                         adjacent_emphasis[(inline_block, inline.type)] += 1
                 inline_formatting[(inline_block, inline.type)] += 1
             elif inline.type == "code_inline":
-                html.handle_data(inline.content)
+                html.handle_data(inline.content, literal_code=True)
                 literals[("inline code", inline.content)] += 1
                 kind = "linked inline code" if in_link else "inline code"
                 inline_positions.append((inline_block, kind, inline.content))
