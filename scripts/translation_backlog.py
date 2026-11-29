@@ -240,6 +240,26 @@ def requested_chapter_paths(source, requested):
     return sorted(requested)
 
 
+def chapter_validation_problems(original, localized, language):
+    """Check final localized Markdown against its current English source."""
+    def protected_sections(text):
+        return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
+                [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
+
+    problems = markdown_problems(original, localized, allow_source_aliases=True)
+    if protected_sections(original) != protected_sections(localized):
+        problems.append("changed Markdown code blocks or mdBook directives")
+    if (copied_prose(original, localized) or copied_sentence(original, localized)
+            or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
+            or wrong_language(localized, language) or introduces_spanish_prose(original, localized, language)):
+        problems.append("untranslated or wrong-language reader text")
+    if translation_request_locations(original, localized):
+        problems.append("model request for source text in reader prose")
+    if cyrillic_prose_locations(original, localized, language):
+        problems.append("unfamiliar Cyrillic text in reader prose")
+    return problems
+
+
 def verify_requested_translations(branch, source_ref, requested):
     source = markdown_blobs(source_ref)
     chapters = requested_chapter_paths(source, requested)
@@ -251,23 +271,9 @@ def verify_requested_translations(branch, source_ref, requested):
         raise SystemExit(f"{branch}: requested pages still pending: {', '.join(missing)}")
     texts = read_blobs(blob for path in chapters for blob in (source[path], existing[path]))
     language = branch.rsplit("/", 1)[-1]
-    def protected_sections(text):
-        return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
-                [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
-
     for path in chapters:
         original, localized = texts[source[path]], texts[existing[path]]
-        problems = markdown_problems(original, localized, allow_source_aliases=True)
-        if protected_sections(original) != protected_sections(localized):
-            problems.append("changed Markdown code blocks or mdBook directives")
-        if (copied_prose(original, localized) or copied_sentence(original, localized)
-                or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
-                or wrong_language(localized, language) or introduces_spanish_prose(original, localized, language)):
-            problems.append("untranslated or wrong-language reader text")
-        if translation_request_locations(original, localized):
-            problems.append("model request for source text in reader prose")
-        if cyrillic_prose_locations(original, localized, language):
-            problems.append("unfamiliar Cyrillic text in reader prose")
+        problems = chapter_validation_problems(original, localized, language)
         if problems:
             raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: verified {len(chapters)} requested translations for {source_ref}")
