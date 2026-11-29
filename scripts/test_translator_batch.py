@@ -1231,6 +1231,14 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(original, original, "fr"), 4)
         self.assertEqual(copied_heading_count(original, localized, "fr"), 0)
 
+    def test_spanish_generic_headings_are_rejected_in_other_locales(self):
+        source = "## Basic Information\n\n### Security perspective\n\n## Enumerate resources\n"
+        spanish = "## Información básica\n\n### Perspectiva de seguridad\n\n## Enumerar recursos\n"
+        portuguese = "## Informação básica\n\n### Perspectiva de segurança\n\n## Enumerar recursos\n"
+        self.assertEqual(copied_heading_count(source, spanish, "es"), 0)
+        self.assertEqual(copied_heading_count(source, spanish, "de"), 3)
+        self.assertEqual(copied_heading_count(source, portuguese, "pt"), 0)
+
     def test_page_retries_short_copied_image_descriptions(self):
         english = '![Library logo](library.svg)\n'
         korean = '![도서관 로고](library.svg)\n'

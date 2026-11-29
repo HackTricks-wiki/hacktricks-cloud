@@ -434,6 +434,11 @@ LOCALIZED_HEADING_LABELS = frozenset({
     "naxusai autonomous offensive security", "modern security ai application security training platform",
     "ksec academy in depth mobile ai security courses", "beaki food that fits you",
 })
+SPANISH_SECTION_LABELS = {
+    "basic information": ("información básica", {"es"}),
+    "enumerate resources": ("enumerar recursos", {"es", "pt"}),
+    "security perspective": ("perspectiva de seguridad", {"es"}),
+}
 WELCOME_LINK_LABELS = {
     "https://github.com/HackTricks-wiki/hacktricks": {
         "hacktricks repository", "hacktricks-wiki/hacktricks — github repository",
@@ -1014,7 +1019,7 @@ def copied_reader_labels(source, localized, language):
 
 
 def copied_heading_count(source, localized, language):
-    """Count unchanged, clearly translatable chapter headings at matching positions."""
+    """Count unchanged English and misplaced Spanish headings at matching positions."""
     if language not in LANGUAGE_CODES:
         return 0
     original = markdown_inventory(source)
@@ -1024,9 +1029,10 @@ def copied_heading_count(source, localized, language):
     count = 0
     for before, after in zip(original.heading_labels, translated.heading_labels):
         label = " ".join(re.findall(r"[^\W\d_]+", before.casefold()))
-        if label not in LOCALIZED_HEADING_LABELS:
-            continue
-        if label == " ".join(re.findall(r"[^\W\d_]+", after.casefold())):
+        translated = " ".join(re.findall(r"[^\W\d_]+", after.casefold()))
+        spanish, accepted = SPANISH_SECTION_LABELS.get(label, (None, ()))
+        if ((label in LOCALIZED_HEADING_LABELS and translated == label)
+                or (translated == spanish and language not in accepted)):
             count += 1
     return count
 
