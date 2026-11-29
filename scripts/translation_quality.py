@@ -591,7 +591,7 @@ CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*
 
 
 def repair_cjk_bold_boundaries(text):
-    """Repair visible CJK bold delimiters around prose and simple links."""
+    """Repair visible CJK bold delimiters around prose, links, and inline code."""
     offsets = markdown_line_offsets(text)
     changes = {}
     for block in MARKDOWN.parse(text):
@@ -628,6 +628,19 @@ def repair_cjk_bold_boundaries(text):
                 if text.startswith("*", position + len(original)):
                     continue
                 changes[position] = (original, replacement)
+        for previous, code, suffix in zip(children, children[1:], children[2:]):
+            if ((previous.type, code.type, suffix.type) != ("text", "code_inline", "text")
+                    or not previous.content.endswith("**") or not suffix.content.startswith("**")
+                    or not CJK_TEXT.match(suffix.content[2:])):
+                continue
+            original = f"**{code.markup}{code.content}{code.markup}**"
+            if raw_block.count(original) != 1:
+                continue
+            location = raw_block.index(original)
+            if (not CJK_TEXT.match(raw_block, location + len(original))
+                    or (location > 0 and raw_block[location - 1] in {"\\", "*"})):
+                continue
+            changes[start + location] = (original, original + " ")
         for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
             if (
                 (previous.type, link.type, label.type, close.type, suffix.type)

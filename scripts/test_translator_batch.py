@@ -819,6 +819,15 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(markdown_problems(source, repaired), [])
         self.assertEqual(repair_cjk_bold_boundaries(f'`{korean.strip()}`\n'), f'`{korean.strip()}`\n')
 
+    def test_cjk_bold_repair_keeps_inline_code_inside_emphasis(self):
+        source = "Use the **`softmax`** function.\n"
+        broken = "ここでは **`softmax`**関数を使用します。\n"
+        fixed = "ここでは **`softmax`** 関数を使用します。\n"
+        self.assertEqual(repair_cjk_bold_boundaries(broken), fixed)
+        self.assertEqual(markdown_problems(source, fixed), [])
+        example = "``text **`softmax`**関数``\n"
+        self.assertEqual(repair_cjk_bold_boundaries(example), example)
+
     def test_page_retries_invalid_markdown_with_the_quality_model(self):
         source = "See **[the guide](guide.md)** and bring your library card.\n"
         broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"
