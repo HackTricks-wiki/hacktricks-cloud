@@ -810,6 +810,12 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(repair_cjk_bold_boundaries(japanese), repaired)
         self.assertEqual(markdown_problems(source, repaired), [])
         self.assertEqual(repair_cjk_bold_boundaries("**Query (Q):** example\n"), "**Query (Q):** example\n")
+        korean = "kubelet은 **Container Runtime Interface (CRI)**를 호출합니다.\n"
+        fixed = "kubelet은 **Container Runtime Interface (CRI)** 를 호출합니다.\n"
+        self.assertEqual(repair_cjk_bold_boundaries(korean), fixed)
+        self.assertEqual(markdown_problems("Call the **Container Runtime Interface (CRI)**.\n", fixed), [])
+        chinese = "**容器网络接口（CNI）**定义插件的行为。\n"
+        self.assertEqual(repair_cjk_bold_boundaries(chinese), "**容器网络接口（CNI）** 定义插件的行为。\n")
 
     def test_cjk_bold_repair_handles_quoted_ascii_words_before_particles(self):
         source = 'Use **"Hello shiny sun!"** as the example.\n'
@@ -1396,6 +1402,22 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(english, english, "ja"), {"link_labels": 2})
         self.assertEqual(copied_reader_labels(english, localized, "ja"), {})
         self.assertEqual(markdown_problems(english, localized), [])
+
+    def test_reader_action_link_labels_are_checked_without_flagging_names_or_code(self):
+        source = (
+            "[**Learn more**](guide.md)\n\n"
+            "[Read the guide to getting started with the example project](start.md)\n\n"
+            "[Read the Docs](https://readthedocs.org/)\n\n"
+            "[`read more`](command.md)\n\n"
+            "[https://example.org](https://example.org)\n"
+        )
+        localized = source.replace("Learn more", "En savoir plus").replace(
+            "Read the guide to getting started with the example project",
+            "Lisez le guide de prise en main du projet d’exemple",
+        )
+        self.assertEqual(copied_reader_labels(source, source, "fr"), {"link_labels": 2})
+        self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
 
     def test_generic_navigation_headings_are_checked_without_treating_cognates_as_english(self):
         original = "# Introduction\n\n## **Overview**\n\n## Further reading\n\n## See also\n\n## Examples\n"

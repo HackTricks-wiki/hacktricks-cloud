@@ -566,6 +566,7 @@ WELCOME_LINK_LABELS = {
     "https://github.com/HackTricks-wiki/hacktricks/blob/master/src/LICENSE.md": {"hacktricks license"},
     "https://creativecommons.org/licenses/by-nc/4.0/": {"creative commons cc by-nc 4.0 deed"},
 }
+READER_ACTION_LINKS = frozenset({"click here", "read more", "learn more", "view on github"})
 VISIBLE_BOLD_MARKER = re.compile(r"(?<!\*)\*{2,3}(?!\*)")
 MARKDOWN_BLOCK_NAMES = {
     "paragraph_open": "paragraphs",
@@ -587,6 +588,7 @@ CJK_TEXT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 CYRILLIC_WORD = re.compile(r"[\u0400-\u052f]{7,}")
 CJK_BOLD_BOUNDARIES = " \t\u00a0\u3000.,!?;:%()。！？、；：，％…（）「」『』《》【】〈〉〔〕［］“”‘’"
 CJK_BOLD_LABEL_END = " \t\u00a0\u3000.,!?;:%。！？、；：，％…"
+CJK_ACRONYM_END = re.compile(r"(?:\([A-Z][A-Z0-9 .-]*\)|（[A-Z][A-Z0-9 .-]*）)$")
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
@@ -609,20 +611,28 @@ def repair_cjk_bold_boundaries(text):
                 if raw_block.count(original) != 1:
                     continue
                 location = raw_block.index(original)
+                followed_by_cjk = CJK_TEXT.match(raw_block, location + len(original)) is not None
                 boundaries = CJK_BOLD_BOUNDARIES
+                if followed_by_cjk and CJK_ACRONYM_END.search(phrase):
+                    boundaries = CJK_BOLD_LABEL_END
                 if not CJK_TEXT.search(phrase):
                     # Keep punctuation such as the closing parenthesis in "Query (Q)".
-                    if not CJK_TEXT.match(raw_block, location + len(original)):
+                    if not followed_by_cjk:
                         continue
                     if phrase[0] == phrase[-1] and phrase[0] in "\"'":
                         boundaries = phrase[0]
                     else:
                         boundaries = CJK_BOLD_LABEL_END
                 body = phrase.strip(boundaries)
-                if not body or body == phrase:
+                if not body:
                     continue
-                prefix_length = len(phrase) - len(phrase.lstrip(boundaries))
-                replacement = f"{phrase[:prefix_length]}**{body}**{phrase[prefix_length + len(body):]}"
+                if body != phrase:
+                    prefix_length = len(phrase) - len(phrase.lstrip(boundaries))
+                    replacement = f"{phrase[:prefix_length]}**{body}**{phrase[prefix_length + len(body):]}"
+                elif followed_by_cjk and phrase.endswith((")", "）")):
+                    replacement = original + " "
+                else:
+                    continue
                 position = start + location
                 if position > 0 and text[position - 1] in {"\\", "*"}:
                     continue
@@ -923,11 +933,9 @@ def markdown_inventory(text):
                     empty_links[href] += 1
                 if (inline.attrGet("title") or "").strip():
                     reader_labels[("Markdown link", href, "title")].append(inline.attrGet("title"))
-                if href in WELCOME_LINK_LABELS:
-                    label = "".join(
-                        part.content for part in label_parts if part.type in {"text", "code_inline"}
-                    )
-                    if " ".join(label.casefold().split()) in WELCOME_LINK_LABELS[href]:
+                if href in WELCOME_LINK_LABELS or all(part.type != "code_inline" for part in label_parts):
+                    label = "".join(part.content for part in label_parts if part.type in {"text", "code_inline"})
+                    if label.strip() and not label.lstrip().startswith(("http://", "https://")):
                         reader_labels[("Markdown link", href, "link_label")].append(label)
             elif inline.type == "image":
                 src = inline.attrGet("src")
@@ -1121,7 +1129,6 @@ def copied_reader_labels(source, localized, language):
     categories = {
         "alt": "image_alternative_text", "title": "tooltips", "aria-label": "accessible_labels",
         "figcaption": "figure_captions", "summary": "disclosure_labels",
-        "link_label": "link_labels",
     }
     label_starts = {"diagram", "download", "image", "list", "map", "open", "photo", "see", "show", "view"}
     counts = Counter()
@@ -1138,7 +1145,7 @@ def copied_reader_labels(source, localized, language):
         return values
 
     for key, labels in original.items():
-        tag, _, attribute = key
+        tag, destination, attribute = key
         if tag == "Markdown reference" or key not in translated:
             continue
         for phrase, count in (words(labels, attribute) & words(translated[key], attribute)).items():
@@ -1154,7 +1161,14 @@ def copied_reader_labels(source, localized, language):
             english_support_label = attribute == "summary" and phrase in {
                 ("support", "hacktricks"), ("support", "hacktricks", "cloud"),
             }
-            if attribute == "link_label" or substantial_english or english_image_description or english_support_label:
+            if attribute == "link_label":
+                text = " ".join(phrase)
+                welcome_labels = WELCOME_LINK_LABELS.get(destination, ())
+                if (text in READER_ACTION_LINKS
+                        or any(text == " ".join(re.findall(r"[^\W\d_]+", label)) for label in welcome_labels)
+                        or (substantial_english and phrase[0] in {"check", "follow", "learn", "read", "see", "view"})):
+                    counts["link_labels"] += count
+            elif substantial_english or english_image_description or english_support_label:
                 counts[categories[attribute]] += count
     return dict(counts)
 
