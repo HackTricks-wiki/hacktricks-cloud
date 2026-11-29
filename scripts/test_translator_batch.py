@@ -1347,6 +1347,20 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn('id="reader-guide"', restored)
         self.assertEqual(restored.count('id="legacy-id"'), 1)
 
+    def test_translation_restores_bookmarks_for_headings_with_references(self):
+        citations = " <sup>[[1]](#references)[[2]](#references)</sup>"
+        source = "# Reading room" + citations + "\n\n## References\n"
+        localized = "# Salle de lecture" + citations + "\n\n## References\n"
+        preserved = preserve_source_heading_anchors(source, localized)
+        self.assertIn('id="reading-room-12"></span>Salle de lecture' + citations, preserved)
+        self.assertEqual(preserve_source_heading_anchors(source, preserved), preserved)
+        self.assertEqual(markdown_problems(source, preserved, allow_source_aliases=True), [])
+        arbitrary = " <sup>2</sup>"
+        self.assertEqual(
+            preserve_source_heading_anchors(source.replace(citations, arbitrary), localized.replace(citations, arbitrary)),
+            localized.replace(citations, arbitrary),
+        )
+
     def test_translation_leaves_ambiguous_heading_structure_alone(self):
         source = "# Overview\n\n## Summary\n"
         localized = "# Présentation\n\n### Synthèse\n"

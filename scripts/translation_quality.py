@@ -1511,6 +1511,7 @@ HEADING_LINK_TAGS = re.compile(
     r"""(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)*""",
     re.I,
 )
+HEADING_CITATION_SUFFIX = re.compile(r"(?:[ \t]*<sup>(?:\[\[\d+\]\]\(#references\))+</sup>)+[ \t]*\Z")
 # mdBook uses Rust's Unicode Alphabetic, Numeric, and White_Space properties.
 HEADING_EDGE_SPACES = regex.compile(r"\A\p{White_Space}+|\p{White_Space}+\Z")
 HEADING_ID_EXCLUDED = regex.compile(r"[^\p{Alphabetic}\p{Number}\p{White_Space}_-]")
@@ -1545,9 +1546,12 @@ def chapter_headings(text):
         children = inline.children or ()
         if attributes:
             children = MARKDOWN.parseInline(inline.content[:attributes.start()])[0].children or ()
-        # Legacy links and bookmarks preserve visible heading text. Other raw HTML
-        # or images may change what the mdBook renderer uses to generate the ID.
-        markup = "".join(child.content for child in children if child.type == "html_inline")
+        # The numeric citation labels contribute to the mdBook ID. Ignore only
+        # their known trailing HTML wrappers when deciding whether to add an alias.
+        citation = HEADING_CITATION_SUFFIX.search(inline.content)
+        markup_children = (MARKDOWN.parseInline(inline.content[:citation.start()])[0].children or ()
+                           if citation else children)
+        markup = "".join(child.content for child in markup_children if child.type == "html_inline")
         text_parts = []
         for child in children:
             if child.type in {"text", "code_inline"}:
