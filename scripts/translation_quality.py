@@ -1716,18 +1716,38 @@ def localize_reference_heading(text, label):
 def legacy_heading_layout_matches(source, previous):
     """Check whether an uncheckpointed chapter can keep its localized heading IDs."""
     problems = markdown_problems(source, previous, allow_source_aliases=True)
-    # Old inline styling can be damaged without changing heading placement,
-    # links, protected literals, or block structure.
-    if set(problems) - {CHANGED_RENDERED_FENCES, CHANGED_INLINE_FORMATTING}:
+    # Old inline styling can be damaged without changing heading placement.
+    drift = set(problems) - {CHANGED_RENDERED_FENCES, CHANGED_INLINE_FORMATTING}
+    if drift - {"changed Markdown lists, block quotes, tables, or thematic breaks",
+                "changed inline or indented code"}:
         return False
 
-    # Legacy code may have been translated. Its placement still has to agree
-    # with the source before a bookmark can be attached to a new heading.
-    return [
-        (fence.section, fence.containers) for fence in markdown_inventory(source).rendered_fences
-    ] == [
-        (fence.section, fence.containers) for fence in markdown_inventory(previous).rendered_fences
-    ]
+    original = markdown_inventory(source)
+    localized = markdown_inventory(previous)
+    old_fences, new_fences = original.rendered_fences, localized.rendered_fences
+    if [(fence.section, fence.containers) for fence in old_fences] != [
+        (fence.section, fence.containers) for fence in new_fences
+    ]:
+        return False
+    if not drift:
+        return True
+
+    # Stable code in multiple sections helps verify heading positions when
+    # an older draft damaged inline literals or formatted adjacent lists.
+    if original.heading_levels != localized.heading_levels:
+        return False
+
+    def unique_code_positions(fences):
+        counts = Counter(fence.payload for fence in fences)
+        return {fence.payload: fence.section for fence in fences if counts[fence.payload] == 1}
+
+    old_positions, new_positions = map(unique_code_positions, (old_fences, new_fences))
+    shared_code = old_positions.keys() & new_positions.keys()
+    return (
+        len(shared_code) > len(old_fences) / 2
+        and len({old_positions[payload] for payload in shared_code}) >= 2
+        and all(old_positions[payload] == new_positions[payload] for payload in shared_code)
+    )
 
 
 def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, trailing_footer=False):
