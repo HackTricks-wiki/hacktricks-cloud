@@ -1583,6 +1583,7 @@
     - [Az - Seamless SSO](pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-seamless-sso.md)    
   - [Az - Post Exploitation](pentesting-cloud/azure-security/az-post-exploitation/README.md)
     - [Az - Service Configuration Secret Disclosure](pentesting-cloud/azure-security/az-post-exploitation/az-service-configuration-disclosure.md)
+    - [Az - Microsoft Graph Change Notifications](pentesting-cloud/azure-security/az-post-exploitation/az-graph-change-notifications-post-exploitation.md)
     - [Az - App Configuration Post Exploitation](pentesting-cloud/azure-security/az-post-exploitation/az-app-configuration-post-exploitation.md)
     - [Az - Batch Post Exploitation](pentesting-cloud/azure-security/az-post-exploitation/az-batch-post-exploitation.md)
     - [Az - Synapse Post Exploitation](pentesting-cloud/azure-security/az-post-exploitation/az-synapse-post-exploitation.md)
