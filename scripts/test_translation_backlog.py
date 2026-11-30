@@ -835,6 +835,20 @@ class TranslationBacklogTests(unittest.TestCase):
                     {"line": 3, "end_line": 5},
                 ])
 
+    def test_copied_prose_ignores_an_exact_quoted_browser_diagnostic(self):
+        diagnostic = (
+            "Refused to execute script from 'https://example.test/script.js' because its MIME type "
+            "('text/plain') is not executable, and strict MIME type checking is enabled."
+        )
+        source = "Read the examples in the browser developer guide before running the demo.\n\n"
+        translated = "Lisez les exemples du guide de développement du navigateur avant de lancer la démonstration.\n\n"
+        quoted = f"> {diagnostic}\n"
+        self.assertFalse(backlog.copied_prose(source + quoted, translated + quoted))
+        self.assertTrue(backlog.copied_prose(source + quoted, source + quoted))
+        self.assertTrue(backlog.copied_prose(source + diagnostic, translated + diagnostic))
+        authored = f"> {diagnostic} Review the application server settings for further details.\n"
+        self.assertTrue(backlog.copied_prose(source + authored, translated + authored))
+
     def test_copy_locations_include_complete_table_rows(self):
         row = "| Print | You can use your library card at the reception desk on every weekday. |"
         source = "| Action | Result |\n| --- | --- |\n" + row + "\n"

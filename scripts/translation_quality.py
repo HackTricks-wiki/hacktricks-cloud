@@ -220,6 +220,13 @@ STANDALONE_CITED_LINK = re.compile(
 )
 
 
+# This exact browser diagnostic is useful as a searchable quotation.
+QUOTED_BROWSER_MIME_DIAGNOSTIC = re.compile(
+    r"(?m)^[ \t]*>[ \t]*Refused to execute script from [^\r\n]+ because its MIME type "
+    r"[^\r\n]+ is not executable, and strict MIME type checking is enabled\.[ \t]*\r?$"
+)
+
+
 @lru_cache(maxsize=128)
 def reader_text(text, *, include_quotes=True):
     """Keep prose while removing code, reference syntax, and optional quoted text."""
@@ -243,6 +250,7 @@ def reader_text(text, *, include_quotes=True):
             lambda match: "" if (match[2], match[1]) in references else match[0], text,
         )
     text = re.sub(r"(?m)^\s*## References[ \t]*$|^- \[\d+\] .*?$", "", text)
+    text = QUOTED_BROWSER_MIME_DIAGNOSTIC.sub("", text)
     if not include_quotes:
         text = re.sub(r"<blockquote\b[^>]*>.*?</blockquote\s*>", "", text, flags=re.S | re.I)
         text = re.sub(r"(?m)^[ \t]*>.*$", "", text)
