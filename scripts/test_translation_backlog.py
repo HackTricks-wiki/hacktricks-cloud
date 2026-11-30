@@ -65,8 +65,12 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
             backlog.check_rendered_code(source, rendered.replace("    Write-Output", "Write-Output"))
 
-    def test_rendered_code_checks_c_and_web_language_fences(self):
-        for language in ("c", "cpp", "javascript", "js", "typescript", "ts"):
+    def test_rendered_code_checks_plain_language_fences(self):
+        for language in (
+            "c", "cpp", "csharp", "cs", "css", "dockerfile", "go", "html", "ini", "java",
+            "javascript", "js", "kotlin", "perl", "php", "plaintext", "rb", "ruby", "sql",
+            "swift", "ts", "typescript", "xml",
+        ):
             with self.subTest(language=language):
                 body = 'if (left < right) {\n    return left & right;\n}\n'
                 source = f"```{language}\n{body}```\n"
