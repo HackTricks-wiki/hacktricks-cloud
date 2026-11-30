@@ -65,6 +65,15 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
             backlog.check_rendered_code(source, rendered.replace("    Write-Output", "Write-Output"))
 
+    def test_rendered_code_checks_indented_blocks_even_when_fences_match(self):
+        source = "```text\nstart\n  finish & save\n```\n\n    start\n      finish & save\n"
+        block = "<pre><code>start\n  finish &amp; save\n</code></pre>"
+        backlog.check_rendered_code(source, block + block)
+        with self.assertRaisesRegex(ValueError, "1 indented code examples are missing or changed"):
+            backlog.check_rendered_code(source, block)
+        with self.assertRaisesRegex(ValueError, "1 indented code examples are missing or changed"):
+            backlog.check_rendered_code(source, block + block.replace("  finish", "finish"))
+
     def test_rendered_code_counts_markdown_and_raw_html_examples_separately(self):
         example = "first & second"
         escaped = escape(example)
