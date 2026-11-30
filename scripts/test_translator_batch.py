@@ -2527,6 +2527,33 @@ class TranslationBatchTests(unittest.TestCase):
                     translator.translate_file("French", source, target, "gpt-4o", None, "fr")
             self.assertEqual(target.read_text(encoding="utf-8"), translated_link + translated_definition)
 
+    def test_page_retries_an_english_sentence_copied_from_a_different_chunk(self):
+        first = (
+            "The branch library has reopened after the renovations and is open to all visitors.\n\n"
+            "Groups can reserve the meeting room by filling in the form at reception.\n\n"
+        )
+        second = "The library will send you a confirmation email when your request has been approved.\n"
+        translated_first = (
+            "La bibliothèque de quartier a rouvert ses portes après les travaux. "
+            "Elle accueille de nouveau toutes les personnes qui souhaitent consulter les collections.\n\n"
+            "Les groupes peuvent réserver la salle de réunion en remplissant le formulaire à l’accueil.\n\n"
+        )
+        mixed_first = translated_first.rstrip() + " " + second.strip() + "\n\n"
+        translated_second = "La bibliothèque vous enverra un courriel de confirmation après validation de votre demande.\n"
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.md"
+            target = Path(directory) / "output.md"
+            source.write_text(first + second, encoding="utf-8")
+            with (patch.object(translator, "split_text", return_value=[first, second]),
+                  patch.object(translator, "translate_text", side_effect=[
+                      mixed_first, translated_second, translated_first, translated_second,
+                  ]) as request):
+                translator.translate_file("French", source, target, "gpt-4o", None, "fr")
+            self.assertEqual(request.call_count, 4)
+            self.assertIn("returned untranslated or wrong-language reader prose", request.call_args.kwargs["retry_problems"])
+            self.assertEqual(target.read_text(encoding="utf-8"), translated_first + translated_second)
+
     def test_failed_page_fails_the_entire_batch(self):
         calls = []
 
