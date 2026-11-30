@@ -819,6 +819,22 @@ class TranslationBacklogTests(unittest.TestCase):
             {"line": 3, "end_line": 3},
         ])
 
+    def test_copy_locations_include_rendered_html_labels(self):
+        copied = "Where you can find the books that are available in the library"
+        summary = f"<details>\n<summary>{copied}</summary>\n</details>\n"
+        caption = f"<figure>\n<figcaption>{copied}</figcaption>\n</figure>\n"
+        for label in (summary, caption):
+            with self.subTest(label=label):
+                source = f"# Library\n\n{label}"
+                quoted = "".join(f"> {line}\n" for line in label.splitlines())
+                localized = (
+                    f"# Bibliothèque\n\n{label}\n{quoted}\n"
+                    f"```html\n{label}```\n\n<pre>\n{label}</pre>\n"
+                )
+                self.assertEqual(backlog.copied_english_prose_locations(source, localized), [
+                    {"line": 3, "end_line": 5},
+                ])
+
     def test_copy_locations_include_complete_table_rows(self):
         row = "| Print | You can use your library card at the reception desk on every weekday. |"
         source = "| Action | Result |\n| --- | --- |\n" + row + "\n"
