@@ -425,7 +425,7 @@ def spanish_prose_locations(text, branch):
 
 
 def copied_english_prose_locations(source, localized):
-    """Locate copied English in rendered paragraphs and tables, for audit only."""
+    """Locate copied English in rendered paragraphs, tables, and authored callouts."""
     def sentences(text):
         return set(english_sentences(reader_text(text, include_quotes=False))) | set(
             english_sentences(soft_wrapped_prose(text)),
@@ -440,10 +440,20 @@ def copied_english_prose_locations(source, localized):
         return not (copied_blocks.isdisjoint(prose_segments(block, include_quotes=False))
                     and copied_sentences.isdisjoint(sentences(block)))
 
-    if not copied_blocks and not copied_sentences:
-        return []
     # A match can contain several cells and only occur in the complete Markdown row.
-    return prose_locations(localized, matches, include_table_rows=True)
+    locations = (prose_locations(localized, matches, include_table_rows=True)
+                 if copied_blocks or copied_sentences else [])
+    copied_callouts = set(english_sentences(authored_callout_text(source))) & set(
+        english_sentences(authored_callout_text(localized)),
+    )
+    if not copied_callouts:
+        return locations
+    ranges = {(item["line"], item["end_line"]) for item in locations}
+    for lines, block in authored_callout_blocks(localized):
+        if lines and not copied_callouts.isdisjoint(english_sentences(reader_text(block, include_quotes=False))):
+            start, end = lines
+            ranges.add((start + 1, end))
+    return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
 
 def cyrillic_prose_locations(source, text, branch):
@@ -973,21 +983,23 @@ def soft_wrapped_prose(text):
     return reader_text("\n\n".join(paragraphs), include_quotes=False)
 
 
-def authored_callout_text(text):
-    """Collect reader instructions inside callouts, excluding ordinary quotations."""
+def authored_callout_blocks(text):
+    """Yield line ranges and content inside callouts, excluding ordinary quotations."""
     if "[!" not in text:
-        return ""
+        return
     tokens = parsed_markdown(text).tokens
     scopes = []
-    paragraphs = []
     for index, token in enumerate(tokens):
         if token.type == "blockquote_open":
             scopes.append(bool(callout_start(tokens, index)))
         elif token.type == "blockquote_close":
             scopes.pop()
         elif token.type == "inline" and scopes and all(scopes):
-            paragraphs.append(CALLOUT_MARKER.sub("", token.content).replace("\n", " "))
-    return reader_text("\n\n".join(paragraphs), include_quotes=False)
+            yield token.map, CALLOUT_MARKER.sub("", token.content).replace("\n", " ")
+
+
+def authored_callout_text(text):
+    return reader_text("\n\n".join(block for _, block in authored_callout_blocks(text)), include_quotes=False)
 
 
 def visible_inline_content(children):

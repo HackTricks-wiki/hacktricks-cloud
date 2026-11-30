@@ -689,6 +689,20 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(report["partly_untranslated_locations"], {path: [{"line": 3, "end_line": 4}]})
         self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
 
+    def test_copy_locations_report_authored_callouts_and_omit_quotes(self):
+        copied = "You can return the books that you borrowed to the desk by the front door."
+        source = f"# Library\n\n> [!NOTE]\n> {copied}\n"
+        localized = (
+            f"# Bibliothèque\n\n> {copied}\n\n"
+            f"> [!NOTE]\n> {copied}\n> Ceci est une note de la bibliothèque.\n"
+            f">\n> > {copied}\n\n"
+            f"```markdown\n> [!NOTE]\n> {copied}\n```\n"
+        )
+        locations = backlog.copied_english_prose_locations
+        self.assertEqual(locations(source, localized), [{"line": 5, "end_line": 7}])
+        self.assertEqual(locations(source, f"> {copied}\n"), [])
+        self.assertEqual(locations(f"> {copied}\n", localized), [])
+
     def test_copy_locations_include_complete_table_rows(self):
         row = "| Print | You can use your library card at the reception desk on every weekday. |"
         source = "| Action | Result |\n| --- | --- |\n" + row + "\n"
