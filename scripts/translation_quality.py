@@ -205,6 +205,13 @@ def ignored_prose_spans(text):
     return tuple(code), tuple(quotes)
 
 
+# Legacy reference lists sometimes put one unformatted identifier on each line.
+# Treat those as names so the words separated by underscores cannot look like a sentence.
+TECHNICAL_IDENTIFIER_LINE = re.compile(
+    r"(?m)^[ \t]*(?:[A-Za-z][A-Za-z0-9]*\$)?[A-Za-z][A-Za-z0-9]*(?:\\?_[A-Za-z0-9]+)+\\?[ \t]*\r?$"
+)
+
+
 @lru_cache(maxsize=128)
 def reader_text(text, *, include_quotes=True):
     """Keep prose while removing code, reference syntax, and optional quoted text."""
@@ -224,6 +231,8 @@ def reader_text(text, *, include_quotes=True):
     if not include_quotes:
         text = re.sub(r"<blockquote\b[^>]*>.*?</blockquote\s*>", "", text, flags=re.S | re.I)
         text = re.sub(r"(?m)^[ \t]*>.*$", "", text)
+    if "_" in text:
+        text = TECHNICAL_IDENTIFIER_LINE.sub("", text)
     return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
 
 
