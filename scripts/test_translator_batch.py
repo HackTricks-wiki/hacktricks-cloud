@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -2436,6 +2437,41 @@ class TranslationBatchTests(unittest.TestCase):
                     )
                 self.assertEqual(str(failure.exception.__cause__), "API failed")
         self.assertCountEqual(calls, ["src/okay.md", "src/broken.md"])
+
+    def test_failed_batch_reuses_only_validated_chapter_drafts(self):
+        source = "# Room\n\nUse the lamp when the room is too dark to read the directions.\n\n```text\non\n```\n"
+        localized = "# Salle\n\nAllumez la lampe si la pièce est trop sombre pour lire les consignes.\n\n```text\non\n```\n"
+        good, broken, corrupt = ("src/complete.md", "src/failed.md", "src/stale.md")
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            Path("src").mkdir()
+            for path in (good, broken, corrupt):
+                Path(path).write_text(source, encoding="utf-8")
+            drafts = {path: Path("cache", path) for path in (good, broken, corrupt)}
+
+            def translate(_language, path, destination, _model, _client, *, branch):
+                if path == broken:
+                    raise RuntimeError("API failed")
+                output = Path(destination)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(localized, encoding="utf-8")
+
+            with tempfile.TemporaryDirectory() as destination:
+                with (
+                    patch.object(translator, "_get_encoding_for_model"),
+                    patch.object(translator, "translate_file", side_effect=translate),
+                    self.assertRaisesRegex(RuntimeError, "1 pages failed translation"),
+                ):
+                    translator.translate_selected_files(
+                        "French", [good, broken], destination, "gpt-4o", None, 2, "fr", drafts=drafts,
+                    )
+
+            self.assertFalse(drafts[broken].exists())
+            drafts[corrupt].write_text(localized.replace("\non\n", "\noff\n"), encoding="utf-8")
+            with tempfile.TemporaryDirectory() as retry:
+                self.assertEqual(translator.restore_translation_drafts(drafts, retry, "fr"), {good})
+                self.assertEqual(Path(retry, good).read_text(encoding="utf-8"), localized)
+                self.assertFalse(Path(retry, corrupt).exists())
+                self.assertEqual(translator.restore_translation_drafts(drafts, retry, "ja"), set())
 
     def test_broken_directives_retry_with_exact_source_markup(self):
         source = "Read this.\n{{#ref}}\n../README.md\n{{#endref}}\nMore details."

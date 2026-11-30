@@ -408,12 +408,25 @@ jobs:
           fi
           python /tmp/compare_and_fix_refs.py --report-only --files-unmatched-paths /tmp/ref-mismatches.txt
 
+      - name: Restore validated translation drafts
+        id: translation-drafts
+        if: >-
+          ${{ github.ref == 'refs/heads/master' &&
+          !inputs.publish_reviewed && !inputs.navigation_only && !inputs.landing_only }}
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/translation-drafts
+          key: translation-drafts-v1-${{ matrix.branch }}-${{ env.SOURCE_REF }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: translation-drafts-v1-${{ matrix.branch }}-${{ env.SOURCE_REF }}-${{ github.run_id }}-
+
       - name: Translate and verify pending pages
         if: ${{ !inputs.landing_only }}
         shell: bash
         env:
           OPENAI_API_KEY: ${{ !inputs.publish_reviewed && secrets.OPENAI_API_KEY || '' }}
           BATCH_SIZE: ${{ inputs.batch_size || '80' }}
+          CACHE_TRANSLATION_DRAFTS: ${{ steps.translation-drafts.outcome == 'success' }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
         run: |
@@ -465,6 +478,9 @@ jobs:
           last_batch="${batches[${#batches[@]}-1]}"
           for batch in "${batches[@]}"; do
             options=()
+            if [[ "$CACHE_TRANSLATION_DRAFTS" == true ]]; then
+              options+=(--draft-dir "$RUNNER_TEMP/translation-drafts")
+            fi
             if [[ "$RETRY_ONLY" == true ]]; then
               options+=(--chapters-only --defer-push)
             elif [[ "$batch" != "$last_batch" ]]; then
@@ -738,6 +754,14 @@ jobs:
           aws s3 sync ./book "s3://hacktricks-cloud/$BRANCH" --delete
           bash /tmp/upload_immutable_images.sh hacktricks-cloud "$BRANCH"
           echo "Sync completed"
+
+      - name: Save validated translation drafts after a failure
+        if: ${{ failure() && steps.translation-drafts.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/translation-drafts
+          key: ${{ steps.translation-drafts.outputs.cache-primary-key }}
 
   finalize-deployment:
     name: Finalize translated deployment

@@ -1451,7 +1451,47 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
     return [path for path in paths if path not in repaired]
 
 
-def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *, fallback_model=None):
+def restore_translation_drafts(drafts, dest_folder, branch):
+    """Stage cached pages only when they still pass the chapter checks."""
+    restored = set()
+    for path, draft in drafts.items():
+        try:
+            if not draft.is_file() or draft.is_symlink():
+                continue
+            localized = draft.read_bytes()
+            if chapter_validation_problems(Path(path).read_bytes().decode("utf-8"), localized.decode("utf-8"), branch):
+                continue
+        except (OSError, UnicodeError):
+            continue
+        target = Path(dest_folder, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(localized)
+        restored.add(path)
+        print(f"Reused a validated translation draft for {path}")
+    return restored
+
+
+def save_translation_draft(path, staged, draft, branch):
+    """Keep only fully validated pages and replace each cache entry atomically."""
+    try:
+        localized = staged.read_bytes()
+        if chapter_validation_problems(Path(path).read_bytes().decode("utf-8"), localized.decode("utf-8"), branch):
+            return
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=draft.parent, delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                output.write(localized)
+                output.close()
+                temporary.replace(draft)
+            finally:
+                temporary.unlink(missing_ok=True)
+    except (OSError, UnicodeError):
+        print(f"Could not save the translation draft for {path}")
+
+
+def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *,
+                             fallback_model=None, drafts=None):
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
         _get_encoding_for_model(model)
@@ -1471,6 +1511,10 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
             except Exception as exc:
                 failures.append((futures[future], exc))
                 print(f'Translation failed for {futures[future]}: {exc}')
+            else:
+                path = futures[future]
+                if drafts and path in drafts:
+                    save_translation_draft(path, Path(dest_folder, path), drafts[path], branch)
     if failures:
         details = '; '.join(f'{path}: {exc}' for path, exc in failures)
         raise RuntimeError(
@@ -1500,6 +1544,7 @@ if __name__ == "__main__":
     parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
     parser.add_argument('--chapters-only', action='store_true', help='Update only the selected chapters and translation checkpoint.')
     parser.add_argument('--defer-push', action='store_true', help='Keep chapter-only commits local until rendered validation.')
+    parser.add_argument('--draft-dir', type=Path, help='Keep validated chapter drafts here for retries of the same source.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
     parser.add_argument('--record-source', action='store_true', help='Commit translation coverage with the translated pages.')
     parser.add_argument('--file-list', help='Newline-delimited file of pages to translate.')
@@ -1573,11 +1618,18 @@ if __name__ == "__main__":
         parser.error("--chapters-only requires --record-source and explicit chapter files")
     if args.defer_push and not args.chapters_only:
         parser.error("--defer-push requires --chapters-only")
+    if args.draft_dir and (not args.record_source or args.navigation_only):
+        parser.error("--draft-dir requires --record-source and chapter translation")
 
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
             pages = stage_markup_repairs(pages, dest_folder, source_files, state, assumed_baseline, branch)
+        drafts = {}
+        if args.draft_dir:
+            drafts = {path: args.draft_dir / branch / source_files[path] / path for path in pages}
+            restored = restore_translation_drafts(drafts, dest_folder, branch)
+            pages = [path for path in pages if path not in restored]
         if pages or SUMMARY_PATH in translate_files:
             model = select_openai_model(args.model)
             print(f"Using OpenAI model: {model}")
@@ -1589,7 +1641,7 @@ if __name__ == "__main__":
             )
             translate_selected_files(
                 args.language, pages, dest_folder, model, client, args.threads, args.branch,
-                fallback_model=fallback_model,
+                fallback_model=fallback_model, drafts=drafts,
             )
             if SUMMARY_PATH in translate_files:
                 previous = None
