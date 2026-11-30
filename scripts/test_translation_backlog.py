@@ -56,6 +56,14 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 inline code spans are missing or changed"):
             backlog.check_rendered_code(source, missing + "<pre><code>a&amp;b</code></pre>")
 
+    def test_rendered_code_preserves_powershell_fence_indentation(self):
+        body = 'if ($ready) {\n    Write-Output "ready"\n}\n'
+        source = f"```powershell\n{body}```\n"
+        rendered = f'<pre><code class="language-powershell">{body}</code></pre>'
+        backlog.check_rendered_code(source, rendered)
+        with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
+            backlog.check_rendered_code(source, rendered.replace("    Write-Output", "Write-Output"))
+
     def test_changed_and_added_pages_resume_from_recorded_blobs(self):
         self.assertEqual(
             backlog.pending("af", "master", set()),
