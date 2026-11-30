@@ -373,6 +373,29 @@ def local_image_references(source, page):
     return references
 
 
+def verify_requested_image_assets(branch, source, chapters):
+    # A chapter-only retry keeps the localized asset tree and preserves image targets.
+    texts = read_blobs(source[path] for path in chapters)
+    references = {
+        path: local_image_references(texts[source[path]], chapter_html_path(path))
+        for path in chapters
+    }
+    if not any(references.values()):
+        return
+    assets = tracked_image_paths(branch)
+    missing = [
+        f"{chapter}: {image}"
+        for chapter, images in references.items()
+        for image in sorted(images.keys() - assets)
+    ]
+    if missing:
+        raise SystemExit(
+            f"{branch}: chapter-only retry cannot publish with missing local images. "
+            "Fix the source reference or commit the asset to the localized branch before retrying.\n"
+            + "\n".join(missing)
+        )
+
+
 def check_rendered_images(source, main, page, book_dir):
     expected = local_image_references(source, page)
     if not expected:
@@ -858,7 +881,8 @@ def main() -> None:
         for page in pages:
             print(page.as_posix())
     elif args.action in {"plan", "check-retry-paths"}:
-        explicit = requested_chapter_paths(markdown_blobs(args.source_ref), requested) if args.only_requested else None
+        source = markdown_blobs(args.source_ref) if args.only_requested else None
+        explicit = requested_chapter_paths(source, requested) if args.only_requested else None
         if args.action == "check-retry-paths":
             if explicit is None:
                 validate_retry_paths(markdown_blobs(args.source_ref), requested)
@@ -869,6 +893,7 @@ def main() -> None:
             if args.extras:
                 parser.error("--extras cannot be combined with --only-requested")
             verify_requested_chapters_in_summary(explicit, args.language)
+            verify_requested_image_assets(args.language, source, explicit)
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
