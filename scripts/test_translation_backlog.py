@@ -75,9 +75,16 @@ class TranslationBacklogTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
                     backlog.check_rendered_code(source, rendered.replace("  second", "second"))
 
-        for info in ('rust', 'rust,no_run', 'text,hidelines=~', ''):
+        for info in ('rust', 'rust,no_run', 'text,hidelines=~'):
             with self.subTest(info=info):
                 backlog.check_rendered_code(f"```{info}\n{body}```\n", '')
+
+    def test_rendered_code_checks_unlabeled_fences(self):
+        source = "# Example\n\n```\n# Comment\n  first & second\n```\n"
+        rendered = "<pre><code># Comment\n  first &amp; second\n</code></pre>"
+        backlog.check_rendered_code(source, rendered)
+        with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
+            backlog.check_rendered_code(source, rendered.replace("# Comment\n", ""))
 
     def test_rendered_code_checks_indented_blocks_even_when_fences_match(self):
         source = "```text\nstart\n  finish & save\n```\n\n    start\n      finish & save\n"
