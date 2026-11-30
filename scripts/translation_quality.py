@@ -688,8 +688,37 @@ HEADING_ATTRIBUTES = re.compile(r"(?:^|\s+)\{([^{}]+)\}\s*$")
 TASK_LIST_MARKER = re.compile(r"^\[([ xX])\](?:\s|$)")
 CALLOUT_MARKER = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)", re.I)
 TAB_DIRECTIVE_LINE = re.compile(
-    r"^[ \t]*(\{\{#(?:tabs?|endtabs?)(?:[ \t]+[^{}\r\n]*)?\}\})[ \t]*$", re.M,
+    r"^[ \t]*(\{\{#(tabs?|endtabs?)(?:[ \t]+[^{}\r\n]*)?\}\})[ \t]*$", re.M,
 )
+
+
+def malformed_tab_directive(text):
+    """Find an unmatched mdBook tab boundary in reader prose."""
+    if "{{#tab" not in text and "{{#endtab" not in text:
+        return None
+
+    stack = []
+    for token in parsed_markdown(text).tokens:
+        if token.type != "inline" or not token.map:
+            continue
+        for match in TAB_DIRECTIVE_LINE.finditer(token.content):
+            kind = match[2]
+            line = token.map[0] + token.content.count("\n", 0, match.start()) + 1
+            if kind == "tabs" or (kind == "tab" and stack and stack[-1][0] == "endtabs"):
+                stack.append(("end" + kind, line))
+            elif stack and kind == stack[-1][0]:
+                stack.pop()
+            elif stack:
+                expected, opening = stack[-1]
+                return f"line {line}: missing {{{{#{expected}}}}} for the directive on line {opening}"
+            else:
+                return f"line {line}: {{{{#{kind}}}}} outside a tab group"
+    if stack:
+        expected, opening = stack[-1]
+        return f"line {opening}: missing {{{{#{expected}}}}}"
+    return None
+
+
 NESTED_BLOCK_TYPES = frozenset({
     "blockquote_open", "blockquote_close", "bullet_list_open", "bullet_list_close",
     "ordered_list_open", "ordered_list_close", "list_item_open", "list_item_close",

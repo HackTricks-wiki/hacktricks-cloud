@@ -293,6 +293,37 @@ class TranslationBacklogTests(unittest.TestCase):
                     backlog.main()
             self.assertIn("src/new.md", backlog.pending("af", "master", set()))
 
+    def test_plans_check_tab_boundaries_in_pinned_source_before_translation(self):
+        page = Path("src/old.md")
+        source = (
+            '{{#tabs }}\n\n{{#tab name="First" }}\n\n'
+            '```text\n{{#endtabs }}\n```\n\n'
+            '{{#tab name="Second" }}\n\nDescription.\n\n{{#endtab }}\n\n{{#endtabs }}\n'
+        )
+        page.write_text(source, encoding="utf-8")
+        self.git("commit", "-am", "Add an unclosed tab")
+        invalid_source = self.git("rev-parse", "master")
+
+        nested = '{{#tabs }}\n\n{{#tab name="Nested" }}\n\nContent.\n\n{{#endtab }}\n\n{{#endtabs }}'
+        page.write_text(source.replace('{{#tab name="Second" }}', nested + '\n\n{{#endtab }}\n\n'
+                                        '{{#tab name="Second" }}'), encoding="utf-8")
+        self.git("commit", "-am", "Close the first tab after a nested tab group")
+
+        output = self.root / "pending.txt"
+        args = ["backlog", "plan", "--language", "af", "--output", str(output)]
+        modes = ([], ["--only-requested", "--extra-env", "RETRY_FILES"])
+        with patch.dict(os.environ, {"RETRY_FILES": str(page)}):
+            for mode in modes:
+                with self.subTest(mode=mode):
+                    output.unlink(missing_ok=True)
+                    with patch.object(sys, "argv", [*args, *mode, "--source-ref", invalid_source]):
+                        with self.assertRaisesRegex(SystemExit, r"src/old\.md: line 9: missing .*endtab.* line 3"):
+                            backlog.main()
+                    self.assertFalse(output.exists())
+                    with patch.object(sys, "argv", [*args, *mode, "--source-ref", "master"]):
+                        backlog.main()
+                    self.assertIn("src/old.md", output.read_text().splitlines())
+
     def test_chapter_retry_checks_pinned_image_targets_before_writing_a_translation_plan(self):
         image = Path("src/images/site map.png")
         image.parent.mkdir()

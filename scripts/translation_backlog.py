@@ -26,7 +26,8 @@ from translation_quality import (
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
-    ChapterHTML, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
+    ChapterHTML, malformed_tab_directive, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main,
+    translation_request_locations,
 )
 
 INSTALLATION_COMMENTS = {
@@ -389,9 +390,18 @@ def local_image_references(source, page):
     return references
 
 
-def verify_requested_image_assets(branch, source, chapters, *, source_ref=None):
+def verify_planned_source(branch, source, chapters, *, source_ref=None):
     # Chapter-only retries retain localized images. Regular runs sync the pinned English assets.
     texts = read_blobs(source[path] for path in chapters)
+    invalid_tabs = [
+        f"{path}: {problem}"
+        for path in chapters
+        if (problem := malformed_tab_directive(texts[source[path]]))
+    ]
+    if invalid_tabs:
+        raise SystemExit(f"{branch}: fix unbalanced mdBook tabs in the English source before translation.\n"
+                         + "\n".join(invalid_tabs))
+
     references = {
         path: local_image_references(texts[source[path]], chapter_html_path(path))
         for path in chapters
@@ -910,7 +920,7 @@ def main() -> None:
             if args.extras:
                 parser.error("--extras cannot be combined with --only-requested")
             verify_requested_chapters_in_summary(explicit, args.language)
-            verify_requested_image_assets(args.language, source, explicit)
+            verify_planned_source(args.language, source, explicit)
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
@@ -921,7 +931,7 @@ def main() -> None:
                 summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
                 linked = set(sidebar_chapters(summary))
                 chapters = [path for path in paths if path in linked]
-                verify_requested_image_assets(args.language, source, chapters, source_ref=args.source_ref)
+                verify_planned_source(args.language, source, chapters, source_ref=args.source_ref)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
