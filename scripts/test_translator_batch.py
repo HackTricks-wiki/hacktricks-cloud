@@ -1837,6 +1837,48 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(pending, [])
             self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), existing.replace(drifted, target))
 
+    def test_markup_only_retries_never_create_an_openai_client(self):
+        cli = str(Path(translator.__file__).resolve())
+        guide, missing = "src/guide.md", "src/missing.md"
+        english = "# Desk\n\nCompare the number on the desk label with `0x41`.\n"
+        draft = "# Bureau\n\nComparez le numéro indiqué sur le bureau avec 0x41.\n"
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            def git(*args):
+                return subprocess.check_output(["git", *args], text=True).strip()
+
+            git("init", "--initial-branch=master")
+            git("config", "user.name", "Translation test")
+            git("config", "user.email", "translation@example.org")
+            Path("src").mkdir()
+            for path in (guide, missing):
+                Path(path).write_text(english, encoding="utf-8")
+            git("add", "src")
+            git("commit", "-m", "English source")
+            revision = git("rev-parse", "HEAD")
+            git("checkout", "-b", "fr")
+            Path(guide).write_text(draft, encoding="utf-8")
+            git("commit", "-am", "Existing French text")
+            original = git("rev-parse", "HEAD")
+            git("checkout", "--detach", revision)
+
+            args = [cli, "--language", "French", "--branch", "fr", "--api-key", "",
+                    "--source-ref", revision, "--initial-source-ref", revision, "--record-source",
+                    "--chapters-only", "--defer-push", "--repair-markup-only", "--file-paths"]
+            with patch("openai.OpenAI") as client:
+                with patch.object(sys, "argv", [*args, f"{guide},{missing}"]):
+                    with self.assertRaisesRegex(SystemExit, "Markup-only repair could not validate: src/missing.md"):
+                        runpy.run_path(cli, run_name="__main__")
+                self.assertEqual(git("rev-parse", "fr"), original)
+                with patch.object(sys, "argv", [*args, guide]):
+                    runpy.run_path(cli, run_name="__main__")
+                    repaired = git("rev-parse", "fr")
+                    git("checkout", "--detach", revision)
+                    runpy.run_path(cli, run_name="__main__")
+                client.assert_not_called()
+
+            self.assertEqual(git("rev-parse", "fr"), repaired)
+            self.assertIn("avec `0x41`.", git("show", f"fr:{guide}"))
+
     def test_staging_inline_layout_repair_preserves_existing_translation(self):
         path = "src/records.md"
         original = "`length (2 bytes) | fields | CRC (4 bytes)`"
