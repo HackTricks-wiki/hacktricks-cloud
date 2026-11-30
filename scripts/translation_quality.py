@@ -657,6 +657,11 @@ class ChapterHTML(HTMLParser):
 
 MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
 
+# mdurl exposes its URL caches while populating them. Initialize both on import
+# before translator workers can normalize Markdown links or autolink labels.
+MARKDOWN.normalizeLink("")
+MARKDOWN.normalizeLinkText("")
+
 
 class ParsedMarkdown(NamedTuple):
     tokens: tuple[Token, ...]
