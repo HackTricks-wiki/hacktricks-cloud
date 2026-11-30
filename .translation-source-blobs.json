@@ -16,7 +16,7 @@
     "src/pentesting-ci-cd/cloudflare-security/README.md": "f0f128fac111073dd1372be982df83cf358d88c9",
     "src/pentesting-ci-cd/cloudflare-security/cloudflare-domains.md": "e0856aefffd3b043fdbb125b8bc61da619f0b270",
     "src/pentesting-ci-cd/cloudflare-security/cloudflare-workers-pass-through-proxy-ip-rotation.md": "075f375fb389627c8d12f0934b332eeb05868f92",
-    "src/pentesting-ci-cd/cloudflare-security/cloudflare-zero-trust-network.md": "9531b34361553346916def96af6b9cfd3712e96b",
+    "src/pentesting-ci-cd/cloudflare-security/cloudflare-zero-trust-network.md": "6e5cd6b799ddb2ddfb9d6f38c879f8c8b82b0d01",
     "src/pentesting-ci-cd/concourse-security/README.md": "b7b926320094e20174a9f819143c0dc061b097ca",
     "src/pentesting-ci-cd/concourse-security/concourse-architecture.md": "603fcc015f34a1d4932988500aada98c6f14862a",
     "src/pentesting-ci-cd/concourse-security/concourse-enumeration-and-attacks.md": "2a4937b8d197b052934c168a864d99369e700fba",
