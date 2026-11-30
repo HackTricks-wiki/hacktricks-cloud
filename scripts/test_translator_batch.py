@@ -2181,6 +2181,14 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, localized)
         self.assertEqual(translate.call_count, 2)
 
+    def test_standalone_korean_request_for_markdown_is_rejected(self):
+        source = "### Screenshot\n"
+        request = "번역할 원문이 제공되지 않았습니다. Markdown 내용을 붙여 넣거나 스크린샷을 업로드해 주세요.\n"
+        self.assertEqual(translator.translation_request_locations(source, request), [{"line": 1, "end_line": 1}])
+        self.assertFalse(translator.translation_request_locations(request, request))
+        self.assertFalse(translator.translation_request_locations(source, f"```text\n{request}```\n> {request}"))
+        self.assertFalse(translator.translation_request_locations(source, "스크린샷을 업로드해 주세요.\n"))
+
     def test_page_retries_copied_section_headings_and_preserves_bookmarks(self):
         source_text = "# BookStack\n\n## **Requirements** {#requirements}\n\n## References\n"
         localized = source_text.replace("**Requirements**", "**Prérequis**")

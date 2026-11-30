@@ -415,6 +415,7 @@ TRANSLATION_REQUESTS = frozenset(phrase.casefold() for phrase in (
     "Veuillez fournir le contenu du fichier à traduire",
     "कृपया अनुवाद के लिए मूल अंग्रेज़ी सामग्री साझा करें",
     "翻訳する本文がありません",
+    "번역할 원문이 제공되지 않았습니다. Markdown 내용을 붙여 넣거나 스크린샷을 업로드해 주세요",
     "Brak treści do przetłumaczenia",
     "Nenhum conteúdo em inglês foi fornecido para tradução",
     "Pošaljite sadržaj fajla za prevođenje",
