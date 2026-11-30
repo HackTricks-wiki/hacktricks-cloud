@@ -466,6 +466,21 @@ TRANSLATION_REQUESTS = frozenset(phrase.casefold() for phrase in (
     "Çevrilecek İngilizce metni paylaşın",
     "Немає тексту для перекладу",
     "未提供待翻译的英文内容",
+    # Standalone replies observed where the source had a short screenshot heading.
+    "Please provide the screenshot or source text to translate",
+    "Laai asseblief die screenshot op of verskaf die teks wat vertaal moet word",
+    "Bitte lade den Screenshot hoch oder füge den Markdown-Inhalt hier ein, damit ich ihn übersetzen kann",
+    "Δεν παρέχεται εικόνα ή κείμενο προς μετάφραση",
+    "No se ha adjuntado ningún contenido ni imagen para traducir",
+    "कृपया अनुवाद के लिए screenshot अपलोड करें या उसका टेक्स्ट साझा करें",
+    "Non è stata fornita alcuna immagine o testo da tradurre",
+    "翻訳するテキストまたはスクリーンショットが提供されていません。翻訳対象の内容を送ってください",
+    "Nie otrzymałem obrazu ani tekstu do przetłumaczenia. Prześlij screenshot lub wklej treść Markdown",
+    "Não foi possível acessar o conteúdo da captura de tela",
+    "Nije dostavljen sadržaj za prevođenje. Molimo pošaljite tekst ili sliku",
+    "Lütfen çevrilecek içeriğin ekran görüntüsünü veya metnini paylaşın",
+    "Будь ласка, надішліть зображення або текст, який потрібно перекласти",
+    "请上传截图或粘贴需要翻译的 Markdown 内容",
 ))
 
 

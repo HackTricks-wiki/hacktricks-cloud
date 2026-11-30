@@ -2296,6 +2296,21 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertFalse(translator.translation_request_locations(source, f"```text\n{request}```\n> {request}"))
         self.assertFalse(translator.translation_request_locations(source, "스크린샷을 업로드해 주세요.\n"))
 
+    def test_standalone_requests_to_send_a_screenshot_are_rejected(self):
+        source = "### Screenshot\n"
+        requests = (
+            "Please provide the screenshot or source text to translate.",
+            "Bitte lade den Screenshot hoch oder füge den Markdown-Inhalt hier ein, damit ich ihn übersetzen kann.",
+            "翻訳するテキストまたはスクリーンショットが提供されていません。翻訳対象の内容を送ってください。",
+        )
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertEqual(translator.translation_request_locations(source, request), [
+                    {"line": 1, "end_line": 1},
+                ])
+                self.assertFalse(translator.translation_request_locations(source, f"> {request}\n"))
+        self.assertFalse(translator.translation_request_locations(source, "Bitte lade den Screenshot hoch.\n"))
+
     def test_page_retries_copied_section_headings_and_preserves_bookmarks(self):
         source_text = "# BookStack\n\n## **Requirements** {#requirements}\n\n## References\n"
         localized = source_text.replace("**Requirements**", "**Prérequis**")
