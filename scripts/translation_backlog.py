@@ -313,12 +313,7 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
-VERBATIM_FENCE_LANGUAGES = frozenset({
-    "bash", "sh", "shell", "yaml", "yml", "json", "toml", "powershell", "python", "text",
-    "c", "cpp", "javascript", "js", "typescript", "ts",
-    "csharp", "cs", "go", "java", "kotlin", "perl", "php", "rb", "ruby", "swift",
-    "css", "dockerfile", "html", "ini", "plaintext", "sql", "xml",
-})
+EXPLICIT_FENCE_LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9_.+-]*")
 
 
 def code_literal_counts(literals):
@@ -329,10 +324,12 @@ def code_literal_counts(literals):
 
 
 def check_rendered_code(source, main):
-    # These plain fences have no renderer options that hide or rewrite lines.
+    # With the books' renderer settings, a single explicit language preserves code text.
+    # Rust can add a main wrapper or hide lines. Other fence options may rewrite content.
     tokens = parsed_markdown(source).tokens
     expected_fences = Counter(("pre", token.content.rstrip("\n")) for token in tokens
-                              if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
+                              if token.type == "fence" and token.info.strip() != "rust"
+                              and EXPLICIT_FENCE_LANGUAGE.fullmatch(token.info.strip()))
     expected_indented = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                                 if token.type == "code_block")
     expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
