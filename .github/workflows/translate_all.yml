@@ -76,6 +76,10 @@ on:
         description: 'Optional comma-separated Markdown paths from the English source to retry in addition to the backlog'
         required: false
         default: ''
+      reviewed_editions:
+        description: 'JSON map of language codes to reviewed chapter paths. Requires retry_only and publish_reviewed.'
+        type: string
+        default: ''
       retry_only:
         description: "Translate and publish only the requested chapter files"
         type: boolean
@@ -113,9 +117,14 @@ jobs:
       image: ghcr.io/hacktricks-wiki/hacktricks-cloud/translator-image:latest
     steps:
       - name: Check chapter-only retry mode
-        if: ${{ inputs.retry_only && (inputs.files == '' || inputs.validate_only || inputs.audit_only || inputs.error_pages_only || inputs.ui_assets_only || inputs.landing_only || inputs.navigation_only) }}
+        if: ${{ inputs.retry_only && ((inputs.files == '' && inputs.reviewed_editions == '') || inputs.validate_only || inputs.audit_only || inputs.error_pages_only || inputs.ui_assets_only || inputs.landing_only || inputs.navigation_only) }}
         run: |
           echo "Chapter-only retries require chapter paths and cannot be combined with other run modes." >&2
+          exit 1
+      - name: Check reviewed edition selection
+        if: ${{ inputs.reviewed_editions != '' && (!inputs.retry_only || !inputs.publish_reviewed || inputs.files != '' || inputs.only_language != '') }}
+        run: |
+          echo "Reviewed edition selection requires chapter-only reviewed publishing and replaces files and only_language." >&2
           exit 1
       - name: Check markup-only repair mode
         if: ${{ inputs.repair_markup_only && (!inputs.retry_only || inputs.publish_reviewed) }}
@@ -277,6 +286,7 @@ jobs:
       - id: select
         env:
           ONLY_LANGUAGE: ${{ inputs.only_language }}
+          REVIEWED_EDITIONS: ${{ inputs.reviewed_editions }}
           LANDING_ONLY: ${{ inputs.landing_only }}
         run: |
           set -euo pipefail
@@ -284,7 +294,11 @@ jobs:
             echo "Landing-page publishing requires an explicit language selection." >&2
             exit 1
           fi
-          python3 scripts/translation_matrix.py --only "$ONLY_LANGUAGE" >> "$GITHUB_OUTPUT"
+          if [[ -n "$REVIEWED_EDITIONS" ]]; then
+            python3 scripts/translation_matrix.py --reviewed-editions "$REVIEWED_EDITIONS" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/translation_matrix.py --only "$ONLY_LANGUAGE" >> "$GITHUB_OUTPUT"
+          fi
           source_ref=$(git ls-remote --exit-code origin refs/heads/master | cut -f1)
           echo "source_ref=$source_ref" >> "$GITHUB_OUTPUT"
 
@@ -318,7 +332,7 @@ jobs:
     env:
       LANDING_ONLY: ${{ inputs.landing_only }}
       NAVIGATION_ONLY: ${{ inputs.navigation_only }}
-      INPUT_FILES: ${{ inputs.files }}
+      INPUT_FILES: ${{ matrix.files || inputs.files }}
       RETRY_ONLY: ${{ inputs.retry_only }}
       PUBLISH_REVIEWED: ${{ inputs.publish_reviewed }}
       REPAIR_MARKUP_ONLY: ${{ inputs.repair_markup_only }}
