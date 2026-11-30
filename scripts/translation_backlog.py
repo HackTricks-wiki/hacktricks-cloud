@@ -309,7 +309,9 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
-VERBATIM_FENCE_LANGUAGES = frozenset({"bash", "sh", "shell", "yaml", "yml", "json", "toml", "python", "text"})
+VERBATIM_FENCE_LANGUAGES = frozenset({
+    "bash", "sh", "shell", "yaml", "yml", "json", "toml", "powershell", "python", "text",
+})
 
 
 def check_rendered_code(source, main):
