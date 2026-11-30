@@ -1773,6 +1773,27 @@ class TranslationBatchTests(unittest.TestCase):
                 previous = f"# Guide de lecture\n\n{prose}\n"
                 self.assertIsNone(translator.restore_chapter_inline_delimiters(source, previous, "fr"))
 
+    def test_inline_delimiter_repair_preserves_list_markers_and_source_literals(self):
+        source = "- Review (offset + length).\n- Compare with `0x41`.\n"
+        draft = "- Vérifiez `(offset + length)`.\n- Comparez avec 0x41.\n"
+        expected = "- Vérifiez (offset + length).\n- Comparez avec `0x41`.\n"
+        self.assertEqual(translator.restore_chapter_inline_delimiters(source, draft, "fr"), expected)
+        self.assertIsNone(translator.restore_chapter_inline_delimiters(
+            source, draft.replace("offset + length", "offset + record"), "fr",
+        ))
+
+    def test_page_restores_inline_markers_in_a_list_without_retry(self):
+        source = "Instructions:\n\n- Compare the value to `0x41`.\n"
+        draft = "Étapes à suivre :\n\n- Comparez la valeur à 0x41.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory, "records.md")
+            output = Path(directory, "fr", "records.md")
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=draft) as translate:
+                translator.translate_file("French", str(original), str(output), "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            self.assertEqual(output.read_text(encoding="utf-8"), draft.replace("0x41", "`0x41`"))
+
     def test_chapter_cjk_emphasis_repair_preserves_code_and_reader_text(self):
         source = "# Station\n\nThis device is called a **station (STA)**.\n\nRun `iw list`.\n"
         previous = "# 무선 단말 안내\n\n이 장치는 **station (STA)**이라고 부릅니다.\n\n`iw list`를 실행하세요.\n"

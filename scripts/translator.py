@@ -1036,6 +1036,8 @@ def check_page_structure(content, translated_content, branch):
             return repaired, []
     if problems == [CHANGED_INLINE_CODE]:
         repaired = restore_inline_field_layout(content, translated_content)
+        if repaired is None:
+            repaired = restore_chapter_inline_delimiters(content, translated_content, branch)
         if repaired is not None:
             return repaired, []
     if branch in {"ja", "ko", "zh"} and problems:
@@ -1292,6 +1294,9 @@ def restore_chapter_fences(source, localized, language):
     return updated if not chapter_validation_problems(source, updated, language) else None
 
 
+MARKDOWN_LIST_MARKER = re.compile(r"^( *)([-+*]|[0-9]{1,9}[.)]) +")
+
+
 def restore_chapter_list_indentation(source, localized, language):
     """Restore flattened lists without changing their markers, reader text, or code."""
     if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_NESTED_MARKDOWN]:
@@ -1307,7 +1312,6 @@ def restore_chapter_list_indentation(source, localized, language):
         return None
     source_lines = source.splitlines(keepends=True)
     localized_lines = localized.splitlines(keepends=True)
-    list_marker = re.compile(r"^( *)([-+*]|[0-9]{1,9}[.)]) +")
     for (parent, container, old), (other_parent, other_container, new) in zip(source_blocks, localized_blocks):
         if parent != other_parent:
             return None
@@ -1319,8 +1323,8 @@ def restore_chapter_list_indentation(source, localized, language):
             return None
         original_line = source_lines[old.map[0]]
         position = new.map[0]
-        before = list_marker.match(original_line)
-        after = list_marker.match(localized_lines[position])
+        before = MARKDOWN_LIST_MARKER.match(original_line)
+        after = MARKDOWN_LIST_MARKER.match(localized_lines[position])
         if not before or not after or before[2] != after[2] or len(before[1]) <= len(after[1]):
             return None
         localized_lines[position] = before[1] + localized_lines[position][len(after[1]):]
@@ -1343,13 +1347,18 @@ def restore_chapter_inline_delimiters(source, localized, language):
     mismatches = inline_code_mismatches(markdown_inventory(source), markdown_inventory(localized))
     lines = localized.splitlines(keepends=True)
     for ordinal in sorted(mismatches):
+        if not 1 <= ordinal <= len(original):
+            return None
         parent, expected = original[ordinal - 1]
         _, current = draft[ordinal - 1]
         if parent != "paragraph_open" or not current.map or current.map[1] - current.map[0] != 1:
             return None
         line = current.map[0]
-        if lines[line].rstrip("\r\n") != current.content:
-            return None
+        raw = lines[line].rstrip("\r\n")
+        if raw != current.content:
+            marker = MARKDOWN_LIST_MARKER.match(raw)
+            if not marker or raw[marker.end():] != current.content:
+                return None
         old = Counter(token.content for token in expected.children if token.type == "code_inline")
         new = Counter(token.content for token in current.children if token.type == "code_inline")
         missing, extra = old - new, new - old
@@ -1357,16 +1366,23 @@ def restore_chapter_inline_delimiters(source, localized, language):
         if bool(missing) == bool(extra):
             return None
         for literal, count in (missing or extra).items():
-            if count != 1 or not SIMPLE_CODE_LABEL.fullmatch(literal):
+            if count != 1 or "`" in literal:
                 return None
             protected = f"`{literal}`"
+            simple = SIMPLE_CODE_LABEL.fullmatch(literal)
             if missing:
+                if not simple:
+                    return None
                 pattern = re.compile(r"(?<![A-Za-z0-9_`\\])" + re.escape(literal) + r"(?![A-Za-z0-9_`])")
                 if (literal in new or len(pattern.findall(lines[line])) != 1
                         or not any(token.type == "text" and pattern.search(token.content) for token in current.children)):
                     return None
                 lines[line] = pattern.sub(lambda _: protected, lines[line])
             else:
+                if not simple and not any(
+                    token.type == "text" and literal in token.content for token in expected.children
+                ):
+                    return None
                 pattern = re.compile(r"(?<![`\\])" + re.escape(protected) + r"(?!`)")
                 if literal in old or len(pattern.findall(lines[line])) != 1:
                     return None
