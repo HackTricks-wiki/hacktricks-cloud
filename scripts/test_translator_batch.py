@@ -1136,6 +1136,14 @@ class TranslationBatchTests(unittest.TestCase):
         example = "``text **`softmax`**関数``\n"
         self.assertEqual(repair_cjk_bold_boundaries(example), example)
 
+    def test_cjk_bold_repair_keeps_multiple_inline_code_spans_separate(self):
+        source = "Use **`first`** here and **`second`** there.\n"
+        broken = "이곳에서는 **`first`**를 사용하고 저곳에서는 **`second`**를 사용합니다.\n"
+        fixed = "이곳에서는 **`first`** 를 사용하고 저곳에서는 **`second`** 를 사용합니다.\n"
+        self.assertEqual(repair_cjk_bold_boundaries(broken), fixed)
+        self.assertEqual(repair_cjk_bold_boundaries(fixed), fixed)
+        self.assertEqual(markdown_problems(source, fixed), [])
+
     def test_page_retries_invalid_markdown_with_the_quality_model(self):
         source = "See **[the guide](guide.md)** and bring your library card.\n"
         broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"

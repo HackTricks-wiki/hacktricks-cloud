@@ -707,7 +707,8 @@ CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*
 def repair_cjk_bold_boundaries(text):
     """Repair visible CJK bold delimiters around prose, links, and inline code."""
     offsets = markdown_line_offsets(text)
-    changes = {}
+    markup_changes = {}
+    prose_changes = {}
     for block in parsed_markdown(text).tokens:
         if block.type != "inline" or not block.map:
             continue
@@ -731,7 +732,7 @@ def repair_cjk_bold_boundaries(text):
                     prefix = " " if location and CJK_TEXT.fullmatch(raw_block[location - 1]) else ""
                     suffix = " " if followed_by_cjk and phrase.endswith((".", "/", "-", "_")) else ""
                     if prefix or suffix:
-                        changes[start + location] = (original, prefix + original + suffix)
+                        prose_changes[start + location] = (original, prefix + original + suffix)
                         continue
                 if not CJK_TEXT.search(phrase):
                     # Keep punctuation such as the closing parenthesis in "Query (Q)".
@@ -756,7 +757,7 @@ def repair_cjk_bold_boundaries(text):
                     continue
                 if text.startswith("*", position + len(original)):
                     continue
-                changes[position] = (original, replacement)
+                prose_changes[position] = (original, replacement)
         for previous, code, suffix in zip(children, children[1:], children[2:]):
             if ((previous.type, code.type, suffix.type) != ("text", "code_inline", "text")
                     or not previous.content.endswith("**") or not suffix.content.startswith("**")
@@ -769,7 +770,7 @@ def repair_cjk_bold_boundaries(text):
             if (not CJK_TEXT.match(raw_block, location + len(original))
                     or (location > 0 and raw_block[location - 1] in {"\\", "*"})):
                 continue
-            changes[start + location] = (original, original + " ")
+            markup_changes[start + location] = (original, original + " ")
         for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
             if (
                 (previous.type, link.type, label.type, close.type, suffix.type)
@@ -784,7 +785,17 @@ def repair_cjk_bold_boundaries(text):
                        and CJK_TEXT.match(raw_block, match.end())]
             if len(matches) == 1:
                 match = matches[0]
-                changes[start + match.start()] = (match[0], f"[**{match[1]}**]({match[2]})")
+                markup_changes[start + match.start()] = (match[0], f"[**{match[1]}**]({match[2]})")
+    # The text between two unparsed bold code spans can resemble a bold
+    # phrase. Keep the code or link repair when it owns either delimiter.
+    changes = markup_changes.copy()
+    for position, (original, replacement) in prose_changes.items():
+        if any(
+            start < position + len(original) and position < start + len(markup)
+            for start, (markup, _) in markup_changes.items()
+        ):
+            continue
+        changes[position] = (original, replacement)
     if not changes:
         return text
     before = markdown_inventory(text)
