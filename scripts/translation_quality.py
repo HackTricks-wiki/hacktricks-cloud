@@ -211,6 +211,14 @@ TECHNICAL_IDENTIFIER_LINE = re.compile(
     r"(?m)^[ \t]*(?:[A-Za-z][A-Za-z0-9]*\$)?[A-Za-z][A-Za-z0-9]*(?:\\?_[A-Za-z0-9]+)+\\?[ \t]*\r?$"
 )
 
+REFERENCE_TITLE_LINK = r"\[(?:\\[^\n]|[^\]\\\n])+\]\(https?://[^\s)]+\)"
+NUMBERED_REFERENCE_ENTRY = re.compile(
+    rf"(?m)^[ \t]*-[ \t]+\[(\d+)\][ \t]+({REFERENCE_TITLE_LINK})[ \t]*\r?$"
+)
+STANDALONE_CITED_LINK = re.compile(
+    rf"(?m)^[ \t]*-[ \t]+({REFERENCE_TITLE_LINK})[ \t]*<sup>\[\[(\d+)\]\]\(#references\)</sup>[ \t]*\r?$"
+)
+
 
 @lru_cache(maxsize=128)
 def reader_text(text, *, include_quotes=True):
@@ -227,6 +235,13 @@ def reader_text(text, *, include_quotes=True):
     text = "\n\n".join(fragments)
     text = re.sub(r"<!--.*?-->|<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>", "", text, flags=re.S | re.I)
     text = re.sub(r"\{\{#ref\}\}.*?\{\{#endref\}\}|\{\{#[^{}]*\}\}", "", text, flags=re.S)
+    if "(#references)</sup>" in text:
+        # A standalone link with the same title, URL, and number as its
+        # bibliography entry is a citation. Preserve surrounding reader prose.
+        references = set(NUMBERED_REFERENCE_ENTRY.findall(text))
+        text = STANDALONE_CITED_LINK.sub(
+            lambda match: "" if (match[2], match[1]) in references else match[0], text,
+        )
     text = re.sub(r"(?m)^\s*## References[ \t]*$|^- \[\d+\] .*?$", "", text)
     if not include_quotes:
         text = re.sub(r"<blockquote\b[^>]*>.*?</blockquote\s*>", "", text, flags=re.S | re.I)

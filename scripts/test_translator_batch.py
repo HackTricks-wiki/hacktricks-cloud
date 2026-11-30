@@ -573,6 +573,26 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(translator.copied_prose(source, source))
         self.assertTrue(copied_sentence(source, source))
 
+    def test_language_checks_preserve_exact_standalone_bibliography_titles(self):
+        title = "How you can renew the books you borrowed from your local library"
+        link = f"[{title}](https://example.test/reading-guide)"
+        footnote = "<sup>[[3]](#references)</sup>"
+        citation = f"- {link} {footnote}\n"
+        references = f"\n## References\n\n- [3] {link}\n"
+        english = "Read these resources before returning the book to your local library."
+        french = "Consultez ces ressources avant de rapporter le livre à votre bibliothèque locale."
+
+        def outcomes(line, footer):
+            source = f"{english}\n\n{line}{footer}"
+            localized = f"{french}\n\n{line}{footer}"
+            return translator.copied_prose(source, localized), copied_sentence(source, localized)
+
+        self.assertEqual(outcomes(citation, references), (False, False))
+        self.assertEqual(outcomes(citation, references.replace("[3]", "[4]")), (True, True))
+        self.assertEqual(outcomes(citation, references.replace("reading-guide", "another-guide")), (True, True))
+        self.assertEqual(outcomes(citation, references.replace(title, "Library information")), (True, True))
+        self.assertEqual(outcomes(f"- Read {link} for more details. {footnote}\n", references), (True, True))
+
     def test_mixed_prose_detects_a_short_complete_english_sentence(self):
         copied = "You can return the guide to the front desk."
         rest = "Fill out the form if you need another copy of your library card."
