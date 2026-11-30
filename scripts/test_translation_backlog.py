@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from html import escape
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,6 +64,16 @@ class TranslationBacklogTests(unittest.TestCase):
         backlog.check_rendered_code(source, rendered)
         with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
             backlog.check_rendered_code(source, rendered.replace("    Write-Output", "Write-Output"))
+
+    def test_rendered_code_checks_c_and_web_language_fences(self):
+        for language in ("c", "cpp", "javascript", "js", "typescript", "ts"):
+            with self.subTest(language=language):
+                body = 'if (left < right) {\n    return left & right;\n}\n'
+                source = f"```{language}\n{body}```\n"
+                rendered = f'<pre><code class="language-{language}">{escape(body)}</code></pre>'
+                backlog.check_rendered_code(source, rendered)
+                with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
+                    backlog.check_rendered_code(source, rendered.replace("    return", "return"))
 
     def test_changed_and_added_pages_resume_from_recorded_blobs(self):
         self.assertEqual(
