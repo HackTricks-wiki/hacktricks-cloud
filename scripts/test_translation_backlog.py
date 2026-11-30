@@ -807,6 +807,18 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(locations(source, f"> {copied}\n"), [])
         self.assertEqual(locations(f"> {copied}\n", localized), [])
 
+    def test_copy_locations_include_headings_and_omit_protected_examples(self):
+        heading = "Where you can find the books that are available in the library"
+        source = f"# Library\n\n## {heading}\n"
+        localized = (
+            f"# Bibliothèque\n\n## {heading}\n\n"
+            f"> ## {heading}\n\n"
+            f"```markdown\n## {heading}\n```\n"
+        )
+        self.assertEqual(backlog.copied_english_prose_locations(source, localized), [
+            {"line": 3, "end_line": 3},
+        ])
+
     def test_copy_locations_include_complete_table_rows(self):
         row = "| Print | You can use your library card at the reception desk on every weekday. |"
         source = "| Action | Result |\n| --- | --- |\n" + row + "\n"
