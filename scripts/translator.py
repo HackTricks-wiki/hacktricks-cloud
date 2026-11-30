@@ -15,13 +15,13 @@ from requests.exceptions import RequestException
 import concurrent.futures
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
 
 from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
-    SUMMARY_PATH, chapter_validation_problems, checkpoint_for_update, markdown_blobs, normalize_reference_footer,
-    read_blobs, record_translations,
+    SUMMARY_PATH, chapter_html_path, chapter_validation_problems, checkpoint_for_update, markdown_blobs,
+    normalize_reference_footer, read_blobs, record_translations, rendered_image_path,
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
@@ -971,6 +971,46 @@ def restore_link_target_separators(source, localized, *, allow_source_aliases=Fa
     return candidate
 
 
+REPEATED_PNG_SUFFIX = re.compile(r"(?P<suffix> \([0-9]+\))(?P=suffix){2,}(?=\.png\Z)")
+
+
+def restore_image_filename_suffixes(source, localized, file_path, *, allow_source_aliases=False):
+    """Restore one missing PNG destination with an altered count of numeric suffixes."""
+    def images(text):
+        return Counter({key[1]: count for key, count in markdown_inventory(text).targets.items() if key[0] == "image"})
+
+    original, draft = map(images, (source, localized))
+    missing = list((original - draft).elements())
+    added = list((draft - original).elements())
+    if len(missing) != 1 or len(added) != 1:
+        return None
+    expected, observed = missing[0], added[0]
+    expected_raw, observed_raw = map(unquote, (expected, observed))
+    if not all(REPEATED_PNG_SUFFIX.search(path) for path in (expected_raw, observed_raw)):
+        return None
+    if REPEATED_PNG_SUFFIX.sub(r"\g<suffix>", expected_raw) != REPEATED_PNG_SUFFIX.sub(r"\g<suffix>", observed_raw):
+        return None
+
+    chapter = Path(file_path)
+    src = next((parent for parent in chapter.parents if parent.name == "src"), None)
+    if src is None:
+        return None
+    page = chapter_html_path(Path("src", chapter.relative_to(src)))
+    expected_path, observed_path = (rendered_image_path(url, page) for url in (expected, observed))
+    if not expected_path or not observed_path or expected_path == observed_path:
+        return None
+    image_dir = src.resolve() / "images"
+    image = (src / expected_path).resolve()
+    if not image.is_relative_to(image_dir) or not image.is_file() or (src / observed_path).exists():
+        return None
+
+    old_destination, new_destination = (f"](<{raw}>)" for raw in (observed_raw, expected_raw))
+    if source.count(new_destination) != 1 or localized.count(old_destination) != 1:
+        return None
+    candidate = localized.replace(old_destination, new_destination)
+    return candidate if not markdown_problems(source, candidate, allow_source_aliases=allow_source_aliases) else None
+
+
 def check_page_structure(content, translated_content, branch):
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
@@ -1162,6 +1202,10 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
             continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
+        if CHANGED_LINK_TARGETS in problems:
+            restored = restore_image_filename_suffixes(content, translated_content, file_path)
+            if restored is not None:
+                translated_content, problems = check_page_structure(content, restored, branch)
         if attempt == 1 and problems and set(problems) <= {
             CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS,
         }:
@@ -1367,6 +1411,11 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
             if updated is not None and chapter_validation_problems(original, updated, branch):
                 updated = None
             repair = "source link destination separators"
+        if updated is None and CHANGED_LINK_TARGETS in markdown_problems(original, previous, allow_source_aliases=True):
+            updated = restore_image_filename_suffixes(original, previous, path, allow_source_aliases=True)
+            if updated is not None and chapter_validation_problems(original, updated, branch):
+                updated = None
+            repair = "source PNG filename"
         if updated is not None:
             output = Path(dest_folder, path)
             output.parent.mkdir(parents=True, exist_ok=True)

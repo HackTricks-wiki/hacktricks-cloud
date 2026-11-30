@@ -1411,6 +1411,49 @@ class TranslationBatchTests(unittest.TestCase):
             with self.subTest(candidate=candidate):
                 self.assertIsNone(translator.restore_link_target_separators(source, candidate))
 
+    def test_page_restores_shortened_local_image_filename_without_retry(self):
+        filename, shortened = "chart (1) (1) (1) (1).png", "chart (1) (1) (1).png"
+        source = f"View the diagram.\n\n![Diagram of a book](<../images/{filename}>)\n"
+        draft = f"Consultez le schéma.\n\n![Schéma d'un livre](<../images/{shortened}>)\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "src")
+            original = root / "docs" / "catalog.md"
+            output = Path(directory, "fr", "catalog.md")
+            original.parent.mkdir(parents=True)
+            asset = root / "images" / filename
+            asset.parent.mkdir()
+            asset.touch()
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=draft) as translate:
+                translator.translate_file("French", str(original), str(output), "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            self.assertEqual(output.read_text(encoding="utf-8"), draft.replace(shortened, filename))
+            extended = draft.replace(shortened, "chart (1) (1) (1) (1) (1).png")
+            self.assertEqual(translator.restore_image_filename_suffixes(source, extended, original),
+                             output.read_text(encoding="utf-8"))
+
+    def test_image_filename_repair_rejects_missing_sources_and_real_localized_assets(self):
+        filename, shortened = "chart (1) (1) (1) (1).png", "chart (1) (1) (1).png"
+        source = f"![Diagram of a book](<../images/{filename}>)\n"
+        draft = f"![Schéma d'un livre](<../images/{shortened}>)\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "src")
+            chapter = root / "docs" / "catalog.md"
+            images = root / "images"
+            images.mkdir(parents=True)
+            self.assertIsNone(translator.restore_image_filename_suffixes(source, draft, chapter))
+            (images / filename).touch()
+            for candidate in (
+                draft.replace("chart", "different"),
+                draft.replace("(1).png", "(2).png"),
+                draft.replace("../images/", "https://example.test/images/"),
+                draft + draft,
+            ):
+                with self.subTest(candidate=candidate):
+                    self.assertIsNone(translator.restore_image_filename_suffixes(source, candidate, chapter))
+            (images / shortened).touch()
+            self.assertIsNone(translator.restore_image_filename_suffixes(source, draft, chapter))
+
     def test_page_restores_inline_field_layout_without_retry(self):
         layout = "`length (2 bytes) | fields | CRC (4 bytes)`"
         altered = "`longueur (2 octets) | champs | CRC (4 octets)`"
