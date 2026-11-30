@@ -1403,7 +1403,7 @@ def restore_chapter_cjk_emphasis(source, localized, language):
     return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
 
 
-def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch):
+def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch, *, reuse_valid=False):
     """Stage verified corrections and return pages still requiring translation."""
     existing = markdown_blobs(branch)
     inferred = markdown_blobs(baseline) if baseline and any(path not in state for path in paths) else {}
@@ -1416,8 +1416,10 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
     for path in reusable:
         original = Path(path).read_bytes().decode("utf-8")
         previous = blobs[existing[path]]
-        updated = restore_chapter_fences(original, previous, branch)
-        repair = "source code fences"
+        if reuse_valid and not chapter_validation_problems(original, previous, branch):
+            updated, repair = previous, None
+        else:
+            updated, repair = restore_chapter_fences(original, previous, branch), "source code fences"
         if updated is None:
             updated = restore_chapter_list_indentation(original, previous, branch)
             repair = "source list indentation"
@@ -1447,7 +1449,10 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(updated.encode("utf-8"))
             repaired.add(path)
-            print(f"Restored {repair} without regenerating prose in {path}")
+            if repair:
+                print(f"Restored {repair} without regenerating prose in {path}")
+            else:
+                print(f"Reused the current validated translation of {path}")
     return [path for path in paths if path not in repaired]
 
 
@@ -1544,6 +1549,7 @@ if __name__ == "__main__":
     parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
     parser.add_argument('--chapters-only', action='store_true', help='Update only the selected chapters and translation checkpoint.')
     parser.add_argument('--defer-push', action='store_true', help='Keep chapter-only commits local until rendered validation.')
+    parser.add_argument('--repair-markup-only', action='store_true', help='Repair existing chapters without calling the model.')
     parser.add_argument('--draft-dir', type=Path, help='Keep validated chapter drafts here for retries of the same source.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
     parser.add_argument('--record-source', action='store_true', help='Commit translation coverage with the translated pages.')
@@ -1618,13 +1624,19 @@ if __name__ == "__main__":
         parser.error("--chapters-only requires --record-source and explicit chapter files")
     if args.defer_push and not args.chapters_only:
         parser.error("--defer-push requires --chapters-only")
+    if args.repair_markup_only and (not args.chapters_only or args.draft_dir):
+        parser.error("--repair-markup-only requires --chapters-only and cannot use cached drafts")
     if args.draft_dir and (not args.record_source or args.navigation_only):
         parser.error("--draft-dir requires --record-source and chapter translation")
 
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
-            pages = stage_markup_repairs(pages, dest_folder, source_files, state, assumed_baseline, branch)
+            pages = stage_markup_repairs(
+                pages, dest_folder, source_files, state, assumed_baseline, branch, reuse_valid=args.repair_markup_only,
+            )
+        if args.repair_markup_only and pages:
+            raise SystemExit(f"Markup-only repair could not validate: {', '.join(pages)}")
         drafts = {}
         if args.draft_dir:
             drafts = {path: args.draft_dir / branch / source_files[path] / path for path in pages}
