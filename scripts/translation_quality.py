@@ -760,18 +760,18 @@ def repair_cjk_bold_boundaries(text):
                 prose_changes[position] = (original, replacement)
         for previous, code, suffix in zip(children, children[1:], children[2:]):
             if ((previous.type, code.type, suffix.type) != ("text", "code_inline", "text")
-                    or not previous.content.endswith("**") or not suffix.content.startswith("**")
-                    or not CJK_TEXT.match(suffix.content[2:])):
+                    or not previous.content.endswith("**") or not suffix.content.startswith("**")):
                 continue
             original = f"**{code.markup}{code.content}{code.markup}**"
             if raw_block.count(original) != 1:
                 continue
             location = raw_block.index(original)
-            if (not CJK_TEXT.match(raw_block, location + len(original))
-                    or (location > 0 and raw_block[location - 1] in {"\\", "*"})):
+            if location and raw_block[location - 1] in {"\\", "*"}:
                 continue
             prefix = " " if location and CJK_TEXT.fullmatch(raw_block[location - 1]) else ""
-            markup_changes[start + location] = (original, prefix + original + " ")
+            trailing = " " if CJK_TEXT.match(raw_block, location + len(original)) else ""
+            if prefix or trailing:
+                markup_changes[start + location] = (original, prefix + original + trailing)
         for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
             if (
                 (previous.type, link.type, label.type, close.type, suffix.type)
