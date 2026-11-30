@@ -396,7 +396,7 @@ def introduces_spanish_prose(source, localized, branch):
     return len(new_blocks) >= minimum_blocks
 
 
-def prose_locations(text, flagged, *, include_headings=False, include_table_rows=False):
+def prose_locations(text, flagged, *, include_headings=False, include_table_rows=False, include_html_labels=False):
     """Locate flagged reader prose without returning its contents."""
     ranges = set()
     prose_parents = {"paragraph_open", "th_open", "td_open"}
@@ -419,6 +419,15 @@ def prose_locations(text, flagged, *, include_headings=False, include_table_rows
             start, end = token.map
             if flagged("\n".join(lines[start:end])):
                 ranges.add((start + 1, end))
+        elif (include_html_labels and not quotes and token.type == "html_block" and token.map
+              and HTML_TEXT_LABEL_OPEN.search(token.content) and flagged(token.content)):
+            html = ChapterHTML()
+            html.feed(token.content)
+            html.close()
+            if any(flagged(label) for key, labels in html.reader_labels.items()
+                   if key[2] in HTML_TEXT_LABEL_TAGS for label in labels):
+                start, end = token.map
+                ranges.add((start + 1, end))
         previous = token.type
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
@@ -428,7 +437,7 @@ def spanish_prose_locations(text, branch):
 
 
 def copied_english_prose_locations(source, localized):
-    """Locate copied English in headings, rendered paragraphs, tables, and authored callouts."""
+    """Locate copied English in visible Markdown prose and HTML disclosure or caption labels."""
     def sentences(text):
         return set(english_sentences(reader_text(text, include_quotes=False))) | set(
             english_sentences(soft_wrapped_prose(text)),
@@ -444,7 +453,7 @@ def copied_english_prose_locations(source, localized):
                     and copied_sentences.isdisjoint(sentences(block)))
 
     # A match can contain several cells and only occur in the complete Markdown row.
-    locations = (prose_locations(localized, matches, include_headings=True, include_table_rows=True)
+    locations = (prose_locations(localized, matches, include_headings=True, include_table_rows=True, include_html_labels=True)
                  if copied_blocks or copied_sentences else [])
     copied_callouts = set(english_sentences(authored_callout_text(source))) & set(
         english_sentences(authored_callout_text(localized)),
