@@ -15,6 +15,11 @@ on:
       - 'scripts/translation_quality.py'
       - 'scripts/test_translat*.py'
   workflow_dispatch:
+    inputs:
+      chapters:
+        description: "Optional comma-separated English Markdown paths to publish"
+        type: string
+        default: ''
 
 concurrency:
   group: build-master
@@ -33,6 +38,8 @@ jobs:
     container:
       image: ghcr.io/hacktricks-wiki/hacktricks-cloud/translator-image:latest
     environment: prod
+    env:
+      ENGLISH_CHAPTERS: ${{ inputs.chapters }}
 
     steps:
       - name: Checkout code
@@ -40,12 +47,30 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Validate requested English source chapters
+        if: env.ENGLISH_CHAPTERS != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/master ]]; then
+            echo "English chapter publishing requires the master branch." >&2
+            exit 1
+          fi
+          python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 regex==2026.11.25
+          python3 scripts/translation_backlog.py plan --language "$GITHUB_SHA" \
+            --source-ref "$GITHUB_SHA" --only-requested --extra-env ENGLISH_CHAPTERS \
+            --output "$RUNNER_TEMP/english-source-chapters.txt"
+
       # Build the mdBook
       - name: Prepare missing-page copy
         run: python3 scripts/render_localized_error.py --language en
 
       - name: Build mdBook
+        shell: bash
         run: |
+          if [[ -n "$ENGLISH_CHAPTERS" ]]; then
+            export MDBOOK_OUTPUT__HTML__SEARCH__CHAPTER='{"":{"enable":false}}'
+          fi
           # Repair known SUMMARY.md breakage (duplicate entries) first, otherwise
           # mdbook aborts and takes the whole site down.
           python3 scripts/check_summary.py --fix || true
@@ -54,16 +79,31 @@ jobs:
       - name: Localize the rendered error page
         run: python3 scripts/render_localized_error.py --language en --rendered
 
-      - name: Post-process SEO artifacts
+      - name: Verify requested rendered English chapters
+        if: env.ENGLISH_CHAPTERS != ''
+        shell: bash
         run: |
+          set -euo pipefail
+          python3 scripts/translation_backlog.py list-rendered-chapters --language en \
+            --source-ref "$GITHUB_SHA" --extra-env ENGLISH_CHAPTERS > "$RUNNER_TEMP/english-chapters.txt"
+
+      - name: Post-process SEO artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ -n "$ENGLISH_CHAPTERS" ]]; then
+            options+=(--html-list "$RUNNER_TEMP/english-chapters.txt")
+          fi
           python3 scripts/seo_postprocess.py pages \
             --book-dir ./book \
             --site-url https://cloud.hacktricks.wiki \
             --lang en \
             --default-lang en \
-            --site-name "HackTricks Cloud"
+            --site-name "HackTricks Cloud" "${options[@]}"
       
       - name: Push search index to hacktricks-searchindex repo
+        if: env.ENGLISH_CHAPTERS == ''
         shell: bash
         env:
           PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
@@ -180,10 +220,40 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-1
       
+      - name: Publish requested English chapters
+        if: env.ENGLISH_CHAPTERS != ''
+        shell: bash
+        env:
+          DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: |
+          set -euo pipefail
+          python3 scripts/translation_backlog.py list-rendered-chapters --language en \
+            --source-ref "$GITHUB_SHA" --extra-env ENGLISH_CHAPTERS \
+            --published-bucket hacktricks-cloud > "$RUNNER_TEMP/english-chapters.txt"
+          python3 scripts/translation_backlog.py verify-publish-revision --language master
+          paths=()
+          incomplete=0
+          while IFS= read -r page; do
+            if ! aws s3 cp "book/$page" "s3://hacktricks-cloud/en/$page" --content-type "text/html; charset=utf-8" --no-progress; then
+              incomplete=1
+              continue
+            fi
+            url_path=$(python3 -c 'import sys; from urllib.parse import quote; print(quote(sys.argv[1]))' "/en/$page")
+            paths+=("$url_path")
+            if [[ "$page" == index.html || "$page" == */index.html ]]; then
+              paths+=("${url_path%index.html}")
+            fi
+          done < "$RUNNER_TEMP/english-chapters.txt"
+          if ((${#paths[@]})); then
+            aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "${paths[@]}"
+          fi
+          exit "$incomplete"
+
       # Sync the build to S3. mdBook refreshes mtimes on every build, so first
       # age byte-identical files based on S3 ETags; `s3 sync` then uploads only
       # genuinely changed/new output while retaining normal --delete behavior.
       - name: Sync to S3
+        if: env.ENGLISH_CHAPTERS == ''
         run: |
           aws s3api list-objects-v2 \
             --bucket hacktricks-cloud \
@@ -197,6 +267,7 @@ jobs:
           bash scripts/upload_immutable_images.sh hacktricks-cloud en
 
       - name: Upload root sitemap index
+        if: env.ENGLISH_CHAPTERS == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -209,11 +280,13 @@ jobs:
           aws s3 cp ./sitemap.xml s3://hacktricks-cloud/sitemap.xml --content-type application/xml --cache-control max-age=300
 
       - name: Upload root ads.txt
+        if: env.ENGLISH_CHAPTERS == ''
         run: |
           aws s3 cp ./ads.txt s3://hacktricks-cloud/ads.txt --content-type text/plain --cache-control max-age=300
           aws s3 cp ./ads.txt s3://hacktricks-cloud/en/ads.txt --content-type text/plain --cache-control max-age=300
 
       - name: Upload root robots.txt
+        if: env.ENGLISH_CHAPTERS == ''
         run: |
           aws s3 cp ./src/robots.txt s3://hacktricks-cloud/robots.txt --content-type text/plain --cache-control max-age=300
           aws s3 cp ./src/robots.txt s3://hacktricks-cloud/en/robots.txt --content-type text/plain --cache-control max-age=300
@@ -222,6 +295,7 @@ jobs:
       # invalidate an overlapping set of paths, and CloudFront bills every path
       # past the first 1000 a month. Skip the ones another run already covers.
       - name: Check whether this invalidation is still needed
+        if: env.ENGLISH_CHAPTERS == ''
         id: invalidation
         uses: ./.github/actions/invalidation-needed
         with:
