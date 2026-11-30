@@ -1431,6 +1431,9 @@ class TranslationBatchTests(unittest.TestCase):
             extended = draft.replace(shortened, "chart (1) (1) (1) (1) (1).png")
             self.assertEqual(translator.restore_image_filename_suffixes(source, extended, original),
                              output.read_text(encoding="utf-8"))
+            too_long = draft.replace(shortened, "chart" + " (1)" * 100 + ".png")
+            self.assertEqual(translator.restore_image_filename_suffixes(source, too_long, original),
+                             output.read_text(encoding="utf-8"))
 
     def test_image_filename_repair_rejects_missing_sources_and_real_localized_assets(self):
         filename, shortened = "chart (1) (1) (1) (1).png", "chart (1) (1) (1).png"

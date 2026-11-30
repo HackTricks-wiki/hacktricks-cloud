@@ -1,5 +1,6 @@
 import argparse
 from collections import Counter
+import errno
 from functools import lru_cache
 import hashlib
 import json
@@ -1000,8 +1001,17 @@ def restore_image_filename_suffixes(source, localized, file_path, *, allow_sourc
     if not expected_path or not observed_path or expected_path == observed_path:
         return None
     image_dir = src.resolve() / "images"
-    image = (src / expected_path).resolve()
-    if not image.is_relative_to(image_dir) or not image.is_file() or (src / observed_path).exists():
+    image = src / expected_path
+    if not image.is_file() or not image.resolve().is_relative_to(image_dir):
+        return None
+    try:
+        (src / observed_path).lstat()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        if error.errno != errno.ENAMETOOLONG:
+            return None
+    else:
         return None
 
     old_destination, new_destination = (f"](<{raw}>)" for raw in (observed_raw, expected_raw))
