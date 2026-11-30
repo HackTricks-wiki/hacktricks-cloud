@@ -25,7 +25,7 @@ from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
-    PARAGRAPH_DIRECTIVES, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
+    PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main, translation_request_locations,
 )
 
@@ -509,6 +509,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
     structural_review = {}
     missing_block_details = {}
     english_review = {}
+    partial_locations = {}
     spanish_review = {}
     spanish_locations = {}
     cyrillic_locations = {}
@@ -543,6 +544,8 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             language_mismatches.append(path)
         elif detailed and (copied_prose(review_source, localized) or copied_sentence(review_source, localized)):
             partial.append(path)
+            if locations := copied_english_prose_locations(review_source, localized):
+                partial_locations[path] = locations
         elif detailed and language in LANGUAGE_CODES:
             count = suspected_english_blocks(localized)
             if count:
@@ -597,6 +600,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             source_advanced=sorted(path for path, blob in comparable.items() if source[path] != blob),
             checkpoint_unverified=sorted(set(paths) - comparable.keys()),
             partly_untranslated=partial,
+            partly_untranslated_locations=partial_locations,
             english_prose_review=english_review,
             spanish_prose_review=spanish_review,
             spanish_prose_locations=spanish_locations,
