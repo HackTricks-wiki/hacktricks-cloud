@@ -396,9 +396,10 @@ def introduces_spanish_prose(source, localized, branch):
     return len(new_blocks) >= minimum_blocks
 
 
-def prose_locations(text, flagged):
+def prose_locations(text, flagged, *, include_table_rows=False):
     """Locate flagged reader prose without returning its contents."""
     ranges = set()
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if include_table_rows else None
     quotes = 0
     previous = None
     for token in parsed_markdown(text).tokens:
@@ -411,6 +412,10 @@ def prose_locations(text, flagged):
               and flagged(token.content)):
             start, end = token.map
             ranges.add((start + 1, end))
+        elif lines is not None and not quotes and token.type == "tr_open" and token.map:
+            start, end = token.map
+            if flagged("\n".join(lines[start:end])):
+                ranges.add((start + 1, end))
         previous = token.type
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
@@ -420,7 +425,7 @@ def spanish_prose_locations(text, branch):
 
 
 def copied_english_prose_locations(source, localized):
-    """Locate copied English in rendered paragraphs and table cells, for audit only."""
+    """Locate copied English in rendered paragraphs and tables, for audit only."""
     def sentences(text):
         return set(english_sentences(reader_text(text, include_quotes=False))) | set(
             english_sentences(soft_wrapped_prose(text)),
@@ -435,7 +440,10 @@ def copied_english_prose_locations(source, localized):
         return not (copied_blocks.isdisjoint(prose_segments(block, include_quotes=False))
                     and copied_sentences.isdisjoint(sentences(block)))
 
-    return prose_locations(localized, matches) if copied_blocks or copied_sentences else []
+    if not copied_blocks and not copied_sentences:
+        return []
+    # A match can contain several cells and only occur in the complete Markdown row.
+    return prose_locations(localized, matches, include_table_rows=True)
 
 
 def cyrillic_prose_locations(source, text, branch):

@@ -621,6 +621,18 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(report["partly_untranslated_locations"], {path: [{"line": 3, "end_line": 4}]})
         self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
 
+    def test_copy_locations_include_complete_table_rows(self):
+        row = "| Print | You can use your library card at the reception desk on every weekday. |"
+        source = "| Action | Result |\n| --- | --- |\n" + row + "\n"
+        table = source.replace("| Action | Result |", "| Action | Résultat |")
+        quoted = "".join(f"> {line}\n" for line in table.splitlines())
+        fenced = f"```text\n{table}```\n"
+        locations = backlog.copied_english_prose_locations
+        self.assertEqual(locations(source, table + "\n" + quoted + "\n" + fenced), [
+            {"line": 3, "end_line": 3},
+        ])
+        self.assertEqual(locations(source, quoted + "\n" + fenced), [])
+
     def test_detailed_audit_distinguishes_footer_spacing_from_missing_paragraphs(self):
         intro = "Use the form to request a copy.\n\nKeep the receipt for your records.\n\n"
         french_intro = "Utilisez le formulaire pour demander une copie.\n\nConservez le reçu.\n\n"
