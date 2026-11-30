@@ -313,7 +313,7 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
-EXPLICIT_FENCE_LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9_.+-]*")
+PLAIN_FENCE_INFO = re.compile(r"(?:[A-Za-z][A-Za-z0-9_.+-]*)?")
 
 
 def code_literal_counts(literals):
@@ -324,12 +324,12 @@ def code_literal_counts(literals):
 
 
 def check_rendered_code(source, main):
-    # With the books' renderer settings, a single explicit language preserves code text.
+    # With the books' renderer settings, plain fences retain their text with or without a language.
     # Rust can add a main wrapper or hide lines. Other fence options may rewrite content.
     tokens = parsed_markdown(source).tokens
     expected_fences = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                               if token.type == "fence" and token.info.strip() != "rust"
-                              and EXPLICIT_FENCE_LANGUAGE.fullmatch(token.info.strip()))
+                              and PLAIN_FENCE_INFO.fullmatch(token.info.strip()))
     expected_indented = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                                 if token.type == "code_block")
     expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
