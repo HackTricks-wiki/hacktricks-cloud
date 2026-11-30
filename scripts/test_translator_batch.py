@@ -556,6 +556,23 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(copied_sentence(source, localized))
         self.assertFalse(copied_sentence(source, "Bienvenue.\n\n```text\n" + copied + "\n```"))
 
+    def test_language_checks_distinguish_identifier_lists_from_prose(self):
+        names = "\\\n".join((
+            "activity_by_account_and_region",
+            r"x$summary\_of\_active\_sessions",
+            "last_message_for_each_user",
+            "jobs_created_in_the_last_hour",
+        ))
+        english = "Open the report to see which account owns the activity_by_account_and_region table."
+        french = "Ouvrez le rapport pour voir quel compte possède la table activity_by_account_and_region."
+        source = f"{english}\n\n{names}\n"
+        translated = f"{french}\n\n{names}\n"
+        self.assertFalse(translator.copied_prose(source, translated))
+        self.assertFalse(copied_sentence(source, translated))
+        self.assertFalse(translator.copied_prose(names, names))
+        self.assertTrue(translator.copied_prose(source, source))
+        self.assertTrue(copied_sentence(source, source))
+
     def test_mixed_prose_detects_a_short_complete_english_sentence(self):
         copied = "You can return the guide to the front desk."
         rest = "Fill out the form if you need another copy of your library card."
