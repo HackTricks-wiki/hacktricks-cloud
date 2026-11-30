@@ -15,6 +15,7 @@ from requests.exceptions import RequestException
 import concurrent.futures
 import re
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from seo_postprocess import REFERENCE_LABELS
@@ -24,7 +25,7 @@ from translation_backlog import (
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
-    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
+    CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_LINK_TARGETS, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
     MARKDOWN, MOVED_HTML_CONTENT, VISIBLE_BOLD_DELIMITERS, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
@@ -80,7 +81,7 @@ HTML_ATTRIBUTE_RE = re.compile(
     r"""\s+(?P<name>[^\s"'<>/=]+)(?:\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s"'`=<>]+)))?"""
 )
 INLINE_RETRY_PROBLEMS = frozenset({
-    "changed link, image, or HTML anchor targets",
+    CHANGED_LINK_TARGETS,
     CHANGED_INLINE_CODE,
     "moved Markdown links, images, or inline code",
     MOVED_HTML_CONTENT,
@@ -938,6 +939,38 @@ def translate_page_chunks(
     return translated_content
 
 
+def restore_link_target_separators(source, localized, *, allow_source_aliases=False):
+    """Restore one HTTPS Markdown link whose path differs only in dot/hyphen separators."""
+    def links(text):
+        return Counter({key[1]: count for key, count in markdown_inventory(text).targets.items() if key[0] == "link"})
+
+    source_links, localized_links = map(links, (source, localized))
+    missing = list((source_links - localized_links).elements())
+    extra = list((localized_links - source_links).elements())
+    if len(missing) != 1 or len(extra) != 1:
+        return None
+    expected, observed = missing[0], extra[0]
+    if not expected.startswith("https://") or not observed.startswith("https://"):
+        return None
+    try:
+        original, drifted = map(urlsplit, (expected, observed))
+    except ValueError:
+        return None
+    normalized_original = original._replace(path=original.path.replace(".", "-"))
+    normalized_drifted = drifted._replace(path=drifted.path.replace(".", "-"))
+    if not original.netloc or normalized_original != normalized_drifted:
+        return None
+
+    original_destination = f"]({expected})"
+    destination = f"]({observed})"
+    if source.count(original_destination) != 1 or localized.count(destination) != 1:
+        return None
+    candidate = localized.replace(destination, original_destination)
+    if markdown_problems(source, candidate, allow_source_aliases=allow_source_aliases):
+        return None
+    return candidate
+
+
 def check_page_structure(content, translated_content, branch):
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
@@ -947,6 +980,10 @@ def check_page_structure(content, translated_content, branch):
     if protected_code != protected_code_blocks(translated_content):
         return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
     problems = markdown_problems(content, translated_content)
+    if problems == [CHANGED_LINK_TARGETS]:
+        repaired = restore_link_target_separators(content, translated_content)
+        if repaired is not None:
+            return repaired, []
     if branch in {"ja", "ko", "zh"} and problems:
         repaired = translated_content
         if VISIBLE_BOLD_DELIMITERS in problems:
@@ -1263,6 +1300,11 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
         if updated is None:
             updated = restore_chapter_cjk_emphasis(original, previous, branch)
             repair = "emphasis boundaries"
+        if updated is None and markdown_problems(original, previous, allow_source_aliases=True) == [CHANGED_LINK_TARGETS]:
+            updated = restore_link_target_separators(original, previous, allow_source_aliases=True)
+            if updated is not None and chapter_validation_problems(original, updated, branch):
+                updated = None
+            repair = "source link destination separators"
         if updated is not None:
             output = Path(dest_folder, path)
             output.parent.mkdir(parents=True, exist_ok=True)

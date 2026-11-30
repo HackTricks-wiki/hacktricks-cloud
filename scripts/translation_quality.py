@@ -622,6 +622,7 @@ NESTED_BLOCK_TYPES = frozenset({
 FENCE_CONTAINER_TYPES = frozenset({"blockquote", "bullet_list", "ordered_list", "list_item"})
 CHANGED_RENDERED_FENCES = "changed rendered Markdown code fences"
 VISIBLE_BOLD_DELIMITERS = "introduced visible Markdown bold markers"
+CHANGED_LINK_TARGETS = "changed link, image, or HTML anchor targets"
 CHANGED_NESTED_MARKDOWN = "changed Markdown lists, block quotes, tables, or thematic breaks"
 CHANGED_INLINE_CODE = "changed inline or indented code"
 CHANGED_INLINE_FORMATTING = "changed Markdown emphasis, strikethrough, or hard line breaks"
@@ -1261,7 +1262,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         old_targets = {key: count for key, count in old_targets.items() if key[1] != "translation alias"}
         new_targets = {key: count for key, count in new_targets.items() if key[1] != "translation alias"}
     if old_targets != new_targets:
-        problems.append("changed link, image, or HTML anchor targets")
+        problems.append(CHANGED_LINK_TARGETS)
     if original.literals != localized.literals:
         problems.append(CHANGED_INLINE_CODE)
     if original.html_code != localized.html_code:

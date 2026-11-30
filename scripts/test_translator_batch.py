@@ -1378,6 +1378,39 @@ class TranslationBatchTests(unittest.TestCase):
             )
         self.assertEqual(result, draft)
 
+    def test_page_repairs_url_separator_drift_without_retrying(self):
+        target = "https://docs.example.test/service-log-categories?version=2#overview"
+        drifted = "https://docs.example.test/service.log.categories?version=2#overview"
+        source = f"# Logs\n\nView the [service logs]({target}) and keep `log_id` intact.\n"
+        localized = f"# Journaux\n\nConsultez les [journaux du service]({drifted}) et conservez `log_id`.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory, "logs.md")
+            output = Path(directory, "fr", "logs.md")
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=localized) as translate:
+                translator.translate_file("French", str(original), str(output), "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            anchored = localized.replace("# Journaux", '# <span class="translation-source-anchor" id="logs"></span>Journaux')
+            self.assertEqual(output.read_text(encoding="utf-8"), anchored.replace(drifted, target))
+
+    def test_url_separator_repair_rejects_other_changes_or_ambiguous_targets(self):
+        original = "https://docs.example.test/service-log-categories?version=2#overview"
+        drifted = original.replace("service-log", "service.log")
+        source = f"View the [logs]({original}) and keep `log_id`.\n"
+        localized = f"Consultez les [journaux]({drifted}) et conservez `log_id`.\n"
+        self.assertEqual(translator.restore_link_target_separators(source, localized),
+                         localized.replace(drifted, original))
+        for candidate in (
+            localized.replace("docs.example.test", "other.example.test"),
+            localized.replace("version=2", "version=3"),
+            localized.replace("#overview", "#details"),
+            localized.replace("service.log", "audit.log"),
+            localized.replace("`log_id`", "`other_id`"),
+            localized + localized,
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertIsNone(translator.restore_link_target_separators(source, candidate))
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"
@@ -1689,6 +1722,20 @@ class TranslationBatchTests(unittest.TestCase):
             restore.assert_called_once_with("current source", "existing prose", "fr")
             self.assertEqual(Path(dest, current).read_text(encoding="utf-8"), "repaired prose")
             self.assertFalse(Path(dest, advanced).exists())
+
+    def test_staging_url_separator_repair_preserves_existing_translation(self):
+        path = "src/logs.md"
+        target = "https://docs.example.test/service-log-categories"
+        drifted = "https://docs.example.test/service.log.categories"
+        source = f"View the [service logs]({target}).\n"
+        existing = f"Consultez les [journaux du service]({drifted}).\n"
+        with tempfile.TemporaryDirectory() as dest:
+            with patch.object(translator, "markdown_blobs", return_value={path: "localized"}), patch.object(
+                translator, "read_blobs", return_value={"localized": existing},
+            ), patch.object(Path, "read_bytes", return_value=source.encode("utf-8")):
+                pending = translator.stage_markup_repairs([path], dest, {path: "source"}, {path: "source"}, None, "fr")
+            self.assertEqual(pending, [])
+            self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), existing.replace(drifted, target))
 
     def test_legacy_bookmarks_survive_fixed_inline_formatting(self):
         source = "# Guide\n\nUse **the catalog**.\n\n## Books\n"

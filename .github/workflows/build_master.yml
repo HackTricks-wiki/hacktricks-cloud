@@ -12,6 +12,8 @@ on:
       - 'scripts/merge_approved_prs.py'
       - 'scripts/test_merge_approved_prs.py'
       - 'scripts/translator.py'
+      - 'scripts/translation_quality.py'
+      - 'scripts/test_translat*.py'
   workflow_dispatch:
 
 concurrency:
