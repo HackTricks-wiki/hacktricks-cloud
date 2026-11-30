@@ -235,6 +235,34 @@ class TranslationBacklogTests(unittest.TestCase):
                     backlog.main()
             self.assertIn("src/new.md", backlog.pending("af", "master", set()))
 
+    def test_chapter_retry_checks_pinned_image_targets_before_writing_a_translation_plan(self):
+        image = Path("src/images/site map.png")
+        image.parent.mkdir()
+        image.write_bytes(b"diagram fixture")
+        page = Path("src/old.md")
+        page.write_text(
+            "![Map](<images/site map.png>)\n\n![External](https://example.org/image.png)\n"
+            "\n```text\n![Example](images/snippet.png)\n```\n",
+            encoding="utf-8",
+        )
+        self.git("add", "src")
+        self.git("commit", "-m", "Add a map to the source chapter")
+        output = self.root / "pending.txt"
+        command = ["backlog", "plan", "--language", "af", "--source-ref", "master",
+                   "--only-requested", "--extra-env", "RETRY_FILES", "--output", str(output)]
+        with patch.dict(os.environ, {"RETRY_FILES": str(page)}), patch.object(sys, "argv", command):
+            with self.assertRaisesRegex(SystemExit, r"src/old\.md: images/site map\.png"):
+                backlog.main()
+            self.assertFalse(output.exists())
+
+            self.git("checkout", "af")
+            image.parent.mkdir(exist_ok=True)
+            image.write_bytes(b"diagram fixture")
+            self.git("add", str(image))
+            self.git("commit", "-m", "Add the map to the localized edition")
+            backlog.main()
+            self.assertEqual(output.read_text(), "src/old.md\n")
+
     def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
         book = self.root / "book"
         (book / "guide").mkdir(parents=True)
