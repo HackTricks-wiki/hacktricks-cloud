@@ -803,7 +803,11 @@ class TranslationBacklogTests(unittest.TestCase):
             f"```markdown\n> [!NOTE]\n> {copied}\n```\n"
         )
         locations = backlog.copied_english_prose_locations
-        self.assertEqual(locations(source, localized), [{"line": 5, "end_line": 7}])
+        self.assertEqual(locations(source, localized), [{"line": 6, "end_line": 7}])
+        self.assertEqual(locations(source, f"> [!NOTE]\n>\n> {copied}\n"), [
+            {"line": 3, "end_line": 3},
+        ])
+        self.assertEqual(locations(source, "> [!NOTE]\n"), [])
         self.assertEqual(locations(source, f"> {copied}\n"), [])
         self.assertEqual(locations(f"> {copied}\n", localized), [])
 
