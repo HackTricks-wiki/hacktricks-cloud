@@ -95,7 +95,7 @@ on:
       batch_size:
         description: 'Pages per batch; smaller batches reduce repeated work after a failure'
         type: choice
-        options: ['20', '40', '80']
+        options: ['20', '30', '40', '80']
         required: false
         default: '80'
       only_language:
@@ -287,6 +287,7 @@ jobs:
         env:
           ONLY_LANGUAGE: ${{ inputs.only_language }}
           REVIEWED_EDITIONS: ${{ inputs.reviewed_editions }}
+          REVIEWED_BATCH_SIZE: ${{ inputs.batch_size == '30' && '30' || '20' }}
           LANDING_ONLY: ${{ inputs.landing_only }}
         run: |
           set -euo pipefail
@@ -295,7 +296,8 @@ jobs:
             exit 1
           fi
           if [[ -n "$REVIEWED_EDITIONS" ]]; then
-            python3 scripts/translation_matrix.py --reviewed-editions "$REVIEWED_EDITIONS" >> "$GITHUB_OUTPUT"
+            python3 scripts/translation_matrix.py --reviewed-editions "$REVIEWED_EDITIONS" \
+              --reviewed-batch-size "$REVIEWED_BATCH_SIZE" >> "$GITHUB_OUTPUT"
           else
             python3 scripts/translation_matrix.py --only "$ONLY_LANGUAGE" >> "$GITHUB_OUTPUT"
           fi
@@ -474,7 +476,7 @@ jobs:
               --record-source --file-paths src/SUMMARY.md --navigation-only
             exit 0
           fi
-          if [[ ! "$BATCH_SIZE" =~ ^(20|40|80)$ ]]; then
+          if [[ ! "$BATCH_SIZE" =~ ^(20|30|40|80)$ ]]; then
             echo "Invalid batch size: $BATCH_SIZE" >&2
             exit 1
           fi
