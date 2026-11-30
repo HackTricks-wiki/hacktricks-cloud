@@ -1251,6 +1251,9 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             if repaired != translated_content:
                 translated_content, problems = check_page_structure(content, repaired, branch)
         if not problems:
+            if (copied_prose(content, translated_content) or copied_sentence(content, translated_content)
+                    or (english_segments(content) and wrong_language(translated_content, branch))):
+                problems.append("returned untranslated or wrong-language reader prose")
             if introduces_spanish_prose(content, translated_content, branch):
                 problems.append("returned Spanish prose for another language")
             if cyrillic_prose_locations(content, translated_content, branch):
