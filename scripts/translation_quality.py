@@ -770,7 +770,8 @@ def repair_cjk_bold_boundaries(text):
             if (not CJK_TEXT.match(raw_block, location + len(original))
                     or (location > 0 and raw_block[location - 1] in {"\\", "*"})):
                 continue
-            markup_changes[start + location] = (original, original + " ")
+            prefix = " " if location and CJK_TEXT.fullmatch(raw_block[location - 1]) else ""
+            markup_changes[start + location] = (original, prefix + original + " ")
         for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
             if (
                 (previous.type, link.type, label.type, close.type, suffix.type)
