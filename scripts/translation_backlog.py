@@ -321,26 +321,37 @@ VERBATIM_FENCE_LANGUAGES = frozenset({
 })
 
 
+def code_literal_counts(literals):
+    counts = Counter()
+    for (tag, text), count in literals.items():
+        counts[(tag, text.rstrip("\n") if tag == "pre" else text)] += count
+    return counts
+
+
 def check_rendered_code(source, main):
     # These plain fences have no renderer options that hide or rewrite lines.
     tokens = parsed_markdown(source).tokens
-    expected_fences = Counter(token.content.rstrip("\n") for token in tokens
+    expected_fences = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                               if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
     expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
                               if child.type == "code_inline")
-    if not expected_fences and not expected_inline:
+    expected_html = code_literal_counts(markdown_inventory(source).html_code) if re.search(
+        r"<(?:code|pre)\b", source, re.I,
+    ) else Counter()
+    if not (expected_fences or expected_inline or expected_html):
         return
+
     parser = ChapterHTML(capture_code=True)
     parser.feed(main)
     parser.close()
-    rendered_fences = Counter()
-    for (tag, text), count in parser.code_literals.items():
-        if tag == "pre":
-            rendered_fences[text.rstrip("\n")] += count
-    if missing := expected_fences - rendered_fences:
+    rendered = code_literal_counts(parser.code_literals)
+    if missing := expected_fences - rendered:
         raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
-    if missing := expected_inline - parser.code_literals:
+    remaining = rendered - expected_fences
+    if missing := expected_inline - remaining:
         raise ValueError(f"{sum(missing.values())} inline code spans are missing or changed in rendered HTML")
+    if missing := expected_html - (remaining - expected_inline):
+        raise ValueError(f"{sum(missing.values())} raw HTML code examples are missing or changed in rendered HTML")
 
 
 def rendered_image_path(src, page):
