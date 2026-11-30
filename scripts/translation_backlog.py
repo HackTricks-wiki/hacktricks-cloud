@@ -374,8 +374,8 @@ def local_image_references(source, page):
     return references
 
 
-def verify_requested_image_assets(branch, source, chapters):
-    # A chapter-only retry keeps the localized asset tree and preserves image targets.
+def verify_requested_image_assets(branch, source, chapters, *, source_ref=None):
+    # Chapter-only retries retain localized images. Regular runs sync the pinned English assets.
     texts = read_blobs(source[path] for path in chapters)
     references = {
         path: local_image_references(texts[source[path]], chapter_html_path(path))
@@ -383,18 +383,19 @@ def verify_requested_image_assets(branch, source, chapters):
     }
     if not any(references.values()):
         return
-    assets = tracked_image_paths(branch)
+    assets = tracked_image_paths(source_ref or branch)
     missing = [
         f"{chapter}: {image}"
         for chapter, images in references.items()
         for image in sorted(images.keys() - assets)
     ]
     if missing:
-        raise SystemExit(
-            f"{branch}: chapter-only retry cannot publish with missing local images. "
-            "Fix the source reference or commit the asset to the localized branch before retrying.\n"
-            + "\n".join(missing)
-        )
+        if source_ref is None:
+            guidance = ("Chapter-only retry keeps the localized assets. "
+                        "Fix the source reference or commit the asset to the localized branch.")
+        else:
+            guidance = "Fix the image references or commit their assets to the English source."
+        raise SystemExit(f"{branch}: cannot publish with missing local images. {guidance}\n" + "\n".join(missing))
 
 
 def check_rendered_images(source, main, page, book_dir):
@@ -900,6 +901,12 @@ def main() -> None:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
             paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
                             requested=requested, push_range=args.push_range)
+            if paths:
+                source = markdown_blobs(args.source_ref)
+                summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
+                linked = set(sidebar_chapters(summary))
+                chapters = [path for path in paths if path in linked]
+                verify_requested_image_assets(args.language, source, chapters, source_ref=args.source_ref)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":

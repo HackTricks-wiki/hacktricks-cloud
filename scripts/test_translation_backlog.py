@@ -274,6 +274,35 @@ class TranslationBacklogTests(unittest.TestCase):
             backlog.main()
             self.assertEqual(output.read_text(), "src/old.md\n")
 
+    def test_regular_plan_checks_linked_chapter_images_against_pinned_english_assets(self):
+        Path("src/old.md").write_text("![Map](images/map.png)\n", encoding="utf-8")
+        Path("src/new.md").write_text("![Draft diagram](images/draft.png)\n", encoding="utf-8")
+        self.git("commit", "-am", "Add an image to the chapter and to an unlinked draft")
+        no_asset = self.git("rev-parse", "master")
+        self.git("checkout", "af")
+        image = Path("src/images/map.png")
+        image.parent.mkdir()
+        image.write_bytes(b"localized asset")
+        self.git("add", str(image))
+        self.git("commit", "-m", "Commit an image only to the localized edition")
+        self.git("checkout", "master")
+        image.parent.mkdir(exist_ok=True)
+        image.write_bytes(b"English asset")
+        self.git("add", str(image))
+        self.git("commit", "-m", "Restore the English image")
+
+        output = self.root / "pending.txt"
+        command = ["backlog", "plan", "--language", "af", "--output", str(output)]
+        with patch.object(sys, "argv", [*command, "--source-ref", no_asset]):
+            with self.assertRaisesRegex(SystemExit, r"src/old\.md: images/map\.png"):
+                backlog.main()
+        self.assertFalse(output.exists())
+
+        with patch.object(sys, "argv", [*command, "--source-ref", "master"]):
+            backlog.main()
+        self.assertIn("src/old.md", output.read_text().splitlines())
+        self.assertIn("src/new.md", output.read_text().splitlines())
+
     def test_requested_rendered_paths_reject_missing_pages_and_validate_selected_bookmarks(self):
         book = self.root / "book"
         (book / "guide").mkdir(parents=True)
