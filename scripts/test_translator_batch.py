@@ -1411,6 +1411,38 @@ class TranslationBatchTests(unittest.TestCase):
             with self.subTest(candidate=candidate):
                 self.assertIsNone(translator.restore_link_target_separators(source, candidate))
 
+    def test_page_restores_inline_field_layout_without_retry(self):
+        layout = "`length (2 bytes) | fields | CRC (4 bytes)`"
+        altered = "`longueur (2 octets) | champs | CRC (4 octets)`"
+        source = f"Use this record layout: {layout}. Then verify `CRC`.\n"
+        localized = f"Utilisez cette structure : {altered}. Vérifiez ensuite le `CRC`.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory, "records.md")
+            output = Path(directory, "fr", "records.md")
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=localized) as translate:
+                translator.translate_file("French", str(original), str(output), "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            self.assertEqual(output.read_text(encoding="utf-8"), localized.replace(altered, layout))
+
+    def test_inline_layout_repair_rejects_commands_and_unmatched_boundaries(self):
+        layout = "`length (2 bytes) | fields | CRC (4 bytes)`"
+        altered = "`longueur (2 octets) | champs | CRC (4 octets)`"
+        source = f"Use {layout}. Verify `CRC`.\n"
+        localized = f"Utilisez {altered}. Vérifiez le `CRC`.\n"
+        for candidate in (
+            localized.replace("2 octets", "3 octets"),
+            localized.replace(" | champs", ""),
+            localized.replace("`CRC`", "`type`"),
+            localized.replace(altered, f"{altered} {altered}"),
+            localized.replace(altered, f"\n{altered}"),
+        ):
+            with self.subTest(candidate=candidate):
+                self.assertIsNone(translator.restore_inline_field_layout(source, candidate))
+        command = source.replace(layout, "`cat records | sort | head`")
+        translated_command = localized.replace(altered, "`cat données | trier | head`")
+        self.assertIsNone(translator.restore_inline_field_layout(command, translated_command))
+
     def test_page_repairs_cjk_bold_only_after_full_structure_validation(self):
         english = "First, **open the guide**. Then begin.\n"
         chinese = "请先**打开指南。**然后开始。\n"
@@ -1736,6 +1768,20 @@ class TranslationBatchTests(unittest.TestCase):
                 pending = translator.stage_markup_repairs([path], dest, {path: "source"}, {path: "source"}, None, "fr")
             self.assertEqual(pending, [])
             self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), existing.replace(drifted, target))
+
+    def test_staging_inline_layout_repair_preserves_existing_translation(self):
+        path = "src/records.md"
+        original = "`length (2 bytes) | fields | CRC (4 bytes)`"
+        altered = "`longueur (2 octets) | champs | CRC (4 octets)`"
+        source = f"Use this record layout: {original}.\n"
+        existing = f"Utilisez cette structure : {altered}.\n"
+        with tempfile.TemporaryDirectory() as dest:
+            with patch.object(translator, "markdown_blobs", return_value={path: "localized"}), patch.object(
+                translator, "read_blobs", return_value={"localized": existing},
+            ), patch.object(Path, "read_bytes", return_value=source.encode("utf-8")):
+                pending = translator.stage_markup_repairs([path], dest, {path: "source"}, {path: "source"}, None, "fr")
+            self.assertEqual(pending, [])
+            self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), existing.replace(altered, original))
 
     def test_legacy_bookmarks_survive_fixed_inline_formatting(self):
         source = "# Guide\n\nUse **the catalog**.\n\n## Books\n"

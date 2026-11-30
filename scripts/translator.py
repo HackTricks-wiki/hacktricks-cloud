@@ -984,6 +984,10 @@ def check_page_structure(content, translated_content, branch):
         repaired = restore_link_target_separators(content, translated_content)
         if repaired is not None:
             return repaired, []
+    if problems == [CHANGED_INLINE_CODE]:
+        repaired = restore_inline_field_layout(content, translated_content)
+        if repaired is not None:
+            return repaired, []
     if branch in {"ja", "ko", "zh"} and problems:
         repaired = translated_content
         if VISIBLE_BOLD_DELIMITERS in problems:
@@ -1004,6 +1008,59 @@ def check_page_structure(content, translated_content, branch):
 def inline_blocks(text):
     tokens = parsed_markdown(text).tokens
     return [(previous.type, token) for previous, token in zip(tokens, tokens[1:]) if token.type == "inline"]
+
+
+FIELD_LAYOUT_PART = re.compile(r"[^\W\d_]+(?:[ -][^\W\d_]+)*(?:\s*\(([\w ,-]+)\))?")
+
+
+def field_layout_shape(literal):
+    """Identify pipe-delimited field diagrams with explicit, unchanged numeric sizes."""
+    sizes = []
+    for field in literal.split("|"):
+        match = FIELD_LAYOUT_PART.fullmatch(field.strip())
+        if not match:
+            return None
+        dimensions = match[1]
+        sizes.append(tuple(re.findall(r"[0-9]+|,", dimensions)) if dimensions else ())
+        if dimensions and not any(size.isdecimal() for size in sizes[-1]):
+            return None
+    return tuple(sizes) if len(sizes) >= 3 and sum(bool(size) for size in sizes) >= 2 else None
+
+
+def restore_inline_field_layout(source, localized, *, allow_source_aliases=False):
+    """Restore one translated field diagram in an otherwise matching paragraph."""
+    original, draft = map(inline_blocks, (source, localized))
+    if [(parent, token.level) for parent, token in original] != [(parent, token.level) for parent, token in draft]:
+        return None
+    mismatches = inline_code_mismatches(markdown_inventory(source), markdown_inventory(localized))
+    if len(mismatches) != 1:
+        return None
+    index = next(iter(mismatches)) - 1
+    if not 0 <= index < len(original):
+        return None
+    parent, expected = original[index]
+    _, current = draft[index]
+    if parent != "paragraph_open" or not current.map or current.map[1] - current.map[0] != 1:
+        return None
+    original_code, draft_code = (
+        [child.content for child in token.children if child.type == "code_inline"] for token in (expected, current)
+    )
+    if len(original_code) != len(draft_code):
+        return None
+    differences = [(old, new) for old, new in zip(original_code, draft_code) if old != new]
+    if len(differences) != 1:
+        return None
+    old, new = differences[0]
+    shape = field_layout_shape(old)
+    if shape is None or shape != field_layout_shape(new) or expected.content.count(f"`{old}`") != 1:
+        return None
+    lines = localized.splitlines(keepends=True)
+    line = current.map[0]
+    if lines[line].rstrip("\r\n") != current.content or lines[line].count(f"`{new}`") != 1:
+        return None
+    lines[line] = lines[line].replace(f"`{new}`", f"`{old}`")
+    candidate = "".join(lines)
+    return candidate if not markdown_problems(source, candidate, allow_source_aliases=allow_source_aliases) else None
 
 
 def retry_inline_blocks(language, file_path, source, localized, model, client, branch, problems):
@@ -1297,6 +1354,11 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
         if updated is None:
             updated = restore_chapter_inline_delimiters(original, previous, branch)
             repair = "source inline code markers"
+        if updated is None and markdown_problems(original, previous, allow_source_aliases=True) == [CHANGED_INLINE_CODE]:
+            updated = restore_inline_field_layout(original, previous, allow_source_aliases=True)
+            if updated is not None and chapter_validation_problems(original, updated, branch):
+                updated = None
+            repair = "source inline field layout"
         if updated is None:
             updated = restore_chapter_cjk_emphasis(original, previous, branch)
             repair = "emphasis boundaries"
