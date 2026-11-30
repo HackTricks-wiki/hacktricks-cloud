@@ -1049,7 +1049,14 @@ def authored_callout_blocks(text):
         elif token.type == "blockquote_close":
             scopes.pop()
         elif token.type == "inline" and scopes and all(scopes):
-            yield token.map, CALLOUT_MARKER.sub("", token.content).replace("\n", " ")
+            marker = CALLOUT_MARKER.match(token.content)
+            if marker is None:
+                yield token.map, token.content.replace("\n", " ")
+                continue
+            content = token.content[marker.end():]
+            if content and token.map:
+                start, end = token.map
+                yield (start + 1, end), content.replace("\n", " ")
 
 
 def authored_callout_text(text):
