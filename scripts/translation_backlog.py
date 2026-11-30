@@ -314,7 +314,36 @@ def chapter_html_path(chapter):
             else relative.with_suffix(".html"))
 
 
-PLAIN_FENCE_INFO = re.compile(r"(?:[A-Za-z][A-Za-z0-9_.+-]*)?")
+RUST_PLAYGROUND_EXCLUSIONS = frozenset({"ignore", "noplayground", "noplaypen"})
+RUST_INNER_ATTRIBUTES = re.compile(r"(?:^[ \t]*#!\[.*(?:\n|$)|^\s*)*", re.M)
+RUST_HIDDEN_PREFIX = re.compile(r"^([^\S\n]*)#(?: |(?=#|$))", re.M)
+
+
+def rendered_fence_code(info, text):
+    """Return the literal mdBook 0.5.3 renders with the books' code settings."""
+    classes = re.findall(r"[^ \t,]+", info)
+    if classes[:1] == ["rust"] and text:
+        options = set(classes[1:])
+        runnable = not options & RUST_PLAYGROUND_EXCLUSIONS or "mdbook-runnable" in options
+        if runnable and "fn main" not in text and "quick_main!" not in text:
+            attributes = RUST_INNER_ATTRIBUTES.match(text)[0]
+            if not attributes.strip():
+                attributes = ""
+            body = text[len(attributes):]
+            if body and not body.endswith("\n"):
+                body += "\n"
+            text = f"#![allow(unused)]\n{attributes}fn main() {{\n{body}}}"
+        text = RUST_HIDDEN_PREFIX.sub(r"\1", text)
+    else:
+        prefix = next((option[len("hidelines="):] for option in classes[1:]
+                       if option.startswith("hidelines=")), None)
+        if prefix:
+            lines = []
+            for line in text.split("\n"):
+                body = line.lstrip()
+                lines.append(line[:len(line)-len(body)] + body.removeprefix(prefix))
+            text = "\n".join(lines)
+    return text.rstrip("\n")
 
 
 def code_literal_counts(literals):
@@ -325,12 +354,9 @@ def code_literal_counts(literals):
 
 
 def check_rendered_code(source, main):
-    # With the books' renderer settings, plain fences retain their text with or without a language.
-    # Rust can add a main wrapper or hide lines. Other fence options may rewrite content.
     tokens = parsed_markdown(source).tokens
-    expected_fences = Counter(("pre", token.content.rstrip("\n")) for token in tokens
-                              if token.type == "fence" and token.info.strip() != "rust"
-                              and PLAIN_FENCE_INFO.fullmatch(token.info.strip()))
+    expected_fences = Counter(("pre", rendered_fence_code(token.info, token.content))
+                              for token in tokens if token.type == "fence")
     expected_indented = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                                 if token.type == "code_block")
     expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
