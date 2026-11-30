@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import shutil
@@ -509,6 +510,32 @@ class TranslationBatchTests(unittest.TestCase):
                 result = translator.translate_text("French", "Read the guide.", "src/guide.md", "fixture", client=client)
                 self.assertEqual(result, "Consultez le guide.")
                 self.assertEqual(create.call_count, 2)
+
+    def test_reported_api_usage_includes_discarded_responses(self):
+        usage = SimpleNamespace(
+            prompt_tokens=40,
+            completion_tokens=20,
+            total_tokens=60,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=10),
+            completion_tokens_details=SimpleNamespace(reasoning_tokens=3),
+        )
+        incomplete = SimpleNamespace(model="fixture-snapshot", usage=usage, choices=[])
+        valid = SimpleNamespace(model="fixture-snapshot", usage=usage, choices=[
+            SimpleNamespace(message=SimpleNamespace(content="Consultez le guide."), finish_reason="stop"),
+        ])
+        create = Mock(side_effect=[incomplete, valid])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with patch("builtins.print") as output:
+            result = translator.translate_text("French", "Read the guide.", "src/guide.md", "fixture", client=client)
+        self.assertEqual(result, "Consultez le guide.")
+        expected = {
+            "language": "French", "path": "src/guide.md", "model": "fixture-snapshot",
+            "prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60,
+            "cached_prompt_tokens": 10, "reasoning_tokens": 3,
+        }
+        records = [json.loads(call.args[0].removeprefix("Translation API usage "))
+                   for call in output.call_args_list]
+        self.assertEqual(records, [expected, expected])
 
     def test_persistent_empty_output_or_refusal_leaves_the_previous_translation_intact(self):
         for response, attempts, problem in (

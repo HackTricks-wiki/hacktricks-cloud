@@ -582,6 +582,29 @@ def translate_at_boundary(
     return "".join(parts)
 
 
+def log_translation_usage(response, language, file_path, model):
+    """Record returned token usage without logging request or response content."""
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return
+    actual_model = getattr(response, "model", None)
+    record = {
+        "language": language,
+        "path": str(file_path),
+        "model": actual_model if isinstance(actual_model, str) and actual_model else model,
+        "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens,
+        "total_tokens": usage.total_tokens,
+    }
+    cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None)
+    reasoning = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)
+    if cached is not None:
+        record["cached_prompt_tokens"] = cached
+    if reasoning is not None:
+        record["reasoning_tokens"] = reasoning
+    print("Translation API usage " + json.dumps(record, ensure_ascii=False), flush=True)
+
+
 def translate_text(language, text, file_path, model, cont=0, client=None, *, masked=False, retry_problems=()):
     if not text:
         return text
@@ -683,6 +706,7 @@ Also don't add any extra stuff in your response that is not part of the translat
             masked=masked, retry_problems=retry_problems,
         )
 
+    log_translation_usage(response, language, file_path, model)
     choice = next(iter(getattr(response, "choices", None) or ()), None)
     message = getattr(choice, "message", None)
     content = getattr(message, "content", None)
