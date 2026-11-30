@@ -559,6 +559,34 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertNotIn(path, report["wrong_language"])
         self.assertNotIn(path, backlog.pending("fr", source_ref, set(), source_ref))
 
+    def test_detailed_audit_locates_copied_prose_only_in_visible_paragraphs(self):
+        path = "src/old.md"
+        chapter = Path(path)
+        copied = "The library keeps printed records which members can consult at the main desk."
+        chapter.write_text(
+            "The city library offers a reading room that is open to visitors most afternoons.\n\n"
+            f"{copied}\n\n"
+            "The staff can help readers find a place to sit and answer questions about the collection.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English library guide")
+        self.git("checkout", "-b", "fr")
+        chapter.write_text(
+            "La bibliothèque municipale propose une salle de lecture ouverte chaque après-midi.\n\n"
+            "Les lecteurs peuvent demander conseil au personnel. The library keeps printed records\n"
+            "which members can consult at the main desk.\n\n"
+            f"> {copied}\n\n```text\n{copied}\n```\n\n"
+            "Le personnel peut également répondre aux questions concernant les collections.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Translate the guide with one copied sentence")
+        source, localized = (backlog.markdown_blobs(ref) for ref in ("master", "fr"))
+        history = backlog.english_history("master")
+        report = backlog.audit("fr", source, localized, history, detailed=True)
+        self.assertEqual(report["partly_untranslated"], [path])
+        self.assertEqual(report["partly_untranslated_locations"], {path: [{"line": 3, "end_line": 4}]})
+        self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
+
     def test_detailed_audit_distinguishes_footer_spacing_from_missing_paragraphs(self):
         intro = "Use the form to request a copy.\n\nKeep the receipt for your records.\n\n"
         french_intro = "Utilisez le formulaire pour demander une copie.\n\nConservez le reçu.\n\n"

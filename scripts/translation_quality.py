@@ -290,31 +290,31 @@ def copied_prose(source, translated, *, majority=False):
     return any(len(words) >= 12 for words in copied) or (bool(copied) and len(copied) == len(english))
 
 
+def english_sentences(prose):
+    terminators = (".", "!", "?", "。", "！", "？", "।", "॥")
+    for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？।॥])|\n", prose):
+        words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
+        if len(words) < 8 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
+            continue
+        if len(words) >= 12 or (
+            sentence.rstrip().endswith(terminators)
+            and not ENGLISH_SHORT_SENTENCE_MARKERS.isdisjoint(words)
+        ):
+            yield words
+
+
 def copied_sentence(source, translated):
     """Find substantial English sentences embedded inside otherwise translated prose."""
-    terminators = (".", "!", "?", "。", "！", "？", "।", "॥")
-
-    def sentences(prose):
-        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？।॥])|\n", prose):
-            words = tuple(re.findall(r"[^\W\d_]+", sentence.casefold()))
-            if len(words) < 8 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
-                continue
-            if len(words) >= 12 or (
-                sentence.rstrip().endswith(terminators)
-                and not ENGLISH_SHORT_SENTENCE_MARKERS.isdisjoint(words)
-            ):
-                yield words
-
-    english = set(sentences(reader_text(source, include_quotes=False)))
-    localized = set(sentences(reader_text(translated, include_quotes=False)))
+    english = set(english_sentences(reader_text(source, include_quotes=False)))
+    localized = set(english_sentences(reader_text(translated, include_quotes=False)))
     if not english.isdisjoint(localized):
         return True
-    english.update(sentences(soft_wrapped_prose(source)))
-    localized.update(sentences(soft_wrapped_prose(translated)))
+    english.update(english_sentences(soft_wrapped_prose(source)))
+    localized.update(english_sentences(soft_wrapped_prose(translated)))
     if not english.isdisjoint(localized):
         return True
-    return not set(sentences(authored_callout_text(source))).isdisjoint(
-        sentences(authored_callout_text(translated)),
+    return not set(english_sentences(authored_callout_text(source))).isdisjoint(
+        english_sentences(authored_callout_text(translated)),
     )
 
 
@@ -417,6 +417,25 @@ def prose_locations(text, flagged):
 
 def spanish_prose_locations(text, branch):
     return prose_locations(text, lambda prose: suspected_spanish_blocks(prose, branch, include_mixed_sentences=True))
+
+
+def copied_english_prose_locations(source, localized):
+    """Locate copied English in rendered paragraphs and table cells, for audit only."""
+    def sentences(text):
+        return set(english_sentences(reader_text(text, include_quotes=False))) | set(
+            english_sentences(soft_wrapped_prose(text)),
+        )
+
+    # Intersect whole-page reader text first so a standalone citation cannot
+    # become a match when its paragraph is examined without its bibliography.
+    copied_blocks = set(english_segments(source)).intersection(prose_segments(localized, include_quotes=False))
+    copied_sentences = sentences(source) & sentences(localized)
+
+    def matches(block):
+        return not (copied_blocks.isdisjoint(prose_segments(block, include_quotes=False))
+                    and copied_sentences.isdisjoint(sentences(block)))
+
+    return prose_locations(localized, matches) if copied_blocks or copied_sentences else []
 
 
 def cyrillic_prose_locations(source, text, branch):
