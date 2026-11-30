@@ -396,9 +396,12 @@ def introduces_spanish_prose(source, localized, branch):
     return len(new_blocks) >= minimum_blocks
 
 
-def prose_locations(text, flagged, *, include_table_rows=False):
+def prose_locations(text, flagged, *, include_headings=False, include_table_rows=False):
     """Locate flagged reader prose without returning its contents."""
     ranges = set()
+    prose_parents = {"paragraph_open", "th_open", "td_open"}
+    if include_headings:
+        prose_parents.add("heading_open")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n") if include_table_rows else None
     quotes = 0
     previous = None
@@ -408,7 +411,7 @@ def prose_locations(text, flagged, *, include_table_rows=False):
         elif token.type == "blockquote_close":
             quotes -= 1
         elif (not quotes and token.type == "inline" and token.map
-              and previous in {"paragraph_open", "th_open", "td_open"}
+              and previous in prose_parents
               and flagged(token.content)):
             start, end = token.map
             ranges.add((start + 1, end))
@@ -425,7 +428,7 @@ def spanish_prose_locations(text, branch):
 
 
 def copied_english_prose_locations(source, localized):
-    """Locate copied English in rendered paragraphs, tables, and authored callouts."""
+    """Locate copied English in headings, rendered paragraphs, tables, and authored callouts."""
     def sentences(text):
         return set(english_sentences(reader_text(text, include_quotes=False))) | set(
             english_sentences(soft_wrapped_prose(text)),
@@ -441,7 +444,7 @@ def copied_english_prose_locations(source, localized):
                     and copied_sentences.isdisjoint(sentences(block)))
 
     # A match can contain several cells and only occur in the complete Markdown row.
-    locations = (prose_locations(localized, matches, include_table_rows=True)
+    locations = (prose_locations(localized, matches, include_headings=True, include_table_rows=True)
                  if copied_blocks or copied_sentences else [])
     copied_callouts = set(english_sentences(authored_callout_text(source))) & set(
         english_sentences(authored_callout_text(localized)),
