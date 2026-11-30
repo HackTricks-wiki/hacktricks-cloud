@@ -258,6 +258,40 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "src/guide/chapter.md"):
             backlog.rendered_chapter_paths(["src/guide/README.md", "src/guide/chapter.md"], book, "af")
 
+    def test_regular_render_checks_the_pushed_chapters_and_the_translation_plan(self):
+        after = self.git("rev-parse", "master")
+        self.git("checkout", "af")
+        Path("src/SUMMARY.md").write_text("# Summary\n\n- [Oor die skrywer](old.md)\n- [Gids](guide.md)\n")
+        Path("src/old.md").write_text("Gebruik `date`.\n")
+        Path("src/guide.md").write_text("Gebruik `help`.\n")
+        plan = Path("pending.txt")
+        plan.write_text("src/guide.md\nsrc/SUMMARY.md\n")
+        Path("book").mkdir()
+        Path("book/toc.html").write_text(
+            '<html lang="af"><span class="chapter-link-wrapper"><a href="old.html">Oor die skrywer</a></span>'
+            '<span class="chapter-link-wrapper"><a href="guide.html">Gids</a></span></html>',
+        )
+        old = Path("book/old.html")
+        guide = Path("book/guide.html")
+        rendered = '<html lang="af"><main><p>Gebruik <code>{}</code>.</p></main></html>'
+        old.write_text(rendered.format("date"))
+        guide.write_text(rendered.format("help"))
+
+        # old.md has already been translated and is absent from the plan.
+        # new.md appeared in the push but is not a chapter linked in the sidebar.
+        with patch.object(sys, "argv", [
+            "backlog", "verify-render", "--language", "af", "--toc", "book/toc.html",
+            "--file-list", str(plan), "--push-range", self.baseline, after,
+        ]):
+            backlog.main()
+            old.write_text(rendered.format("wrong"))
+            with self.assertRaisesRegex(SystemExit, "old.html: .*inline code spans"):
+                backlog.main()
+            old.write_text(rendered.format("date"))
+            guide.write_text(rendered.format("wrong"))
+            with self.assertRaisesRegex(SystemExit, "guide.html: .*inline code spans"):
+                backlog.main()
+
     def test_requested_chapter_render_rejects_redirects_empty_pages_and_wrong_language(self):
         book = self.root / "book"
         book.mkdir()

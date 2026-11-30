@@ -290,11 +290,15 @@ def summary_chapter_path(suffix):
     return None
 
 
+def sidebar_chapters(summary):
+    return [path for _, label, suffix in summary_parts(summary)
+            if label is not None and (path := summary_chapter_path(suffix)) is not None
+            and path.startswith("src/") and path.endswith(".md")]
+
+
 def verify_requested_chapters_in_summary(chapters, branch):
     summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
-    linked = [path for _, label, suffix in summary_parts(summary)
-              if label is not None and (path := summary_chapter_path(suffix)) is not None
-              and path.startswith("src/") and path.endswith(".md")]
+    linked = sidebar_chapters(summary)
     orphaned = set(chapters).difference(linked)
     if orphaned:
         raise SystemExit(f"Requested chapters must be linked in the localized sidebar: {', '.join(sorted(orphaned))}")
@@ -629,6 +633,11 @@ def planned_paths(source, state, findings, extras=()):
     return sorted(paths, key=lambda path: (path == SUMMARY_PATH, path))
 
 
+def changed_markdown(push_range):
+    before, after = map(markdown_blobs, push_range)
+    return {path for path, blob in after.items() if before.get(path) != blob}
+
+
 def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
             requested=frozenset(), push_range=None) -> list[str]:
     source = markdown_blobs(source_ref)
@@ -638,8 +647,8 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
     findings = audit(branch, source, existing, english_history(source_ref))
     paths = planned_paths(source, state, findings, extras | requested)
     if push_range is not None:
-        before, after = map(markdown_blobs, push_range)
-        paths = [path for path in paths if path in after and before.get(path) != after[path]]
+        changed = changed_markdown(push_range)
+        paths = [path for path in paths if path in changed]
     return paths
 
 
@@ -752,12 +761,12 @@ def main() -> None:
     parser.add_argument("--source-ref", default="master")
     parser.add_argument("--initial-source-ref", help="English baseline for legacy language branches")
     parser.add_argument("--output", help="Newline-delimited output for plan")
-    parser.add_argument("--file-list", help="Completed batch for mark")
+    parser.add_argument("--file-list", help="Markdown batch for mark or verify-render")
     parser.add_argument("--extras", help="Comma- or newline-delimited paths to retry")
     parser.add_argument("--extra-env", help="Environment variable with explicitly requested retry paths")
     parser.add_argument("--only-requested", action="store_true", help="Limit the operation to the requested chapters")
     parser.add_argument("--push-range", nargs=2, metavar=("BEFORE", "AFTER"),
-                        help="Limit automatic translation to English Markdown changed by this push")
+                        help="Use English Markdown changed by this push for automatic translation or render checks")
     parser.add_argument("--book-dir", type=Path, default=Path("book"))
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
@@ -772,8 +781,8 @@ def main() -> None:
         parser.error("--landing is only supported by verify-navigation and localize-welcome-links")
     if args.only_requested and args.action not in {"plan", "verify", "check-retry-paths", "restore-anchors"}:
         parser.error("--only-requested requires plan, verify, check-retry-paths, or restore-anchors")
-    if args.push_range is not None and (args.action not in {"plan", "verify"} or args.only_requested):
-        parser.error("--push-range requires plan or verify without --only-requested")
+    if args.push_range is not None and (args.action not in {"plan", "verify", "verify-render"} or args.only_requested):
+        parser.error("--push-range requires plan, verify, or verify-render without --only-requested")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
@@ -833,6 +842,14 @@ def main() -> None:
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"{args.language}: rendered sidebar matches localized SUMMARY.md")
+        changed = set(file_list(args.file_list)) if args.file_list else set()
+        if args.push_range is not None:
+            # Recheck pushed chapters even when a previous attempt recorded their translations.
+            changed.update(changed_markdown(args.push_range))
+        if changed:
+            linked = changed.intersection(sidebar_chapters(summary))
+            pages = rendered_chapter_paths(sorted(linked), args.toc.parent, args.language)
+            print(f"{args.language}: verified {len(pages)} changed rendered chapters")
     elif args.action == "list-rendered-chapters":
         chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
         pages = rendered_chapter_paths(chapters, args.book_dir, args.language)
