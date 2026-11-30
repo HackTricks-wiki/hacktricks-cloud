@@ -2187,6 +2187,28 @@ class TranslationBatchTests(unittest.TestCase):
                                                              "gpt-4o", None, "fr"), french)
         self.assertEqual(translate.call_count, 2)
 
+    def test_known_audit_headers_are_localized_without_retrying_model_output(self):
+        header = "| Event source | Log type | Logged by default? |"
+        table = header + "\r\n| --- | --- | --- |\r\n"
+        example = f"\r\n```markdown\r\n{table}```\r\n"
+        source = table + "| Example source | Administrative | Yes |\r\n" + example
+        draft = table + "| Source d’exemple | Administratif | Oui |\r\n" + example
+        expected = draft.replace(
+            header, "| Source de l’événement | Type de journal | Journalisé par défaut? |", 1,
+        )
+        self.assertEqual(markdown_problems(source, expected), [])
+        self.assertEqual(translator.localize_audit_table_headers(source, draft, "fr"), expected)
+        self.assertEqual(translator.localize_audit_table_headers(source, expected, "fr"), expected)
+        with patch.object(translator, "translate_text", return_value=draft) as translate:
+            self.assertEqual(translator.translate_page_chunks("French", "src/audit.md", [source],
+                                                             "gpt-4o", None, "fr"), expected)
+        translate.assert_called_once()
+
+    def test_audit_header_glossary_requires_matching_source_cells(self):
+        source = "| Operation | Log type | Audit log method |\n| --- | --- | --- |\n"
+        draft = "| Log type | Type de journal | `Audit log method` |\n| --- | --- | --- |\n"
+        self.assertEqual(translator.localize_audit_table_headers(source, draft, "fr"), draft)
+
     def test_page_retries_copied_prose_before_writing_output(self):
         english = "This is the original text and it should be translated before publication.\n"
         french = "Ce texte doit être traduit avant sa publication.\n"

@@ -799,10 +799,168 @@ GERMAN_REPOSITORY_LABEL = re.compile(
 READER_ACTION_LINKS = frozenset({
     "back to top", "click here", "continue reading", "learn more", "read more", "view on github",
 })
+AUDIT_TABLE_COLUMNS = (
+    'audit log method', 'audit service method', 'cloudtrail event', 'event source',
+    'event type', 'log type', 'logged by default',
+)
+AUDIT_TABLE_LABELS = {
+    'af': (
+        'Ouditlogmetode',
+        'Ouditdiensmetode',
+        'CloudTrail-gebeurtenis',
+        'Gebeurtenisbron',
+        'Gebeurtenistipe',
+        'Logtipe',
+        'By verstek gelog',
+    ),
+    'de': (
+        'Auditprotokoll-Methode',
+        'Auditdienst-Methode',
+        'CloudTrail-Ereignis',
+        'Ereignisquelle',
+        'Ereignistyp',
+        'Protokolltyp',
+        'Standardmäßig protokolliert',
+    ),
+    'el': (
+        'Μέθοδος αρχείου καταγραφής ελέγχου',
+        'Μέθοδος υπηρεσίας ελέγχου',
+        'Συμβάν CloudTrail',
+        'Προέλευση συμβάντος',
+        'Τύπος συμβάντος',
+        'Τύπος καταγραφής',
+        'Καταγράφεται από προεπιλογή',
+    ),
+    'es': (
+        'Método de registro de auditoría',
+        'Método del servicio de auditoría',
+        'Evento de CloudTrail',
+        'Origen del evento',
+        'Tipo de evento',
+        'Tipo de registro',
+        'Se registra de forma predeterminada',
+    ),
+    'fr': (
+        'Méthode de journalisation d’audit',
+        'Méthode du service d’audit',
+        'Événement CloudTrail',
+        'Source de l’événement',
+        'Type d’événement',
+        'Type de journal',
+        'Journalisé par défaut',
+    ),
+    'hi': (
+        'ऑडिट लॉग विधि',
+        'ऑडिट सेवा विधि',
+        'CloudTrail इवेंट',
+        'इवेंट का स्रोत',
+        'इवेंट का प्रकार',
+        'लॉग का प्रकार',
+        'डिफ़ॉल्ट रूप से दर्ज होता है',
+    ),
+    'it': (
+        'Metodo del log di audit',
+        'Metodo del servizio di audit',
+        'Evento CloudTrail',
+        'Origine dell’evento',
+        'Tipo di evento',
+        'Tipo di log',
+        'Registrato per impostazione predefinita',
+    ),
+    'ja': (
+        '監査ログのメソッド',
+        '監査サービスのメソッド',
+        'CloudTrail イベント',
+        'イベントソース',
+        'イベントタイプ',
+        'ログの種類',
+        'デフォルトで記録されるか',
+    ),
+    'ko': (
+        '감사 로그 메서드',
+        '감사 서비스 메서드',
+        'CloudTrail 이벤트',
+        '이벤트 소스',
+        '이벤트 유형',
+        '로그 유형',
+        '기본적으로 기록됨',
+    ),
+    'pl': (
+        'Metoda dziennika audytu',
+        'Metoda usługi audytu',
+        'Zdarzenie CloudTrail',
+        'Źródło zdarzenia',
+        'Typ zdarzenia',
+        'Typ dziennika',
+        'Rejestrowane domyślnie',
+    ),
+    'pt': (
+        'Método de log de auditoria',
+        'Método do serviço de auditoria',
+        'Evento do CloudTrail',
+        'Origem do evento',
+        'Tipo de evento',
+        'Tipo de log',
+        'Registrado por padrão',
+    ),
+    'sr': (
+        'Metod evidencije revizije',
+        'Metod usluge revizije',
+        'CloudTrail događaj',
+        'Izvor događaja',
+        'Tip događaja',
+        'Tip evidencije',
+        'Podrazumevano se evidentira',
+    ),
+    'sw': (
+        'Mbinu ya kumbukumbu za ukaguzi',
+        'Mbinu ya huduma ya ukaguzi',
+        'Tukio la CloudTrail',
+        'Chanzo cha tukio',
+        'Aina ya tukio',
+        'Aina ya kumbukumbu',
+        'Huwekwa kwenye kumbukumbu kwa chaguo-msingi',
+    ),
+    'tr': (
+        'Denetim günlüğü yöntemi',
+        'Denetim hizmeti yöntemi',
+        'CloudTrail olayı',
+        'Olay kaynağı',
+        'Olay türü',
+        'Günlük türü',
+        'Varsayılan olarak günlüğe kaydedilir',
+    ),
+    'uk': (
+        'Метод журналу аудиту',
+        'Метод служби аудиту',
+        'Подія CloudTrail',
+        'Джерело події',
+        'Тип події',
+        'Тип журналу',
+        'Типово реєструється',
+    ),
+    'vi': (
+        'Phương thức nhật ký kiểm toán',
+        'Phương thức dịch vụ kiểm toán',
+        'Sự kiện CloudTrail',
+        'Nguồn sự kiện',
+        'Loại sự kiện',
+        'Loại nhật ký',
+        'Được ghi theo mặc định',
+    ),
+    'zh': (
+        '审计日志方法',
+        '审计服务方法',
+        'CloudTrail 事件',
+        '事件源',
+        '事件类型',
+        '日志类型',
+        '默认记录',
+    ),
+}
 READER_TABLE_HEADERS = frozenset({
-    "audit log method", "audit service method", "billing information", "cloudtrail event",
-    "common manual weakening", "default behavior", "default state", "default visibility", "event source",
-    "event type", "expected result", "failure means", "log type", "logged by default", "main use",
+    *AUDIT_TABLE_COLUMNS, "billing information", "common manual weakening", "default behavior",
+    "default state", "default visibility", "expected result", "failure means", "main use",
     "runtime platform", "shared resources", "team settings", "why it matters",
 })
 READER_TABLE_PERMISSIONS = frozenset({
@@ -1499,6 +1657,50 @@ def fenced_reader_label_deficit(source, localized):
         if missing > 0:
             counts[key[2]] += min(count, missing)
     return dict(counts)
+
+
+def localize_audit_table_headers(source, localized, language):
+    """Translate known plain audit labels in matching Markdown header cells."""
+    if language not in AUDIT_TABLE_LABELS or "|" not in source or "|" not in localized:
+        return localized
+    labels = dict(zip(AUDIT_TABLE_COLUMNS, AUDIT_TABLE_LABELS[language], strict=True))
+    folded = localized.casefold()
+    if not any(label in folded for label in labels):
+        return localized
+
+    def header_indices(text):
+        return [token.map[0] for token in parsed_markdown(text).tokens
+                if token.type == "thead_open" and token.map and token.map[1] == token.map[0] + 1]
+
+    original_indices = header_indices(source)
+    localized_indices = header_indices(localized)
+    if len(original_indices) != len(localized_indices):
+        return localized
+    original_offsets = markdown_line_offsets(source)
+    localized_offsets = markdown_line_offsets(localized)
+    edits = []
+    question_mark = "？" if language in {"ja", "zh"} else "?"
+    for original_index, localized_index in zip(original_indices, localized_indices, strict=True):
+        original_line = source[original_offsets[original_index]:original_offsets[original_index + 1]]
+        start, end = localized_offsets[localized_index:localized_index + 2]
+        localized_line = localized[start:end]
+        if r"\|" in original_line or r"\|" in localized_line:
+            continue
+        original_cells = original_line.split("|")
+        localized_cells = localized_line.split("|")
+        if len(original_cells) != len(localized_cells):
+            continue
+        for index, (original_cell, localized_cell) in enumerate(zip(original_cells, localized_cells, strict=True)):
+            text = localized_cell.strip()
+            label = text.removesuffix("?").casefold()
+            if label in labels and label == original_cell.strip().removesuffix("?").casefold():
+                replacement = labels[label] + (question_mark if text.endswith("?") else "")
+                localized_cells[index] = localized_cell.replace(text, replacement, 1)
+        if (updated := "|".join(localized_cells)) != localized_line:
+            edits.append((start, end, updated))
+    for start, end, updated in reversed(edits):
+        localized = localized[:start] + updated + localized[end:]
+    return localized
 
 
 def copied_reader_labels(source, localized, language):

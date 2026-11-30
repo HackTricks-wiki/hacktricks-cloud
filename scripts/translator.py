@@ -29,7 +29,7 @@ from translation_quality import (
     CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_LINK_TARGETS, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
     MARKDOWN, MOVED_HTML_CONTENT, VISIBLE_BOLD_DELIMITERS, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
-    fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches,
+    fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
     parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
@@ -948,6 +948,7 @@ def translate_page_chunks(
                     prose = translate_text(
                         language, chunk, file_path, model, client=client, retry_problems=retry_problems,
                     )
+                prose = localize_audit_table_headers(chunk, prose, branch)
                 invalid_prose = (translation_request_locations(chunk, prose)
                                  or copied_prose(chunk, prose) or copied_sentence(chunk, prose)
                                  or (has_prose and wrong_language(prose, branch)))
@@ -1251,6 +1252,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             if repaired != translated_content:
                 translated_content, problems = check_page_structure(content, repaired, branch)
         if not problems:
+            translated_content = localize_audit_table_headers(content, translated_content, branch)
             if (copied_prose(content, translated_content) or copied_sentence(content, translated_content)
                     or (english_segments(content) and wrong_language(translated_content, branch))):
                 problems.append("returned untranslated or wrong-language reader prose")
@@ -1447,6 +1449,10 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
             updated, repair = previous, None
         else:
             updated, repair = restore_chapter_fences(original, previous, branch), "source code fences"
+        if updated is None:
+            labeled = localize_audit_table_headers(original, previous, branch)
+            if labeled != previous and not chapter_validation_problems(original, labeled, branch):
+                updated, repair = labeled, "translated audit table headers"
         if updated is None:
             updated = restore_chapter_list_indentation(original, previous, branch)
             repair = "source list indentation"
