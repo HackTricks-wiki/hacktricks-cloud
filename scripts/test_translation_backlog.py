@@ -75,9 +75,35 @@ class TranslationBacklogTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
                     backlog.check_rendered_code(source, rendered.replace("  second", "second"))
 
-        for info in ('rust', 'rust,no_run', 'text,hidelines=~'):
+    def test_rendered_code_matches_renderer_options_and_rust_wrappers(self):
+        examples = (
+            ("bash:example.sh", "  read value\n", "<pre><code>  read value\n</code></pre>"),
+            (
+                "text,hidelines=~",
+                "  ~hide this\nvisible\n",
+                '<pre><code><span class="boring">  hide this\n</span>visible\n</code></pre>',
+            ),
+            (
+                "rust",
+                "let value = 1;\n",
+                '<pre><code><span class="boring">#![allow(unused)]\n</span>'
+                '<span class="boring">fn main() {\n</span>let value = 1;\n'
+                '<span class="boring">}</span></code></pre>',
+            ),
+            (
+                "rust,noplayground",
+                "# let value = 1;\nprintln!(\"{}\", value);\n",
+                '<pre><code><span class="boring">let value = 1;\n</span>'
+                'println!("{}", value);</code></pre>',
+            ),
+        )
+        for info, body, rendered in examples:
             with self.subTest(info=info):
-                backlog.check_rendered_code(f"```{info}\n{body}```\n", '')
+                source = f"```{info}\n{body}```\n"
+                backlog.check_rendered_code(source, rendered)
+                with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
+                    backlog.check_rendered_code(source, rendered.replace("value", "different", 1)
+                                                 .replace("visible", "changed", 1))
 
     def test_rendered_code_checks_unlabeled_fences(self):
         source = "# Example\n\n```\n# Comment\n  first & second\n```\n"
