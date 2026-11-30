@@ -65,6 +65,19 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 fenced code examples are missing or changed"):
             backlog.check_rendered_code(source, rendered.replace("    Write-Output", "Write-Output"))
 
+    def test_rendered_code_counts_markdown_and_raw_html_examples_separately(self):
+        example = "first & second"
+        escaped = escape(example)
+        source = f"Use `{example}` and <code>{escaped}</code>.\n\n<pre><code>  {escaped}</code></pre>\n"
+        inline_example = f"<code>{escaped}</code>"
+        raw_block = f"<pre><code>  {escaped}</code></pre>"
+        complete = f"<p>Use {inline_example} and {inline_example}.</p>{raw_block}"
+        backlog.check_rendered_code(source, complete)
+        with self.assertRaisesRegex(ValueError, "1 raw HTML code examples are missing or changed"):
+            backlog.check_rendered_code(source, complete.replace(inline_example, escaped, 1))
+        with self.assertRaisesRegex(ValueError, "1 raw HTML code examples are missing or changed"):
+            backlog.check_rendered_code(source, complete.replace("  first", "first"))
+
     def test_rendered_code_checks_plain_language_fences(self):
         for language in (
             "c", "cpp", "csharp", "cs", "css", "dockerfile", "go", "html", "ini", "java",
