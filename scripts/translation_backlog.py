@@ -333,12 +333,14 @@ def check_rendered_code(source, main):
     tokens = parsed_markdown(source).tokens
     expected_fences = Counter(("pre", token.content.rstrip("\n")) for token in tokens
                               if token.type == "fence" and token.info.strip() in VERBATIM_FENCE_LANGUAGES)
+    expected_indented = Counter(("pre", token.content.rstrip("\n")) for token in tokens
+                                if token.type == "code_block")
     expected_inline = Counter(("code", child.content) for token in tokens for child in token.children or ()
                               if child.type == "code_inline")
     expected_html = code_literal_counts(markdown_inventory(source).html_code) if re.search(
         r"<(?:code|pre)\b", source, re.I,
     ) else Counter()
-    if not (expected_fences or expected_inline or expected_html):
+    if not (expected_fences or expected_indented or expected_inline or expected_html):
         return
 
     parser = ChapterHTML(capture_code=True)
@@ -348,6 +350,9 @@ def check_rendered_code(source, main):
     if missing := expected_fences - rendered:
         raise ValueError(f"{sum(missing.values())} fenced code examples are missing or changed in rendered HTML")
     remaining = rendered - expected_fences
+    if missing := expected_indented - remaining:
+        raise ValueError(f"{sum(missing.values())} indented code examples are missing or changed in rendered HTML")
+    remaining -= expected_indented
     if missing := expected_inline - remaining:
         raise ValueError(f"{sum(missing.values())} inline code spans are missing or changed in rendered HTML")
     if missing := expected_html - (remaining - expected_inline):
