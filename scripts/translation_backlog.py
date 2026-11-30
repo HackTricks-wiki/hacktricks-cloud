@@ -315,6 +315,7 @@ def chapter_html_path(chapter):
 
 VERBATIM_FENCE_LANGUAGES = frozenset({
     "bash", "sh", "shell", "yaml", "yml", "json", "toml", "powershell", "python", "text",
+    "c", "cpp", "javascript", "js", "typescript", "ts",
 })
 
 
