@@ -2217,10 +2217,28 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(markdown_problems(source, expected), [])
         self.assertEqual(translator.localize_audit_table_headers(source, draft, "fr"), expected)
         self.assertEqual(translator.localize_audit_table_headers(source, expected, "fr"), expected)
+
         with patch.object(translator, "translate_text", return_value=draft) as translate:
             self.assertEqual(translator.translate_page_chunks("French", "src/audit.md", [source],
                                                              "gpt-4o", None, "fr"), expected)
         translate.assert_called_once()
+
+    def test_localizes_plain_audit_heading_punctuation_variants(self):
+        separator = "| --- | --- | --- | --- |\n"
+        source = "| CloudTrail event | Audit service method | Logged by default? | **Event type** |\n" + separator
+        draft = "| CloudTrail-Event | Audit service/method | ¿Logged by default? | **Event type** |\n" + separator
+        expected = (
+            "| Evento de CloudTrail | Método del servicio de auditoría | "
+            "¿Se registra de forma predeterminada? | **Event type** |\n" + separator
+        )
+        self.assertEqual(translator.localize_audit_table_headers(source, draft, "es"), expected)
+
+    def test_localizes_compound_audit_heading_without_a_plain_label_in_the_page(self):
+        source = "| CloudTrail event |\n| --- |\n| `sample` |\n"
+        draft = source.replace("CloudTrail event", "CloudTrail-Event")
+        expected = source.replace("CloudTrail event", "CloudTrail-Ereignis")
+        self.assertEqual(translator.localize_audit_table_headers(source, draft, "de"), expected)
+        self.assertEqual(markdown_problems(source, expected), [])
 
     def test_audit_header_glossary_requires_matching_source_cells(self):
         source = "| Operation | Log type | Audit log method |\n| --- | --- | --- |\n"

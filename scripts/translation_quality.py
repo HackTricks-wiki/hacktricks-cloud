@@ -1682,9 +1682,12 @@ def localize_audit_table_headers(source, localized, language):
     if language not in AUDIT_TABLE_LABELS or "|" not in source or "|" not in localized:
         return localized
     labels = dict(zip(AUDIT_TABLE_COLUMNS, AUDIT_TABLE_LABELS[language], strict=True))
-    folded = localized.casefold()
-    if not any(label in folded for label in labels):
-        return localized
+
+    def label_key(text):
+        # Also recognize literal heading variants such as "CloudTrail-Event",
+        # without stripping inline Markdown or changing surrounding cells.
+        plain = text.strip().lstrip("¿").rstrip("?？").casefold()
+        return " ".join(plain.replace("-", " ").replace("/", " ").split())
 
     def header_indices(text):
         return [token.map[0] for token in parsed_markdown(text).tokens
@@ -1710,9 +1713,11 @@ def localize_audit_table_headers(source, localized, language):
             continue
         for index, (original_cell, localized_cell) in enumerate(zip(original_cells, localized_cells, strict=True)):
             text = localized_cell.strip()
-            label = text.removesuffix("?").casefold()
-            if label in labels and label == original_cell.strip().removesuffix("?").casefold():
-                replacement = labels[label] + (question_mark if text.endswith("?") else "")
+            label = label_key(text)
+            if label in labels and label == label_key(original_cell):
+                prefix = "¿" if text.startswith("¿") else ""
+                suffix = question_mark if text.endswith(("?", "？")) else ""
+                replacement = prefix + labels[label] + suffix
                 localized_cells[index] = localized_cell.replace(text, replacement, 1)
         if (updated := "|".join(localized_cells)) != localized_line:
             edits.append((start, end, updated))
