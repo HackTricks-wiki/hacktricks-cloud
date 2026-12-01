@@ -1316,6 +1316,41 @@ class TranslationBacklogTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "new broken links to same-page bookmarks: 'already-broken'"):
                     backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "fr")
 
+    def test_scoped_publish_checks_new_images_in_the_published_bucket(self):
+        page = Path("docs/guide.html")
+        other = Path("other.html")
+        (self.root / page.parent).mkdir()
+        original = '<main><img src="/images/old.png"></main>'
+        edited = (original.replace("</main>", '<img src="../images/new%20chart.png?size=2">'
+                                   '<img src="/images/common.png"><img src="https://example.test/other.png"></main>'))
+        (self.root / page).write_text(edited, encoding="utf-8")
+        (self.root / other).write_text('<main><img src="images/new%20chart.png"></main>', encoding="utf-8")
+        probes = []
+
+        def storage(args, **_kwargs):
+            if args[2] == "get-object":
+                Path(args[-1]).write_text(original, encoding="utf-8")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            self.assertEqual(args[2], "head-object")
+            probes.append(args[6])
+            return subprocess.CompletedProcess(args, 0, "123\n", "")
+
+        with patch.object(backlog.subprocess, "run", side_effect=storage):
+            backlog.check_published_chapter_bookmarks(self.root, [page, other], "fixture", "de")
+        self.assertCountEqual(probes, ["de/images/new chart.png", "images/common.png"])
+
+    def test_scoped_publish_rejects_missing_or_empty_published_image(self):
+        page = Path("new.html")
+        (self.root / page).write_text('<main><img src="images/chart.png"></main>', encoding="utf-8")
+        for response, message in (
+            (subprocess.CompletedProcess([], 254, "", "404 Not Found"), "could not verify published image"),
+            (subprocess.CompletedProcess([], 0, "0\n", ""), "has no content"),
+        ):
+            with self.subTest(message=message), patch.object(backlog.subprocess, "run") as read:
+                read.side_effect = [subprocess.CompletedProcess([], 254, "", "(NoSuchKey)"), response]
+                with self.assertRaisesRegex(SystemExit, message):
+                    backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+
     def test_scoped_publish_distinguishes_new_chapters_from_storage_errors(self):
         pages = [Path("new.html")]
         page = self.root / pages[0]
