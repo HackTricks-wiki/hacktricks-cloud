@@ -600,6 +600,21 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(translator.copied_prose(source, source))
         self.assertTrue(copied_sentence(source, source))
 
+    def test_copied_prose_skips_wrapped_paragraphs_containing_only_inline_code(self):
+        sample = ('``Write the original message to the output file, and then reopen the\n'
+                  'configuration file to confirm that the data has not changed.``')
+        source = f"Open the report.\n\n{sample}\n"
+        localized = f"Ouvrez le rapport.\n\n{sample}\n"
+        self.assertFalse(translator.copied_prose(source, localized))
+        self.assertFalse(copied_sentence(source, localized))
+        self.assertFalse(markdown_problems(source, localized))
+        changed_code = localized.replace("the output file", "an empty file")
+        self.assertIn(translator.CHANGED_INLINE_CODE, markdown_problems(source, changed_code))
+
+        copied = "The report is in the archive and it must be reviewed before the next meeting.\n"
+        self.assertTrue(translator.copied_prose(source + "\n" + copied, localized + "\n" + copied))
+        self.assertTrue(copied_sentence(source + "\n" + copied, localized + "\n" + copied))
+
     def test_formal_grammar_can_be_preserved_beside_translated_prose(self):
         grammar = "\\\n".join((
             "**Expression** = left and right / left or right",
