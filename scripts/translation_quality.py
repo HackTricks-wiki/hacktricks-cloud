@@ -1736,6 +1736,10 @@ def copied_reader_labels(source, localized, language):
     def words(labels, attribute):
         values = Counter()
         for label in labels:
+            # Older images sometimes use their original source URL as alt text.
+            # URL slugs are identifiers and must survive localization verbatim.
+            if attribute == "alt" and re.fullmatch(r"https?://[^/\s]+(?:/[^\s]*)?", label.strip(), re.I):
+                continue
             phrase = tuple(re.findall(r"[^\W\d_]+", label.casefold()))
             if attribute == "summary":
                 if EXAMPLE_DISCLOSURE_PREFIX.match(label):

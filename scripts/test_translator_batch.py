@@ -903,6 +903,16 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(original, localized, "ko"), {})
         self.assertEqual(markdown_problems(original, localized), [])
 
+    def test_url_only_image_alternative_text_is_not_english_prose(self):
+        source = (
+            "![https://example.org/how-to-read-the-status-of-the-service.png](status.png)\n"
+            "![Diagram of the status of the service](diagram.png)\n"
+        )
+        self.assertEqual(copied_reader_labels(source, source, "vi"), {"image_alternative_text": 1})
+        localized = source.replace("Diagram of the status of the service", "Sơ đồ trạng thái dịch vụ")
+        self.assertEqual(copied_reader_labels(source, localized, "vi"), {})
+        self.assertEqual(markdown_problems(source, localized), [])
+
     def test_markdown_checks_preserve_disclosure_labels_and_figure_captions(self):
         source = (
             '<details><summary>Support <strong>HackTricks</strong></summary></details>\n\n'
