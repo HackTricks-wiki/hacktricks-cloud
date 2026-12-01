@@ -1628,6 +1628,29 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("Chinese", source, output, "gpt-4o", None, "zh")
             self.assertEqual(output.read_text(encoding="utf-8"), "请先**打开指南**。然后开始。\n")
 
+    def test_page_repairs_spaces_inside_plain_bold_markers(self):
+        source = "Open the **main guide** and keep the label `** draft **` unchanged.\n"
+        draft = "Ouvrez le ** guide principal ** et conservez le libellé `** draft **`.\n"
+        expected = draft.replace("** guide principal **", "**guide principal**")
+        self.assertIn(translator.VISIBLE_BOLD_DELIMITERS, markdown_problems(source, draft))
+        self.assertEqual(translator.check_page_structure(source, draft, "fr"), (expected, []))
+        self.assertEqual(translator.restore_chapter_emphasis(source, draft, "fr"), expected)
+        changed_code = draft.replace("`** draft **`", "`** brouillon **`")
+        self.assertIsNone(translator.restore_chapter_emphasis(source, changed_code, "fr"))
+        self.assertTrue(translator.check_page_structure(source, changed_code, "fr")[1])
+        literal_example = "** literal example **\n\n"
+        self.assertIsNone(translator.restore_chapter_emphasis(literal_example + source, literal_example + draft, "fr"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory, "source.md")
+            target = Path(directory, "localized.md")
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=draft) as translate:
+                translator.translate_file("French", original, target, "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            self.assertEqual(target.read_text(encoding="utf-8"), expected)
+
+
     def test_page_retries_an_english_sentence_inside_a_partially_translated_callout(self):
         sentence = "Before you visit the library, make sure that you\n> bring the card that we sent."
         source_text = f"> [!NOTE]\n> The reading room closes on Fridays. {sentence}\n"
@@ -1924,9 +1947,9 @@ class TranslationBatchTests(unittest.TestCase):
         source = "# Station\n\nThis device is called a **station (STA)**.\n\nRun `iw list`.\n"
         previous = "# 무선 단말 안내\n\n이 장치는 **station (STA)**이라고 부릅니다.\n\n`iw list`를 실행하세요.\n"
         expected = previous.replace("(STA)**이라고", "(STA)** 이라고")
-        self.assertEqual(translator.restore_chapter_cjk_emphasis(source, previous, "ko"), expected)
+        self.assertEqual(translator.restore_chapter_emphasis(source, previous, "ko"), expected)
         changed_code = previous.replace("`iw list`", "`ip list`")
-        self.assertIsNone(translator.restore_chapter_cjk_emphasis(source, changed_code, "ko"))
+        self.assertIsNone(translator.restore_chapter_emphasis(source, changed_code, "ko"))
 
     def test_staging_repairs_combine_audit_headings_and_cjk_emphasis(self):
         path = "src/audit.md"

@@ -1094,6 +1094,37 @@ PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
 
 
+def repair_spaced_bold_boundaries(text):
+    """Move whitespace outside visible bold markers in plain Markdown prose."""
+    offsets = markdown_line_offsets(text)
+    edits = {}
+    whitespace = " \t\u00a0\u202f\u3000"
+    for block in parsed_markdown(text).tokens:
+        if block.type != "inline" or not block.map:
+            continue
+        start, end = (offsets[index] for index in block.map)
+        raw = text[start:end]
+        for token in block.children or ():
+            if token.type != "text" or "**" not in token.content:
+                continue
+            for match in PLAIN_BOLD_SPAN.finditer(token.content):
+                original, phrase = match[0], match[1]
+                body = phrase.strip(whitespace)
+                if body == phrase or not any(char.isalnum() for char in body) or raw.count(original) != 1:
+                    continue
+                at = raw.index(original)
+                before = raw[at - 1:at] if at else ""
+                after = raw[at + len(original):at + len(original) + 1]
+                if before in ("\\", "*") or after == "*":
+                    continue
+                prefix = " " if phrase[0] in whitespace and before.isalnum() else ""
+                suffix = " " if phrase[-1] in whitespace and after.isalnum() else ""
+                edits[start + at] = (len(original), f"{prefix}**{body}**{suffix}")
+    for at, (length, replacement) in sorted(edits.items(), reverse=True):
+        text = text[:at] + replacement + text[at + length:]
+    return text
+
+
 def repair_cjk_bold_boundaries(text):
     """Repair visible CJK bold delimiters around prose, links, and inline code."""
     offsets = markdown_line_offsets(text)
