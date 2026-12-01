@@ -1928,6 +1928,27 @@ class TranslationBatchTests(unittest.TestCase):
         changed_code = previous.replace("`iw list`", "`ip list`")
         self.assertIsNone(translator.restore_chapter_cjk_emphasis(source, changed_code, "ko"))
 
+    def test_staging_repairs_combine_audit_headings_and_cjk_emphasis(self):
+        path = "src/audit.md"
+        source = (
+            "# Wireless station\n\nThis device is called a **station (STA)**.\n\n"
+            "| Method or signal | Log class |\n| --- | --- |\n| Update | Administrative |\n"
+        )
+        previous = (
+            "# 무선 단말 안내\n\n이 장치는 **station (STA)**이라고 부릅니다.\n\n"
+            "| Method or signal | Log class |\n| --- | --- |\n| 업데이트 | 관리 활동 |\n"
+        )
+        expected = previous.replace("(STA)**이라고", "(STA)** 이라고").replace(
+            "| Method or signal | Log class |", "| 메서드 또는 신호 | 로그 분류 |",
+        )
+        with tempfile.TemporaryDirectory() as dest:
+            with patch.object(translator, "markdown_blobs", return_value={path: "localized"}), patch.object(
+                translator, "read_blobs", return_value={"localized": previous},
+            ), patch.object(Path, "read_bytes", return_value=source.encode("utf-8")):
+                pending = translator.stage_markup_repairs([path], dest, {path: "source"}, {path: "source"}, None, "ko")
+            self.assertEqual(pending, [])
+            self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), expected)
+
     def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}

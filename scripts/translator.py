@@ -1450,6 +1450,7 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
     for path in reusable:
         original = Path(path).read_bytes().decode("utf-8")
         previous = blobs[existing[path]]
+        labeled = previous
         if reuse_valid and not chapter_validation_problems(original, previous, branch):
             updated, repair = previous, None
         else:
@@ -1470,8 +1471,9 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
                 updated = None
             repair = "source inline field layout"
         if updated is None:
-            updated = restore_chapter_cjk_emphasis(original, previous, branch)
-            repair = "emphasis boundaries"
+            updated = restore_chapter_cjk_emphasis(original, labeled, branch)
+            repair = ("emphasis boundaries and translated audit table headers"
+                      if labeled != previous else "emphasis boundaries")
         if updated is None and markdown_problems(original, previous, allow_source_aliases=True) == [CHANGED_LINK_TARGETS]:
             updated = restore_link_target_separators(original, previous, allow_source_aliases=True)
             if updated is not None and chapter_validation_problems(original, updated, branch):
