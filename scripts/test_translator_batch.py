@@ -1534,6 +1534,27 @@ class TranslationBatchTests(unittest.TestCase):
             anchored = localized.replace("# Journaux", '# <span class="translation-source-anchor" id="logs"></span>Journaux')
             self.assertEqual(output.read_text(encoding="utf-8"), anchored.replace(drifted, target))
 
+    def test_page_composes_link_separator_and_bold_repairs(self):
+        link = "https://docs.example.test/reading-room?version=2#hours"
+        drifted = link.replace("reading-room", "reading.room")
+        source = f"Open the **main guide**, read the [hours]({link}), and keep `room_id`.\n"
+        draft = f"Ouvrez le ** guide principal **, consultez les [horaires]({drifted}) et gardez `room_id`.\n"
+        expected = draft.replace(drifted, link).replace("** guide principal **", "**guide principal**")
+        self.assertEqual(translator.check_page_structure(source, draft, "fr"), (expected, []))
+        self.assertEqual(translator.restore_chapter_emphasis(source, draft, "fr"), expected)
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory, "source.md")
+            target = Path(directory, "localized.md")
+            original.write_text(source, encoding="utf-8")
+            with patch.object(translator, "translate_page_chunks", return_value=draft) as translate:
+                translator.translate_file("French", original, target, "gpt-4o", None, "fr")
+            translate.assert_called_once()
+            self.assertEqual(target.read_text(encoding="utf-8"), expected)
+        for candidate in (draft.replace("version=2", "version=3"), draft.replace("`room_id`", "`other_id`")):
+            with self.subTest(candidate=candidate):
+                self.assertIsNone(translator.restore_chapter_emphasis(source, candidate, "fr"))
+                self.assertTrue(translator.check_page_structure(source, candidate, "fr")[1])
+
     def test_url_separator_repair_rejects_other_changes_or_ambiguous_targets(self):
         original = "https://docs.example.test/service-log-categories?version=2#overview"
         drifted = original.replace("service-log", "service.log")
