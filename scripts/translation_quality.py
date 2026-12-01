@@ -198,11 +198,19 @@ def ignored_prose_spans(text):
     offsets = markdown_line_offsets(text)
     code = fenced_code_spans(text, tokens=tokens)
     quotes = []
-    for token in tokens:
-        if token.type in {"code_block", "blockquote_open"}:
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
             start, end = token.map
-            spans = code if token.type == "code_block" else quotes
-            spans.append((offsets[start], offsets[end]))
+            quotes.append((offsets[start], offsets[end]))
+        elif token.type == "code_block" or (
+            token.type == "inline" and token.map and index > 0
+            and tokens[index - 1].type == "paragraph_open"
+            and [child.type for child in token.children or ()] == ["code_inline"]
+        ):
+            # A paragraph containing only an inline code span has no reader prose.
+            # Its backticks and content may be wrapped across several source lines.
+            start, end = token.map
+            code.append((offsets[start], offsets[end]))
     return tuple(code), tuple(quotes)
 
 
