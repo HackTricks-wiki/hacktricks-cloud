@@ -2188,13 +2188,13 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(translate.call_count, 2)
 
     def test_known_audit_headers_are_localized_without_retrying_model_output(self):
-        header = "| Event source | Log type | Logged by default? |"
-        table = header + "\r\n| --- | --- | --- |\r\n"
+        header = "| Event source | Log type | Logged by default? | Default visibility |"
+        table = header + "\r\n| --- | --- | --- | --- |\r\n"
         example = f"\r\n```markdown\r\n{table}```\r\n"
-        source = table + "| Example source | Administrative | Yes |\r\n" + example
-        draft = table + "| Source d’exemple | Administratif | Oui |\r\n" + example
+        source = table + "| Example source | Administrative | Yes | Private |\r\n" + example
+        draft = table + "| Source d’exemple | Administratif | Oui | Privée |\r\n" + example
         expected = draft.replace(
-            header, "| Source de l’événement | Type de journal | Journalisé par défaut? |", 1,
+            header, "| Source de l’événement | Type de journal | Journalisé par défaut? | Visibilité par défaut |", 1,
         )
         self.assertEqual(markdown_problems(source, expected), [])
         self.assertEqual(translator.localize_audit_table_headers(source, draft, "fr"), expected)
