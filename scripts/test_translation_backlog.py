@@ -201,12 +201,14 @@ class TranslationBacklogTests(unittest.TestCase):
         extras.write_text("src/new.md\n")
         output = self.root / "pending.txt"
         scope = ["--language", "af", "--push-range", before, after]
-        with patch.object(sys, "argv", ["backlog", "plan", *scope, "--extras", str(extras), "--output", str(output)]):
-            backlog.main()
-        self.assertEqual(output.read_text(), "src/old.md\n")
-        with patch.object(sys, "argv", ["backlog", "verify", *scope]):
-            with self.assertRaisesRegex(SystemExit, r"1 pages still pending; first: \['src/old.md'\]"):
+        with patch.object(backlog, "audit", wraps=backlog.audit) as audit:
+            with patch.object(sys, "argv", ["backlog", "plan", *scope, "--extras", str(extras), "--output", str(output)]):
                 backlog.main()
+            self.assertEqual(output.read_text(), "src/old.md\n")
+            with patch.object(sys, "argv", ["backlog", "verify", *scope]):
+                with self.assertRaisesRegex(SystemExit, r"1 pages still pending; first: \['src/old.md'\]"):
+                    backlog.main()
+            self.assertEqual([set(call.args[1]) for call in audit.call_args_list], [{"src/old.md"}, {"src/old.md"}])
         self.assertIn("src/new.md", backlog.pending("af", "master", set()))
         self.assertIn("src/later.md", backlog.pending("af", "master", set()))
 
