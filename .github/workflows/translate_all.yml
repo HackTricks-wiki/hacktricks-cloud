@@ -73,7 +73,7 @@ on:
         type: boolean
         default: false
       files:
-        description: 'Optional comma-separated Markdown paths from the English source to retry in addition to the backlog'
+        description: "Optional comma-separated English Markdown paths to audit or retry"
         required: false
         default: ''
       reviewed_editions:
@@ -182,13 +182,14 @@ jobs:
       - name: Compare published Git revisions
         env:
           AUDIT_LANGUAGES: ${{ inputs.only_language }}
+          AUDIT_FILES: ${{ inputs.files }}
         shell: bash
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
           python scripts/audit_translation_editions.py \
-            --only "$AUDIT_LANGUAGES" --output "$RUNNER_TEMP/translation-audit.json"
+            --only "$AUDIT_LANGUAGES" --files "$AUDIT_FILES" --output "$RUNNER_TEMP/translation-audit.json"
       - uses: actions/upload-artifact@v7
         with:
           name: translation-audit
