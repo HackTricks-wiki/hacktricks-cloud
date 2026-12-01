@@ -743,14 +743,15 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
             requested=frozenset(), push_range=None) -> list[str]:
     source = markdown_blobs(source_ref)
     validate_retry_paths(source, requested)
-    existing = markdown_blobs(branch)
-    state = load_state(branch, existing.keys(), initial_ref)
-    findings = audit(branch, source, existing, english_history(source_ref))
-    paths = planned_paths(source, state, findings, extras | requested)
     if push_range is not None:
         changed = changed_markdown(push_range)
-        paths = [path for path in paths if path in changed]
-    return paths
+        source = {path: blob for path, blob in source.items() if path in changed}
+    existing = markdown_blobs(branch)
+    state = load_state(branch, existing.keys(), initial_ref)
+    if not source:
+        return []
+    findings = audit(branch, source, existing, english_history(source_ref))
+    return planned_paths(source, state, findings, extras | requested)
 
 
 def reusable_chapter_labels(summary, source_files, branch):
