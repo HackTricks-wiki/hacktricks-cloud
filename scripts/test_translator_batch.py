@@ -615,6 +615,22 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(translator.copied_prose(source + "\n" + copied, localized + "\n" + copied))
         self.assertTrue(copied_sentence(source + "\n" + copied, localized + "\n" + copied))
 
+    def test_plain_query_example_is_preserved_and_excluded_from_reader_prose(self):
+        query = "- category=in=(fiction,history) and (author=='Nella Larsen' or editor==*Lee) and year>=1990"
+        prose = "Read the library notice before you send the collection back to the main desk."
+        source = f"{query}\n\n{prose}\n"
+        localized = f"{query}\n\nLisez le règlement avant de rapporter les livres à l’accueil.\n"
+        self.assertFalse(translator.copied_prose(source, localized))
+        self.assertFalse(copied_sentence(source, localized))
+        self.assertEqual(copied_english_prose_locations(source, localized), [])
+        self.assertEqual(copied_english_prose_locations(source, source), [{"line": 3, "end_line": 3}])
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertIn(translator.CHANGED_INLINE_CODE, markdown_problems(source, localized.replace(">=1990", ">=2000")))
+
+    def test_prose_containing_a_query_is_still_reader_text(self):
+        source = "- category=in=(fiction,history) and year>=1990 and read the notice before you return the books.\n"
+        self.assertTrue(copied_english_prose_locations(source, source))
+
     def test_formal_grammar_can_be_preserved_beside_translated_prose(self):
         grammar = "\\\n".join((
             "**Expression** = left and right / left or right",

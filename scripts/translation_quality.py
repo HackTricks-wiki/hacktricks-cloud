@@ -192,6 +192,27 @@ def summary_language_text(source_parts, target_parts):
                     if source is not None and localized and needs_summary_translation(source))
 
 
+# Some older chapters print a query on its own list line without code markup.
+# Require a complete expression with an RSQL set predicate and boolean operators.
+RSQL_FIELD = r"[A-Za-z_][A-Za-z_0-9.]*"
+RSQL_VALUE = r"""(?:'[^'\r\n]+'|"[^"\r\n]+"|[*A-Za-z_0-9.:-]+)"""
+RSQL_SET_VALUES = rf"\({RSQL_VALUE}(?:,{RSQL_VALUE})+\)"
+RSQL_PREDICATE = (rf"{RSQL_FIELD}(?:(?:==|!=|>=|<=|>|<|=gt=|=lt=|=ge=|=le=){RSQL_VALUE}"
+                  rf"|=(?:in|out)={RSQL_SET_VALUES})")
+RSQL_BOOLEAN_JOIN = r" +(?:and|or) +"
+RSQL_QUERY_EXAMPLE = re.compile(
+    rf"{RSQL_FIELD}=in={RSQL_SET_VALUES}"
+    rf"(?:{RSQL_BOOLEAN_JOIN}(?:{RSQL_PREDICATE}"
+    rf"|\({RSQL_PREDICATE}(?:{RSQL_BOOLEAN_JOIN}{RSQL_PREDICATE})+\)))+"
+)
+
+
+def unfenced_query_example(tokens, index):
+    return (index >= 2 and tokens[index - 2].type == "list_item_open"
+            and tokens[index - 1].type == "paragraph_open"
+            and RSQL_QUERY_EXAMPLE.fullmatch(tokens[index].content) is not None)
+
+
 @lru_cache(maxsize=128)
 def ignored_prose_spans(text):
     tokens = parsed_markdown(text).tokens
@@ -205,10 +226,10 @@ def ignored_prose_spans(text):
         elif token.type == "code_block" or (
             token.type == "inline" and token.map and index > 0
             and tokens[index - 1].type == "paragraph_open"
-            and [child.type for child in token.children or ()] == ["code_inline"]
+            and ([child.type for child in token.children or ()] == ["code_inline"]
+                 or unfenced_query_example(tokens, index))
         ):
-            # A paragraph containing only an inline code span has no reader prose.
-            # Its backticks and content may be wrapped across several source lines.
+            # Standalone code may be wrapped or written as an unformatted query.
             start, end = token.map
             code.append((offsets[start], offsets[end]))
     return tuple(code), tuple(quotes)
@@ -1495,6 +1516,8 @@ def markdown_inventory(text):
                     fence_containers.pop()
         if token.type == "inline":
             inline_block += 1
+            if unfenced_query_example(tokens, index):
+                literals[("query example", token.content)] += 1
             cursor = 0
             for directive in TAB_DIRECTIVE_LINE.finditer(token.content):
                 follows_prose = bool(token.content[cursor:directive.start()].strip())
