@@ -517,8 +517,8 @@ def rendered_chapter_paths(chapters, book_dir, branch):
 
 def heading_text(fragment):
     text = unescape(re.sub(r"<[^>]+>", "", fragment))
-    # mdBook applies smart punctuation to unescaped apostrophes and dashes.
-    punctuation = str.maketrans({"’": "'", "–": "--", "—": "---"})
+    # mdBook applies smart punctuation to reader text. Code is checked separately.
+    punctuation = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "--", "—": "---", "…": "..."})
     return " ".join(text.translate(punctuation).split())
 
 

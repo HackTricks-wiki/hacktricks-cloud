@@ -565,6 +565,23 @@ class TranslationBacklogTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "rendered heading does not match src/guide.md"):
             backlog.rendered_chapter_paths(["src/guide.md"], book, "sr")
 
+    def test_requested_render_accepts_smart_quotes_and_ellipsis_but_checks_inline_code(self):
+        book = self.root / "book"
+        book.mkdir()
+        (self.root / "src/guide.md").write_text(
+            "# \"Library\" notes on 'Archive'... `\"literal\"`\n", encoding="utf-8",
+        )
+        page = book / "guide.html"
+        rendered = (
+            '<html lang="sr"><main><h1>&ldquo;Library&rdquo; notes on &lsquo;Archive&rsquo;'
+            '&hellip; <code>&quot;literal&quot;</code></h1></main></html>'
+        )
+        page.write_text(rendered, encoding="utf-8")
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "sr"), [Path("guide.html")])
+        page.write_text(rendered.replace("&quot;literal&quot;", "&ldquo;literal&rdquo;"), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "inline code spans are missing or changed"):
+            backlog.rendered_chapter_paths(["src/guide.md"], book, "sr")
+
     def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
         self.git("checkout", "af")
         (self.root / "src/archived.md").write_text("Archived chapter.\n")
