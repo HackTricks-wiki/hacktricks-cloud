@@ -26,7 +26,7 @@
     "src/pentesting-ci-cd/gitblit-security/gitblit-embedded-ssh-auth-bypass-cve-2024-28080.md": "482754e3fce5384dffa2c97d4265cf947b2ef0a2",
     "src/pentesting-ci-cd/gitea-security/README.md": "e1ee40daf214621ce8dfff4171afdab13558d900",
     "src/pentesting-ci-cd/gitea-security/basic-gitea-information.md": "38705ba91d2fae127ac55308871322843cb6720b",
-    "src/pentesting-ci-cd/github-security/README.md": "9347466c640d71837613d1feeafe96f11a122fb9",
+    "src/pentesting-ci-cd/github-security/README.md": "c0d8b5d5c652c98c77a130bbd3a34c7fcb1545d7",
     "src/pentesting-ci-cd/github-security/abusing-github-actions/README.md": "62e9106d3c1965656c3593f0ed24f6eeb30bb82c",
     "src/pentesting-ci-cd/github-security/abusing-github-actions/gh-actions-artifact-poisoning.md": "ef57ffed3ae1e1b71e988982233a887d4faf184e",
     "src/pentesting-ci-cd/github-security/abusing-github-actions/gh-actions-cache-poisoning.md": "89e82b6ee5f6ae17206e5a6225c1b85aedee5e55",
