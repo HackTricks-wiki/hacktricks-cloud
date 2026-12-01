@@ -297,6 +297,23 @@ def sidebar_chapters(summary):
             and path.startswith("src/") and path.endswith(".md")]
 
 
+def verify_push_sidebar(branch, source, english_sidebar_chapters, planned):
+    """Check that this scoped translation can supply the files mdBook will open."""
+    scheduled = set(planned)
+    if SUMMARY_PATH in scheduled:
+        linked = english_sidebar_chapters
+    else:
+        summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+        linked = set(sidebar_chapters(summary))
+    # The last batch removes files no longer present in the pinned source tree.
+    available = source.keys() & (markdown_blobs(branch).keys() | scheduled)
+    if missing := sorted(linked - available):
+        raise SystemExit(
+            f"{branch}: mdBook sidebar requires chapters unavailable after this push's translation plan:\n"
+            + "\n".join(missing)
+        )
+
+
 def verify_requested_chapters_in_summary(chapters, branch):
     summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
     linked = sidebar_chapters(summary)
@@ -953,10 +970,12 @@ def main() -> None:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
             paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
                             requested=requested, push_range=args.push_range)
-            if paths:
+            if paths or args.push_range is not None:
                 source = markdown_blobs(args.source_ref)
                 summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
                 linked = set(sidebar_chapters(summary))
+                if args.push_range is not None:
+                    verify_push_sidebar(args.language, source, linked, paths)
                 chapters = [path for path in paths if path in linked]
                 verify_planned_source(args.language, source, chapters, source_ref=args.source_ref)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
