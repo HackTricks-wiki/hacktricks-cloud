@@ -222,7 +222,7 @@ class TranslationBacklogTests(unittest.TestCase):
         output = self.root / "pending.txt"
         command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
         with patch.object(sys, "argv", [*command, before, after]):
-            with self.assertRaisesRegex(SystemExit, r"after this push's translation plan:\nsrc/old\.md"):
+            with self.assertRaisesRegex(SystemExit, r"after this translation plan:\nsrc/old\.md"):
                 backlog.main()
         self.assertFalse(output.exists())
 
@@ -239,7 +239,7 @@ class TranslationBacklogTests(unittest.TestCase):
         output = self.root / "pending.txt"
         command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
         with patch.object(sys, "argv", [*command, before, after]):
-            with self.assertRaisesRegex(SystemExit, r"after this push's translation plan:\nsrc/new\.md"):
+            with self.assertRaisesRegex(SystemExit, r"after this translation plan:\nsrc/new\.md"):
                 backlog.main()
         self.assertFalse(output.exists())
 
@@ -356,6 +356,24 @@ class TranslationBacklogTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "failed chapter validation: changed link"):
                     backlog.main()
             self.assertIn("src/new.md", backlog.pending("af", "master", set()))
+
+    def test_chapter_retry_checks_the_localized_sidebar_before_translation(self):
+        self.git("checkout", "af")
+        summary = Path(backlog.SUMMARY_PATH)
+        summary.write_text(summary.read_text() + "- [Nuwe hoofstuk](new.md)\n")
+        self.git("commit", "-am", "Link a chapter missing from the localized edition")
+        self.git("checkout", "master")
+        output = self.root / "pending.txt"
+        command = ["backlog", "plan", "--language", "af", "--output", str(output),
+                   "--only-requested", "--extra-env", "RETRY_FILES"]
+        with patch.object(sys, "argv", command), patch.dict(os.environ, {"RETRY_FILES": "src/old.md"}):
+            with self.assertRaisesRegex(SystemExit, r"after this translation plan:\nsrc/new\.md"):
+                backlog.main()
+        self.assertFalse(output.exists())
+
+        with patch.object(sys, "argv", command), patch.dict(os.environ, {"RETRY_FILES": "src/new.md"}):
+            backlog.main()
+        self.assertEqual(output.read_text(), "src/new.md\n")
 
     def test_plans_check_tab_boundaries_in_pinned_source_before_translation(self):
         page = Path("src/old.md")
