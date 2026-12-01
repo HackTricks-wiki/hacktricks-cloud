@@ -1314,6 +1314,21 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(repair_cjk_bold_boundaries(fixed), fixed)
         self.assertEqual(markdown_problems(source, fixed), [])
 
+    def test_cjk_bold_repair_keeps_the_particle_outside_adjacent_code_spans(self):
+        source = "The **`scheduler`** is managed by the **`policy`**.\n"
+        fixed = "여기서는 **`scheduler`** 를 **`policy`** 가 관리합니다.\n"
+        for broken in (
+            "여기서는 **`scheduler`**를**`policy`**가 관리합니다.\n",
+            "여기서는 **`scheduler`**를 **`policy`**가 관리합니다.\n",
+        ):
+            with self.subTest(broken=broken):
+                self.assertEqual(repair_cjk_bold_boundaries(broken), fixed)
+                self.assertEqual(repair_cjk_bold_boundaries(fixed), fixed)
+                self.assertEqual(markdown_problems(source, fixed), [])
+                self.assertEqual(translator.restore_chapter_emphasis(source, broken, "ko"), fixed)
+        literal = "``여기서는 **`scheduler`**를**`policy`**가 관리합니다.``\n"
+        self.assertEqual(repair_cjk_bold_boundaries(literal), literal)
+
     def test_page_retries_invalid_markdown_with_the_quality_model(self):
         source = "See **[the guide](guide.md)** and bring your library card.\n"
         broken = "Consultez **[le guide](other.md)** et apportez votre carte.\n"

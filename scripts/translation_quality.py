@@ -1222,6 +1222,31 @@ def repair_cjk_bold_boundaries(text):
             trailing = " " if CJK_TEXT.match(raw_block, location + len(original)) else ""
             if prefix or trailing:
                 markup_changes[start + location] = (original, prefix + original + trailing)
+        # Markdown may pair the inner delimiters around a CJK particle
+        # while leaving the two surrounding code spans without emphasis.
+        inline = [child for child in children if child.type != "text" or child.content]
+        for index in range(len(inline) - 6):
+            prefix, left, opening, particle, closing, right, suffix = inline[index:index + 7]
+            if ((prefix.type, left.type, opening.type, particle.type, closing.type, right.type, suffix.type)
+                    != ("text", "code_inline", "strong_open", "text", "strong_close", "code_inline", "text")
+                    or not prefix.content.endswith("**") or not suffix.content.startswith("**")
+                    or opening.markup != "**" or closing.markup != "**"
+                    or not all(CJK_TEXT.fullmatch(char) for char in particle.content)):
+                continue
+            left_span = f"**{left.markup}{left.content}{left.markup}**"
+            right_span = f"**{right.markup}{right.content}{right.markup}**"
+            original = left_span + particle.content + right_span
+            if raw_block.count(original) != 1:
+                continue
+            location = raw_block.index(original)
+            end_location = location + len(original)
+            preceding = raw_block[location - 1:location] if location else ""
+            if preceding in {"\\", "*"} or raw_block.startswith("*", end_location):
+                continue
+            leading_space = " " if CJK_TEXT.fullmatch(preceding) else ""
+            trailing_space = " " if CJK_TEXT.match(raw_block, end_location) else ""
+            replacement = f"{leading_space}{left_span} {particle.content} {right_span}{trailing_space}"
+            markup_changes[start + location] = (original, replacement)
         for previous, link, label, close, suffix in zip(children, children[1:], children[2:], children[3:], children[4:]):
             if (
                 (previous.type, link.type, label.type, close.type, suffix.type)
