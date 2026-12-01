@@ -28,8 +28,20 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                         audit.return_value = report
                         with redirect_stdout(StringIO()):
                             main()
-                    audit.assert_called_once_with("refs/remotes/origin/master", locales, initial_ref=None)
+                    audit.assert_called_once_with("refs/remotes/origin/master", locales, initial_ref=None, paths=None)
                     self.assertEqual(json.loads(output.read_text(encoding="utf-8")), report)
+
+    def test_cli_passes_only_unique_requested_chapters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "audit.json")
+            args = ["audit_translation_editions.py", "--only", "fr", "--files",
+                    " src/guide.md,src/SUMMARY.md\nsrc/guide.md ", "--output", str(output)]
+            with patch("sys.argv", args), patch("audit_translation_editions.audit_editions") as audit:
+                audit.return_value = {"english_source_commit": "pinned", "languages": {"fr": {}}}
+                with redirect_stdout(StringIO()):
+                    main()
+            audit.assert_called_once_with("refs/remotes/origin/master", ("fr",), initial_ref=None,
+                                          paths={"src/guide.md", "src/SUMMARY.md"})
 
     def test_scoped_cli_audit_rejects_an_invalid_language_before_reading_git(self):
         args = ["audit_translation_editions.py", "--output", "audit.json", "--only", "fr,invalid"]
@@ -147,6 +159,24 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                 self.assertEqual(changed["legacy_baseline_blob"], omission["source_blob"])
                 self.assertNotEqual(changed["source_blob"], changed["legacy_baseline_blob"])
                 self.assertIn("src/guide.md", updated["findings"]["checkpoint_unverified"])
+
+                Path("src/policy.md").write_text("# Policy\n\nRead the library policy before borrowing a book.\n")
+                git("add", "src/policy.md")
+                git("commit", "-m", "Add a page missing from the localized edition")
+                scoped = audit_editions("master", ("fr",), workers=1, initial_ref=baseline, paths={"src/policy.md"})
+                self.assertEqual(scoped["audited_markdown_paths"], ["src/policy.md"])
+                self.assertEqual(scoped["english_markdown_files"], 1)
+                self.assertEqual(scoped["languages"]["fr"]["markdown_files"], 0)
+                self.assertEqual(scoped["languages"]["fr"]["findings"]["missing"], ["src/policy.md"])
+                self.assertEqual(scoped["languages"]["fr"]["findings"]["structural_review"], {})
+                self.assertEqual(scoped["languages"]["fr"]["planned_markdown_files"], 1)
+                full = audit_editions("master", ("fr",), workers=1, initial_ref=baseline)
+                self.assertEqual(full["english_markdown_files"], 2)
+                self.assertIn("src/guide.md", full["languages"]["fr"]["findings"]["structural_review"])
+                with self.assertRaisesRegex(ValueError, "at least one Markdown path"):
+                    audit_editions("master", ("fr",), paths=set())
+                with self.assertRaisesRegex(ValueError, "src/typo.md"):
+                    audit_editions("master", ("fr",), paths={"src/typo.md"})
             finally:
                 os.chdir(original_directory)
 

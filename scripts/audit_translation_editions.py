@@ -9,7 +9,7 @@ from pathlib import Path
 
 from translation_backlog import (
     audit, chapter_html_path, checkpoint_for_update, english_history, git, load_state,
-    local_image_references, markdown_blobs, planned_paths, read_blobs, tracked_image_paths,
+    local_image_references, markdown_blobs, planned_paths, read_blobs, retry_paths, tracked_image_paths,
 )
 from translation_matrix import LANGUAGES
 
@@ -18,8 +18,10 @@ def commit_at(ref):
     return git("rev-parse", "--verify", f"{ref}^{{commit}}").decode().strip()
 
 
-def review_edition(locale, revision, source, history, initial_ref):
+def review_edition(locale, revision, source, history, initial_ref, scoped):
     localized = markdown_blobs(revision)
+    if scoped:
+        localized = {path: localized[path] for path in source if path in localized}
     findings = audit(locale, source, localized, history, detailed=True, checkpoint_ref=revision)
     state = load_state(revision, localized.keys(), initial_ref)
     _, legacy_commit = checkpoint_for_update(revision, initial_ref)
@@ -80,12 +82,19 @@ def missing_image_sources(source_commit, source, reports):
     return result
 
 
-def audit_editions(source_ref, locales, *, workers=3, initial_ref=None):
+def audit_editions(source_ref, locales, *, workers=3, initial_ref=None, paths=None):
     source_commit = commit_at(source_ref)
-    revisions = [commit_at(f"refs/remotes/origin/{locale}") for locale in locales]
     source = markdown_blobs(source_commit)
+    scoped = paths is not None
+    if scoped:
+        if not paths:
+            raise ValueError("A scoped audit requires at least one Markdown path")
+        if unknown := sorted(set(paths) - source.keys()):
+            raise ValueError("Audit paths must name Markdown files in the pinned English source: " + ", ".join(unknown))
+        source = {path: source[path] for path in sorted(set(paths))}
+    revisions = [commit_at(f"refs/remotes/origin/{locale}") for locale in locales]
     history = english_history(source_commit)
-    work = (locales, revisions, repeat(source), repeat(history), repeat(initial_ref))
+    work = (locales, revisions, repeat(source), repeat(history), repeat(initial_ref), repeat(scoped))
     if workers == 1 or len(locales) == 1:
         reports = list(map(review_edition, *work))
     else:
@@ -94,6 +103,7 @@ def audit_editions(source_ref, locales, *, workers=3, initial_ref=None):
     return {
         "english_source_commit": source_commit,
         "english_markdown_files": len(source),
+        **({"audited_markdown_paths": list(source)} if scoped else {}),
         "missing_local_image_sources": missing_image_sources(source_commit, source, reports),
         "languages": dict(zip(locales, reports)),
     }
@@ -104,6 +114,7 @@ def main():
     parser.add_argument("--source-ref", default="refs/remotes/origin/master")
     parser.add_argument("--initial-source-ref", help="English baseline for legacy language branches")
     parser.add_argument("--only", default="", help="Limit the audit to comma-separated language branches")
+    parser.add_argument("--files", default="", help="Limit the audit to exact English Markdown paths, separated by commas or newlines")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     all_locales = tuple(locale for _, locale in LANGUAGES)
@@ -111,7 +122,11 @@ def main():
     if unknown := requested - set(all_locales):
         parser.error(f"unknown language in --only: {', '.join(repr(locale) for locale in sorted(unknown))}")
     locales = tuple(locale for locale in all_locales if not requested or locale in requested)
-    report = audit_editions(args.source_ref, locales, initial_ref=args.initial_source_ref)
+    paths = retry_paths(args.files) if args.files else None
+    try:
+        report = audit_editions(args.source_ref, locales, initial_ref=args.initial_source_ref, paths=paths)
+    except ValueError as error:
+        parser.error(str(error))
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Audited {len(report['languages'])} locales against {report['english_source_commit']}")
 
