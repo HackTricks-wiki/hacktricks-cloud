@@ -1108,6 +1108,14 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(markdown_problems(source, localized.replace("**Consultez**", "Consultez")),
                          ["changed Markdown emphasis, strikethrough, or hard line breaks"])
 
+    def test_bold_ampersand_can_translate_to_a_bold_conjunction(self):
+        source = "## [**Library**](library.md) **&** [**Catalog**](catalog.md)\n"
+        localized = "## [**Bibliothèque**](library.md) **et** [**Catalogue**](catalog.md)\n"
+        self.assertEqual(markdown_problems(source, localized), [])
+        self.assertEqual(markdown_problems(source, localized.replace("**et**", "et")), [
+            "changed Markdown emphasis, strikethrough, or hard line breaks",
+        ])
+
     def test_cjk_bold_repair_preserves_punctuation_and_protected_text(self):
         text = "请先**打开指南。**然后开始。\n\n用途是**「読書」**です。\n"
         sample = "请先**打开指南。**然后开始。"

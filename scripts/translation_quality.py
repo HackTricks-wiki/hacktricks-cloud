@@ -1399,7 +1399,8 @@ def markdown_inventory(text):
                     html.handle_data(" ")
                 if inline.type == "strong_open" and position + 2 < len(inline_tokens):
                     data, closing = inline_tokens[position + 1:position + 3]
-                    if (data.type == "text" and closing.type == "strong_close"
+                    # An ampersand can become a translated word such as "and".
+                    if (data.type == "text" and closing.type == "strong_close" and "&" not in data.content
                             and all(char.isspace() or unicodedata.category(char).startswith("P") for char in data.content)):
                         punctuation_bold_closings.add(position + 2)
                         continue
