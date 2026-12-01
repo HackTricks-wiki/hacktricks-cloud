@@ -734,6 +734,18 @@ class TranslationBatchTests(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertIn(expected, markdown_problems(source, localized.replace(old, new)))
 
+    def test_markdown_footnotes_keep_targets_when_translating_link_labels(self):
+        source = "Read the documentation[^1].\n\n[^1]: [Service agents](https://example.com/agents)\n"
+        localized = "Lies die Dokumentation[^1].\n\n[^1]: [Dienst-Agenten](https://example.com/agents)\n"
+        self.assertEqual(markdown_problems(source, localized), [])
+        for broken in (
+            localized.replace("https://example.com/agents", "https://example.com/other"),
+            localized.replace("[^1]", "[^2]"),
+            localized.replace("Dokumentation[^1]", "Dokumentation"),
+        ):
+            with self.subTest(broken=broken):
+                self.assertIn("changed link, image, or HTML anchor targets", markdown_problems(source, broken))
+
     def test_markdown_checks_detect_swapped_inline_elements_with_equal_counts(self):
         source = (
             "# Forms\n\n"
