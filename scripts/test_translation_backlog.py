@@ -553,6 +553,18 @@ class TranslationBacklogTests(unittest.TestCase):
         )
         self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "fr"), [Path("guide.html")])
 
+    def test_requested_render_accepts_typographic_dashes_in_a_heading(self):
+        book = self.root / "book"
+        book.mkdir()
+        (self.root / "src/guide.md").write_text("# Library <--> Archive --- overview\n", encoding="utf-8")
+        page = book / "guide.html"
+        rendered = '<html lang="sr"><main><h1>Library &lt;&ndash;&gt; Archive &mdash; overview</h1></main></html>'
+        page.write_text(rendered, encoding="utf-8")
+        self.assertEqual(backlog.rendered_chapter_paths(["src/guide.md"], book, "sr"), [Path("guide.html")])
+        page.write_text(rendered.replace("Archive", "Annex"), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "rendered heading does not match src/guide.md"):
+            backlog.rendered_chapter_paths(["src/guide.md"], book, "sr")
+
     def test_chapter_only_translation_preserves_existing_files_and_checkpoint_entries(self):
         self.git("checkout", "af")
         (self.root / "src/archived.md").write_text("Archived chapter.\n")
