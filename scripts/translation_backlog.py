@@ -18,7 +18,7 @@ from html import unescape
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
@@ -570,8 +570,31 @@ def broken_chapter_fragments(markup):
     return broken
 
 
+def rendered_chapter_image_keys(markup, page, language):
+    """Resolve in-book image URLs to the keys used by the production bucket."""
+    html = ChapterHTML()
+    html.feed(rendered_chapter_main(markup))
+    html.close()
+    chapter_url = f"/{language}/{page.as_posix()}"
+    prefixes = ("images/", f"{language}/images/")
+    keys = set()
+    for tag, kind, src in html.targets:
+        if tag != "img" or kind != "src" or not src:
+            continue
+        try:
+            url = urlsplit(urljoin(chapter_url, src))
+        except ValueError:
+            continue
+        if not (url.scheme or url.netloc):
+            key = posixpath.normpath(unquote(url.path)).lstrip("/")
+            if key.startswith(prefixes):
+                keys.add(key)
+    return keys
+
+
 def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
-    """Before upload, preserve old bookmarks and reject newly broken same-page links."""
+    """Check bookmarks, same-page links and new image references before upload."""
+    checked_images = set()
     with TemporaryDirectory() as directory:
         published = Path(directory) / "published.html"
         for page in pages:
@@ -590,11 +613,24 @@ def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
                         raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
                 existing = broken_chapter_fragments(before) if before is not None else Counter()
                 introduced = broken_chapter_fragments(after) - existing
+                old_images = rendered_chapter_image_keys(before, page, language) if before is not None else set()
+                new_images = rendered_chapter_image_keys(after, page, language) - old_images
             except ValueError as exc:
                 raise SystemExit(f"{key}: {exc}") from exc
             if introduced:
                 names = ", ".join(repr(fragment) for fragment in sorted(introduced))
                 raise SystemExit(f"{key}: new broken links to same-page bookmarks: {names}")
+            for image in sorted(new_images - checked_images):
+                metadata = subprocess.run([
+                    "aws", "s3api", "head-object", "--bucket", bucket, "--key", image,
+                    "--query", "ContentLength", "--output", "text",
+                ], capture_output=True, text=True)
+                if metadata.returncode:
+                    raise SystemExit(f"{key}: could not verify published image {image!r}: {metadata.stderr.strip()}")
+                size = metadata.stdout.strip()
+                if not size.isdecimal() or int(size) == 0:
+                    raise SystemExit(f"{key}: published image {image!r} has no content")
+                checked_images.add(image)
 
 
 def read_blobs(blob_ids):
