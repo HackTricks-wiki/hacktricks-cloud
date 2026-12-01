@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       audit_only:
-        description: "Audit every published language branch and save a report without deploying"
+        description: "Audit the selected languages or all languages if no selection is provided"
         type: boolean
         default: false
       error_pages_only:
@@ -103,7 +103,7 @@ on:
         required: false
         default: '80'
       only_language:
-        description: 'Optional language branch code to resume only that language'
+        description: 'Optional comma-separated language branch codes to limit the run'
         required: false
         default: ''
 
@@ -165,7 +165,7 @@ jobs:
           python scripts/check_summary.py
 
   review-language-editions:
-    name: Audit every translation edition
+    name: Audit published translation editions
     needs: validate
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.audit_only && !inputs.validate_only }}
     runs-on: ubuntu-latest
@@ -180,12 +180,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Compare published Git revisions
+        env:
+          AUDIT_LANGUAGES: ${{ inputs.only_language }}
         shell: bash
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
-          python scripts/audit_translation_editions.py --output "$RUNNER_TEMP/translation-audit.json"
+          python scripts/audit_translation_editions.py \
+            --only "$AUDIT_LANGUAGES" --output "$RUNNER_TEMP/translation-audit.json"
       - uses: actions/upload-artifact@v7
         with:
           name: translation-audit

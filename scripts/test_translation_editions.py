@@ -1,15 +1,45 @@
 """Verify edition reports use pinned Git revisions without modifying the checkout."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import json
+from io import StringIO
 from pathlib import Path
 import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from audit_translation_editions import audit_editions
+from audit_translation_editions import audit_editions, main
+from translation_matrix import LANGUAGES
 
 
 class AuditTranslationEditionsTests(unittest.TestCase):
+    def test_cli_audit_selects_languages_and_writes_the_report(self):
+        all_locales = tuple(locale for _, locale in LANGUAGES)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "audit.json")
+            args = ["audit_translation_editions.py", "--output", str(output)]
+            for options, locales in (([], all_locales), (["--only", ""], all_locales),
+                                     (["--only", "pt, fr, pt"], ("fr", "pt"))):
+                with self.subTest(options=options):
+                    report = {"english_source_commit": "pinned", "languages": dict.fromkeys(locales, {})}
+                    with patch("sys.argv", args + options), patch("audit_translation_editions.audit_editions") as audit:
+                        audit.return_value = report
+                        with redirect_stdout(StringIO()):
+                            main()
+                    audit.assert_called_once_with("refs/remotes/origin/master", locales, initial_ref=None)
+                    self.assertEqual(json.loads(output.read_text(encoding="utf-8")), report)
+
+    def test_scoped_cli_audit_rejects_an_invalid_language_before_reading_git(self):
+        args = ["audit_translation_editions.py", "--output", "audit.json", "--only", "fr,invalid"]
+        with patch("sys.argv", args), patch("audit_translation_editions.audit_editions") as audit:
+            with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as exc:
+                main()
+        self.assertEqual(exc.exception.code, 2)
+        self.assertIn("unknown language in --only: 'invalid'", stderr.getvalue())
+        audit.assert_not_called()
+
     def test_distinguishes_missing_english_images_from_localized_paths_and_assets(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
