@@ -297,8 +297,8 @@ def sidebar_chapters(summary):
             and path.startswith("src/") and path.endswith(".md")]
 
 
-def verify_push_sidebar(branch, source, english_sidebar_chapters, planned):
-    """Check that this scoped translation can supply the files mdBook will open."""
+def verify_full_sidebar_plan(branch, source, english_sidebar_chapters, planned):
+    """Check the files mdBook will open after a full translation plan."""
     scheduled = set(planned)
     if SUMMARY_PATH in scheduled:
         linked = english_sidebar_chapters
@@ -307,14 +307,18 @@ def verify_push_sidebar(branch, source, english_sidebar_chapters, planned):
         linked = set(sidebar_chapters(summary))
     # The last batch removes files no longer present in the pinned source tree.
     available = source.keys() & (markdown_blobs(branch).keys() | scheduled)
-    if missing := sorted(linked - available):
+    verify_sidebar_files(branch, linked, available)
+
+
+def verify_sidebar_files(branch, linked, available):
+    if missing := sorted(set(linked) - available):
         raise SystemExit(
-            f"{branch}: mdBook sidebar requires chapters unavailable after this push's translation plan:\n"
+            f"{branch}: mdBook sidebar requires chapters unavailable after this translation plan:\n"
             + "\n".join(missing)
         )
 
 
-def verify_requested_chapters_in_summary(chapters, branch):
+def verify_requested_chapters_in_summary(chapters, branch, *, check_build=False):
     summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
     linked = sidebar_chapters(summary)
     orphaned = set(chapters).difference(linked)
@@ -323,6 +327,9 @@ def verify_requested_chapters_in_summary(chapters, branch):
     destinations = Counter(chapter_html_path(path) for path in linked)
     if any(destinations[chapter_html_path(path)] != 1 for path in chapters):
         raise SystemExit("Requested chapters must have unique rendered paths in the localized sidebar")
+    if check_build:
+        # Chapter retries add the requested files and retain the rest of the language tree.
+        verify_sidebar_files(branch, linked, markdown_blobs(branch).keys() | set(chapters))
 
 
 def chapter_html_path(chapter):
@@ -963,21 +970,19 @@ def main() -> None:
         if explicit is not None:
             if args.extras:
                 parser.error("--extras cannot be combined with --only-requested")
-            verify_requested_chapters_in_summary(explicit, args.language)
+            verify_requested_chapters_in_summary(explicit, args.language, check_build=True)
             verify_planned_source(args.language, source, explicit)
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
             paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
                             requested=requested, push_range=args.push_range)
-            if paths or args.push_range is not None:
-                source = markdown_blobs(args.source_ref)
-                summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
-                linked = set(sidebar_chapters(summary))
-                if args.push_range is not None:
-                    verify_push_sidebar(args.language, source, linked, paths)
-                chapters = [path for path in paths if path in linked]
-                verify_planned_source(args.language, source, chapters, source_ref=args.source_ref)
+            source = markdown_blobs(args.source_ref)
+            summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
+            linked = set(sidebar_chapters(summary))
+            verify_full_sidebar_plan(args.language, source, linked, paths)
+            chapters = [path for path in paths if path in linked]
+            verify_planned_source(args.language, source, chapters, source_ref=args.source_ref)
         Path(args.output).write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
         print(f"{args.language}: {len(paths)} English pages pending translation")
     elif args.action == "mark":
