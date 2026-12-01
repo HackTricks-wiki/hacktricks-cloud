@@ -211,6 +211,16 @@ TECHNICAL_IDENTIFIER_LINE = re.compile(
     r"(?m)^[ \t]*(?:[A-Za-z][A-Za-z0-9]*\$)?[A-Za-z][A-Za-z0-9]*(?:\\?_[A-Za-z0-9]+)+\\?[ \t]*\r?$"
 )
 
+# Legacy grammar tables may use bold production names and Markdown hard
+# breaks instead of a code block. A single assignment is not enough to
+# distinguish a production from an ordinary sentence using a bold label.
+FORMAL_GRAMMAR_BLOCK = re.compile(
+    r'''(?m)(?:^[ \t]*\*\*[A-Za-z][A-Za-z0-9_]*\*\*[ \t]*=[ \t]*'''
+    r'''(?![^a-z\r\n]*[a-z]+(?:[^a-z\r\n]+[a-z]+){6})'''
+    r'''[a-z0-9_()[\]/*+?&|!<>=\\'"“” \t-]+(?:\\| {2,})[ \t]*\r?\n){3,}'''
+)
+
+
 REFERENCE_TITLE_LINK = r"\[(?:\\[^\n]|[^\]\\\n])+\]\(https?://[^\s)]+\)"
 NUMBERED_REFERENCE_ENTRY = re.compile(
     rf"(?m)^[ \t]*-[ \t]+\[(\d+)\][ \t]+({REFERENCE_TITLE_LINK})[ \t]*\r?$"
@@ -254,6 +264,8 @@ def reader_text(text, *, include_quotes=True):
     if not include_quotes:
         text = re.sub(r"<blockquote\b[^>]*>.*?</blockquote\s*>", "", text, flags=re.S | re.I)
         text = re.sub(r"(?m)^[ \t]*>.*$", "", text)
+    if "**" in text:
+        text = FORMAL_GRAMMAR_BLOCK.sub("\n\n", text)
     if "_" in text:
         text = TECHNICAL_IDENTIFIER_LINE.sub("", text)
     return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
