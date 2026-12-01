@@ -1,4 +1,4 @@
-"""Write a read-only report for every translation workflow edition."""
+"""Write a read-only report for selected translation workflow editions."""
 
 import argparse
 from collections import defaultdict
@@ -86,7 +86,7 @@ def audit_editions(source_ref, locales, *, workers=3, initial_ref=None):
     source = markdown_blobs(source_commit)
     history = english_history(source_commit)
     work = (locales, revisions, repeat(source), repeat(history), repeat(initial_ref))
-    if workers == 1:
+    if workers == 1 or len(locales) == 1:
         reports = list(map(review_edition, *work))
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -103,9 +103,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-ref", default="refs/remotes/origin/master")
     parser.add_argument("--initial-source-ref", help="English baseline for legacy language branches")
+    parser.add_argument("--only", default="", help="Limit the audit to comma-separated language branches")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = audit_editions(args.source_ref, tuple(locale for _, locale in LANGUAGES), initial_ref=args.initial_source_ref)
+    all_locales = tuple(locale for _, locale in LANGUAGES)
+    requested = {locale.strip() for locale in args.only.split(",")} if args.only else set()
+    if unknown := requested - set(all_locales):
+        parser.error(f"unknown language in --only: {', '.join(repr(locale) for locale in sorted(unknown))}")
+    locales = tuple(locale for locale in all_locales if not requested or locale in requested)
+    report = audit_editions(args.source_ref, locales, initial_ref=args.initial_source_ref)
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Audited {len(report['languages'])} locales against {report['english_source_commit']}")
 
