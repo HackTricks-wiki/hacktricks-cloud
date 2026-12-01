@@ -210,6 +210,44 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn("src/new.md", backlog.pending("af", "master", set()))
         self.assertIn("src/later.md", backlog.pending("af", "master", set()))
 
+    def test_push_plan_rejects_missing_sidebar_chapters_outside_the_push(self):
+        self.git("checkout", "af")
+        self.git("rm", "src/old.md")
+        self.git("commit", "-m", "Remove a linked chapter from the localized edition")
+        self.git("checkout", "master")
+        before = self.git("rev-parse", "HEAD")
+        Path("src/new.md").write_text("Edited unrelated English page\n")
+        self.git("commit", "-am", "Update a different chapter")
+        after = self.git("rev-parse", "HEAD")
+        output = self.root / "pending.txt"
+        command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
+        with patch.object(sys, "argv", [*command, before, after]):
+            with self.assertRaisesRegex(SystemExit, r"after this push's translation plan:\nsrc/old\.md"):
+                backlog.main()
+        self.assertFalse(output.exists())
+
+        with patch.object(sys, "argv", [*command, self.baseline, after]):
+            backlog.main()
+        self.assertIn("src/old.md", output.read_text().splitlines())
+
+    def test_push_plan_checks_planned_sidebar_and_chapter_together(self):
+        before = self.git("rev-parse", "HEAD")
+        summary = Path(backlog.SUMMARY_PATH)
+        summary.write_text(summary.read_text() + "- [New chapter](new.md)\n")
+        self.git("commit", "-am", "Link the existing untranslated chapter")
+        after = self.git("rev-parse", "HEAD")
+        output = self.root / "pending.txt"
+        command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
+        with patch.object(sys, "argv", [*command, before, after]):
+            with self.assertRaisesRegex(SystemExit, r"after this push's translation plan:\nsrc/new\.md"):
+                backlog.main()
+        self.assertFalse(output.exists())
+
+        with patch.object(sys, "argv", [*command, self.baseline, after]):
+            backlog.main()
+        self.assertIn("src/new.md", output.read_text().splitlines())
+        self.assertIn(backlog.SUMMARY_PATH, output.read_text().splitlines())
+
     def test_cyrillic_prose_locations_exclude_known_names_code_and_quotes(self):
         source = "The project is named библиотека. Read the library guide before starting.\n"
         chinese = (
