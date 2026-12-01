@@ -366,13 +366,23 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.retry_only && 1 || 0 }}
 
       - name: Check out pinned source and stage validated translation scripts
         shell: bash
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [[ "$RETRY_ONLY" == true ]]; then
+            fetch_options=(--no-tags)
+            if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+              fetch_options+=(--unshallow)
+            fi
+            # Retain the English baseline and the selected locale's history for validation.
+            git fetch "${fetch_options[@]}" origin \
+              '+refs/heads/master:refs/remotes/origin/master' \
+              "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          fi
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
           cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
