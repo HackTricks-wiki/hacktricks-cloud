@@ -517,8 +517,9 @@ def rendered_chapter_paths(chapters, book_dir, branch):
 
 def heading_text(fragment):
     text = unescape(re.sub(r"<[^>]+>", "", fragment))
-    # Renderers can turn straight apostrophes into typographic apostrophes.
-    return " ".join(text.replace("’", "'").split())
+    # mdBook applies smart punctuation to unescaped apostrophes and dashes.
+    punctuation = str.maketrans({"’": "'", "–": "--", "—": "---"})
+    return " ".join(text.translate(punctuation).split())
 
 
 def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
