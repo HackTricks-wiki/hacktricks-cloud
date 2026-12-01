@@ -546,8 +546,32 @@ def heading_text(fragment):
     return " ".join(text.translate(punctuation).split())
 
 
+def broken_chapter_fragments(markup):
+    """Count unresolved fragment-only links in the chapter's reader content."""
+    chapter = ChapterHTML()
+    chapter.feed(rendered_chapter_main(markup))
+    chapter.close()
+    page = ChapterHTML()
+    page.feed(markup)
+    page.close()
+    targets = {ident for _, kind, ident in page.targets if kind in {"id", "name", "translation alias"}}
+    broken = Counter()
+    for (tag, attribute, href), count in chapter.targets.items():
+        href = href.strip()
+        if tag != "a" or attribute != "href" or not href.startswith("#"):
+            continue
+        fragment = href[1:]
+        # Text-fragment directives are resolved against the rendered text by the browser.
+        if not fragment or ":~:" in fragment:
+            continue
+        decoded = unquote(fragment)
+        if decoded.lower() != "top" and fragment not in targets and decoded not in targets:
+            broken[decoded] += count
+    return broken
+
+
 def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
-    """Before uploading any chapter, require its published bookmarks to survive."""
+    """Before upload, preserve old bookmarks and reject newly broken same-page links."""
     with TemporaryDirectory() as directory:
         published = Path(directory) / "published.html"
         for page in pages:
@@ -555,17 +579,22 @@ def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
             result = subprocess.run([
                 "aws", "s3api", "get-object", "--bucket", bucket, "--key", key, str(published),
             ], capture_output=True, text=True)
-            if result.returncode:
-                if "(NoSuchKey)" in result.stderr:
-                    continue
+            if result.returncode and "(NoSuchKey)" not in result.stderr:
                 raise SystemExit(f"{key}: could not read the published chapter: {result.stderr.strip()}")
+            before = None if result.returncode else published.read_text(encoding="utf-8")
+            after = (book_dir / page).read_text(encoding="utf-8")
             try:
-                before = rendered_chapter_bookmarks(published.read_text(encoding="utf-8"))
-                after = rendered_chapter_bookmarks((book_dir / page).read_text(encoding="utf-8"))
+                if before is not None:
+                    missing = rendered_chapter_bookmarks(before) - rendered_chapter_bookmarks(after)
+                    if missing:
+                        raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+                existing = broken_chapter_fragments(before) if before is not None else Counter()
+                introduced = broken_chapter_fragments(after) - existing
             except ValueError as exc:
                 raise SystemExit(f"{key}: {exc}") from exc
-            if missing := before - after:
-                raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+            if introduced:
+                names = ", ".join(repr(fragment) for fragment in sorted(introduced))
+                raise SystemExit(f"{key}: new broken links to same-page bookmarks: {names}")
 
 
 def read_blobs(blob_ids):

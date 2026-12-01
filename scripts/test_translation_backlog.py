@@ -1289,11 +1289,43 @@ class TranslationBacklogTests(unittest.TestCase):
             )
             backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
 
+    def test_scoped_publish_rejects_new_broken_same_page_links(self):
+        page = Path("guide.html")
+        before = ('<header id="outside-main"></header><nav><a href="#missing-theme-target">Menu</a></nav>'
+                  '<main><h2 id="étape">Étape</h2><a name="legacy"></a>'
+                  '<span class="translation-source-anchor" id="source"></span>'
+                  '<a href="#%C3%A9tape">Étape</a><a href="#legacy">Legacy</a>'
+                  '<a href="#source">Source</a><a href="#outside-main">Header</a>'
+                  '<a href="#%74op">Top</a><a href="#">Start</a><a href="#:~:text=mots">Texte</a>'
+                  '<a href="other.html#other">Other chapter</a><a href="#already-broken">Old link</a></main>')
+
+        def get_object(args, **_kwargs):
+            Path(args[-1]).write_text(before, encoding="utf-8")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(backlog.subprocess, "run", side_effect=get_object):
+            with self.subTest("preserve existing links and valid bookmarks"):
+                (self.root / page).write_text(before, encoding="utf-8")
+                backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "fr")
+            with self.subTest("changed destination while the bookmark still exists"):
+                (self.root / page).write_text(before.replace("#%C3%A9tape", "#new-broken"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "new broken links to same-page bookmarks: 'new-broken'"):
+                    backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "fr")
+            with self.subTest("another broken link to the same missing bookmark"):
+                (self.root / page).write_text(before.replace("#%C3%A9tape", "#already-broken"), encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "new broken links to same-page bookmarks: 'already-broken'"):
+                    backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "fr")
+
     def test_scoped_publish_distinguishes_new_chapters_from_storage_errors(self):
         pages = [Path("new.html")]
+        page = self.root / pages[0]
+        page.write_text('<main><h2 id="start">Start</h2><a href="#start">Start</a></main>', encoding="utf-8")
         with patch.object(backlog.subprocess, "run") as read:
             read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (NoSuchKey)")
             backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
+            page.write_text('<main><a href="#unknown">Unknown</a></main>', encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "new broken links to same-page bookmarks: 'unknown'"):
+                backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
             read.return_value = subprocess.CompletedProcess([], 254, "", "An error occurred (AccessDenied)")
             with self.assertRaisesRegex(SystemExit, "de/new.html: could not read the published chapter"):
                 backlog.check_published_chapter_bookmarks(self.root, pages, "fixture", "de")
