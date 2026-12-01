@@ -801,7 +801,7 @@ READER_ACTION_LINKS = frozenset({
 })
 AUDIT_TABLE_COLUMNS = (
     'audit log method', 'audit service method', 'cloudtrail event', 'event source',
-    'event type', 'log type', 'logged by default',
+    'event type', 'log type', 'logged by default', 'default visibility',
 )
 AUDIT_TABLE_LABELS = {
     'af': (
@@ -812,6 +812,7 @@ AUDIT_TABLE_LABELS = {
         'Gebeurtenistipe',
         'Logtipe',
         'By verstek gelog',
+        'Versteksigbaarheid',
     ),
     'de': (
         'Auditprotokoll-Methode',
@@ -821,6 +822,7 @@ AUDIT_TABLE_LABELS = {
         'Ereignistyp',
         'Protokolltyp',
         'Standardmäßig protokolliert',
+        'Standardsichtbarkeit',
     ),
     'el': (
         'Μέθοδος αρχείου καταγραφής ελέγχου',
@@ -830,6 +832,7 @@ AUDIT_TABLE_LABELS = {
         'Τύπος συμβάντος',
         'Τύπος καταγραφής',
         'Καταγράφεται από προεπιλογή',
+        'Προεπιλεγμένη ορατότητα',
     ),
     'es': (
         'Método de registro de auditoría',
@@ -839,6 +842,7 @@ AUDIT_TABLE_LABELS = {
         'Tipo de evento',
         'Tipo de registro',
         'Se registra de forma predeterminada',
+        'Visibilidad predeterminada',
     ),
     'fr': (
         'Méthode de journalisation d’audit',
@@ -848,6 +852,7 @@ AUDIT_TABLE_LABELS = {
         'Type d’événement',
         'Type de journal',
         'Journalisé par défaut',
+        'Visibilité par défaut',
     ),
     'hi': (
         'ऑडिट लॉग विधि',
@@ -857,6 +862,7 @@ AUDIT_TABLE_LABELS = {
         'इवेंट का प्रकार',
         'लॉग का प्रकार',
         'डिफ़ॉल्ट रूप से दर्ज होता है',
+        'डिफ़ॉल्ट दृश्यता',
     ),
     'it': (
         'Metodo del log di audit',
@@ -866,6 +872,7 @@ AUDIT_TABLE_LABELS = {
         'Tipo di evento',
         'Tipo di log',
         'Registrato per impostazione predefinita',
+        'Visibilità predefinita',
     ),
     'ja': (
         '監査ログのメソッド',
@@ -875,6 +882,7 @@ AUDIT_TABLE_LABELS = {
         'イベントタイプ',
         'ログの種類',
         'デフォルトで記録されるか',
+        'デフォルトの可視性',
     ),
     'ko': (
         '감사 로그 메서드',
@@ -884,6 +892,7 @@ AUDIT_TABLE_LABELS = {
         '이벤트 유형',
         '로그 유형',
         '기본적으로 기록됨',
+        '기본 가시성',
     ),
     'pl': (
         'Metoda dziennika audytu',
@@ -893,6 +902,7 @@ AUDIT_TABLE_LABELS = {
         'Typ zdarzenia',
         'Typ dziennika',
         'Rejestrowane domyślnie',
+        'Domyślna widoczność',
     ),
     'pt': (
         'Método de log de auditoria',
@@ -902,6 +912,7 @@ AUDIT_TABLE_LABELS = {
         'Tipo de evento',
         'Tipo de log',
         'Registrado por padrão',
+        'Visibilidade padrão',
     ),
     'sr': (
         'Metod evidencije revizije',
@@ -911,6 +922,7 @@ AUDIT_TABLE_LABELS = {
         'Tip događaja',
         'Tip evidencije',
         'Podrazumevano se evidentira',
+        'Podrazumevana vidljivost',
     ),
     'sw': (
         'Mbinu ya kumbukumbu za ukaguzi',
@@ -920,6 +932,7 @@ AUDIT_TABLE_LABELS = {
         'Aina ya tukio',
         'Aina ya kumbukumbu',
         'Huwekwa kwenye kumbukumbu kwa chaguo-msingi',
+        'Mwonekano chaguo-msingi',
     ),
     'tr': (
         'Denetim günlüğü yöntemi',
@@ -929,6 +942,7 @@ AUDIT_TABLE_LABELS = {
         'Olay türü',
         'Günlük türü',
         'Varsayılan olarak günlüğe kaydedilir',
+        'Varsayılan görünürlük',
     ),
     'uk': (
         'Метод журналу аудиту',
@@ -938,6 +952,7 @@ AUDIT_TABLE_LABELS = {
         'Тип події',
         'Тип журналу',
         'Типово реєструється',
+        'Типова видимість',
     ),
     'vi': (
         'Phương thức nhật ký kiểm toán',
@@ -947,6 +962,7 @@ AUDIT_TABLE_LABELS = {
         'Loại sự kiện',
         'Loại nhật ký',
         'Được ghi theo mặc định',
+        'Khả năng hiển thị mặc định',
     ),
     'zh': (
         '审计日志方法',
@@ -956,11 +972,12 @@ AUDIT_TABLE_LABELS = {
         '事件类型',
         '日志类型',
         '默认记录',
+        '默认可见性',
     ),
 }
 READER_TABLE_HEADERS = frozenset({
     *AUDIT_TABLE_COLUMNS, "billing information", "common manual weakening", "default behavior",
-    "default state", "default visibility", "expected result", "failure means", "main use",
+    "default state", "expected result", "failure means", "main use",
     "runtime platform", "shared resources", "team settings", "why it matters",
 })
 READER_TABLE_PERMISSIONS = frozenset({
