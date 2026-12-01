@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 import regex
 from markdown_it import MarkdownIt
+from mdit_py_plugins.footnote import footnote_plugin
 from markdown_it.token import Token
 
 
@@ -687,7 +688,8 @@ class ChapterHTML(HTMLParser):
         del self.tag_stack[index]
 
 
-MARKDOWN = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+MARKDOWN = (MarkdownIt("commonmark").enable(["table", "strikethrough"])
+            .use(footnote_plugin, inline=False, move_to_end=False))
 
 # mdurl exposes its URL caches while populating them. Initialize both on import
 # before translator workers can normalize Markdown links or autolink labels.
@@ -1334,6 +1336,8 @@ def markdown_inventory(text):
                         targets[("heading id", attribute[1:])] += 1
         elif token.type in {"paragraph_open", "list_item_open", "tr_open", "th_open", "td_open"}:
             blocks[token.type] += 1
+        elif token.type == "footnote_reference_open":
+            targets[("footnote definition", token.meta["label"])] += 1
         elif token.type == "code_block":
             literals[("indented code", token.content)] += 1
         elif token.type == "html_block":
@@ -1432,6 +1436,10 @@ def markdown_inventory(text):
                 literals[("inline code", inline.content)] += 1
                 kind = "linked inline code" if in_link else "inline code"
                 inline_positions.append((inline_block, kind, inline.content))
+            elif inline.type == "footnote_ref":
+                label = inline.meta["label"]
+                targets[("footnote reference", label)] += 1
+                inline_positions.append((inline_block, "footnote reference", label))
             elif inline.type == "link_open":
                 in_link = True
                 href = inline.attrGet("href")
