@@ -27,7 +27,7 @@ from translation_backlog import (
 )
 from translation_quality import (
     CHANGED_INLINE_CODE, CHANGED_INLINE_FORMATTING, CHANGED_LINK_TARGETS, CHANGED_NESTED_MARKDOWN, CHANGED_RENDERED_FENCES,
-    MARKDOWN, MOVED_HTML_CONTENT, VISIBLE_BOLD_DELIMITERS, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
+    FORMAL_GRAMMAR_BLOCK, MARKDOWN, MOVED_HTML_CONTENT, VISIBLE_BOLD_DELIMITERS, localize_reference_heading, malformed_heading_lines, markdown_line_offsets,
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
@@ -784,7 +784,7 @@ Also don't add any extra stuff in your response that is not part of the translat
 
 
 def split_text(text, model):
-    """Chunk prose for the model while passing complete code blocks verbatim."""
+    """Chunk prose for the model while keeping code and formal notation verbatim."""
     def prose_chunks(prose):
         result = []
         start = 0
@@ -798,9 +798,12 @@ def split_text(text, model):
             result.append(prose[start:end])
         return result
 
+    code_spans = fenced_code_spans(text, include_unfenced=True)
+    grammar_spans = [match.span() for match in FORMAL_GRAMMAR_BLOCK.finditer(text)
+                     if not any(match.start() < end and start < match.end() for start, end in code_spans)]
     chunks = []
     cursor = 0
-    for start, end in fenced_code_spans(text, include_unfenced=True):
+    for start, end in sorted(code_spans + grammar_spans):
         chunks.extend(prose_chunks(text[cursor:start]))
         chunks.append(text[start:end])
         cursor = end
@@ -928,8 +931,8 @@ def translate_page_chunks(
         if chunk in previous_chunks:
             translated_content += previous_chunks[chunk]
             continue
-        # Don't translate code blocks
-        if not chunk.strip() or fenced_code_spans(chunk, include_unfenced=True) == [(0, len(chunk))]:
+        if (not chunk.strip() or FORMAL_GRAMMAR_BLOCK.fullmatch(chunk)
+                or fenced_code_spans(chunk, include_unfenced=True) == [(0, len(chunk))]):
             translated_content += chunk
         else:
             # Model responses are stripped. Preserve the source separators so
@@ -1054,6 +1057,8 @@ def check_page_structure(content, translated_content, branch):
     protected_code = protected_code_blocks(content)
     if protected_code != protected_code_blocks(translated_content):
         return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
+    if FORMAL_GRAMMAR_BLOCK.findall(content) != FORMAL_GRAMMAR_BLOCK.findall(translated_content):
+        return translated_content, ["changed formal grammar notation"]
     problems = markdown_problems(content, translated_content)
     if problems == [CHANGED_LINK_TARGETS]:
         repaired = restore_link_target_separators(content, translated_content)

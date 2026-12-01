@@ -67,6 +67,31 @@ class CodeBlockPreservationTests(unittest.TestCase):
         self.assertEqual(translator.protected_code_blocks(localized), [fence, indented])
         self.assertFalse(any('library sample' in text for text in captured))
 
+    def test_formal_grammar_keeps_literals_and_line_endings_when_prose_is_translated(self):
+        grammar = '\\\r\n'.join((
+            '**Expression** = left and right / left or right',
+            r"**Operator** = '=' / '\~='",
+            '**Left** = ( symbol )',
+            '**Right** = argument / item',
+        )) + '\\\r\n'
+        fenced = '~~~text\r\n' + grammar + '~~~\r\n'
+        source = 'English prose\r\n\r\n' + grammar + 'English prose.\r\n\r\n' + fenced
+        sent = []
+
+        def prose(_language, text, *_args, **_kwargs):
+            sent.append(text)
+            return text.replace('English prose', 'French prose').strip()
+
+        localized = self.translate(source, prose)
+        self.assertEqual(localized, source.replace('English prose', 'French prose'))
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(all('Expression' not in chunk for chunk in sent))
+        self.assertEqual(self.translate(grammar, prose), grammar)
+        self.assertEqual(len(sent), 2)
+        changed = localized.replace('( symbol )', '( renamed )', 1)
+        self.assertEqual(translator.check_page_structure(source, changed, 'fr')[1],
+                         ['changed formal grammar notation'])
+
     def test_standalone_html_pre_is_kept_out_of_translation_requests(self):
         code = '<pre data-example="a > b"><code>\nLibrary illustration &amp; notation\n</code></pre>\r\n'
         source = 'English prose\n\n' + code + '\r\nEnglish prose\n'
