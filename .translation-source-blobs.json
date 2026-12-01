@@ -13,7 +13,7 @@
     "src/pentesting-ci-cd/chef-automate-security/README.md": "fb89813079703e92fb53fa94462014be83fa7edc",
     "src/pentesting-ci-cd/chef-automate-security/chef-automate-enumeration-and-attacks.md": "87f5d38bb6206c16f8535152171fd348fde8d468",
     "src/pentesting-ci-cd/circleci-security.md": "e72892c3f55875fdb492f7eb44256282f79a7436",
-    "src/pentesting-ci-cd/cloudflare-security/README.md": "a9cfd808619bd2275fb65b565601b994a2c80f35",
+    "src/pentesting-ci-cd/cloudflare-security/README.md": "99a5165ca15e25007055ecabeced694d3a60b11b",
     "src/pentesting-ci-cd/cloudflare-security/cloudflare-domains.md": "ab251a2f2849d9211b8f1b91d86c4b34a91dfbe3",
     "src/pentesting-ci-cd/cloudflare-security/cloudflare-workers-pass-through-proxy-ip-rotation.md": "075f375fb389627c8d12f0934b332eeb05868f92",
     "src/pentesting-ci-cd/cloudflare-security/cloudflare-zero-trust-network.md": "019f95b24bdb3211a9c0cdfcab11b9b5fb564abc",
