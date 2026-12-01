@@ -1061,10 +1061,6 @@ def check_page_structure(content, translated_content, branch):
     if FORMAL_GRAMMAR_BLOCK.findall(content) != FORMAL_GRAMMAR_BLOCK.findall(translated_content):
         return translated_content, ["changed formal grammar notation"]
     problems = markdown_problems(content, translated_content)
-    if problems == [CHANGED_LINK_TARGETS]:
-        repaired = restore_link_target_separators(content, translated_content)
-        if repaired is not None:
-            return repaired, []
     if problems == [CHANGED_INLINE_CODE]:
         repaired = restore_inline_field_layout(content, translated_content)
         if repaired is None:
@@ -1072,10 +1068,9 @@ def check_page_structure(content, translated_content, branch):
         if repaired is not None:
             return repaired, []
     if problems:
-        repaired = repair_emphasis_boundaries(content, translated_content, branch, problems)
+        repaired = restore_link_and_emphasis(content, translated_content, branch, problems)
         if (
-            repaired != translated_content
-            and not markdown_problems(content, repaired)
+            repaired is not None
             and protected_markup_is_intact(content, repaired)
             and protected_code == protected_code_blocks(repaired)
         ):
@@ -1434,13 +1429,25 @@ def repair_emphasis_boundaries(source, localized, language, problems):
     return localized
 
 
-def restore_chapter_emphasis(source, localized, language):
-    """Repair emphasis boundaries without regenerating the existing translation."""
-    problems = set(markdown_problems(source, localized, allow_source_aliases=True))
-    if not problems or problems - {CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS}:
+def restore_link_and_emphasis(source, localized, language, problems, *, allow_source_aliases=False):
+    """Accept combined repairs only when the full source structure matches."""
+    if not problems or set(problems) - {CHANGED_LINK_TARGETS, CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS}:
         return None
     updated = repair_emphasis_boundaries(source, localized, language, problems)
-    return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
+    if updated != localized:
+        problems = markdown_problems(source, updated, allow_source_aliases=allow_source_aliases)
+    if problems == [CHANGED_LINK_TARGETS]:
+        return restore_link_target_separators(source, updated, allow_source_aliases=allow_source_aliases)
+    return updated if not problems else None
+
+
+def restore_chapter_emphasis(source, localized, language):
+    """Repair emphasis boundaries without regenerating the existing translation."""
+    problems = markdown_problems(source, localized, allow_source_aliases=True)
+    if not {CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS}.intersection(problems):
+        return None
+    updated = restore_link_and_emphasis(source, localized, language, problems, allow_source_aliases=True)
+    return updated if updated is not None and not chapter_validation_problems(source, updated, language) else None
 
 
 def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, branch, *, reuse_valid=False):
