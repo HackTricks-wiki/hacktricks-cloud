@@ -816,6 +816,7 @@ READER_ACTION_LINKS = frozenset({
 AUDIT_TABLE_COLUMNS = (
     'audit log method', 'audit service method', 'cloudtrail event', 'event source',
     'event type', 'log type', 'logged by default', 'default visibility',
+    'method or signal', 'log class', 'operation boundary', 'cloudtrail event or signal',
 )
 AUDIT_TABLE_LABELS = {
     'af': (
@@ -827,6 +828,10 @@ AUDIT_TABLE_LABELS = {
         'Logtipe',
         'By verstek gelog',
         'Versteksigbaarheid',
+        'Metode of sein',
+        'Logklas',
+        'Omvang van die bewerking',
+        'CloudTrail-gebeurtenis of -sein',
     ),
     'de': (
         'Auditprotokoll-Methode',
@@ -837,6 +842,10 @@ AUDIT_TABLE_LABELS = {
         'Protokolltyp',
         'Standardmäßig protokolliert',
         'Standardsichtbarkeit',
+        'Methode oder Signal',
+        'Protokollklasse',
+        'Umfang des Vorgangs',
+        'CloudTrail-Ereignis oder -Signal',
     ),
     'el': (
         'Μέθοδος αρχείου καταγραφής ελέγχου',
@@ -847,6 +856,10 @@ AUDIT_TABLE_LABELS = {
         'Τύπος καταγραφής',
         'Καταγράφεται από προεπιλογή',
         'Προεπιλεγμένη ορατότητα',
+        'Μέθοδος ή σήμα',
+        'Κατηγορία καταγραφής',
+        'Πεδίο της λειτουργίας',
+        'Συμβάν ή σήμα CloudTrail',
     ),
     'es': (
         'Método de registro de auditoría',
@@ -857,6 +870,10 @@ AUDIT_TABLE_LABELS = {
         'Tipo de registro',
         'Se registra de forma predeterminada',
         'Visibilidad predeterminada',
+        'Método o señal',
+        'Clase de registro',
+        'Alcance de la operación',
+        'Evento o señal de CloudTrail',
     ),
     'fr': (
         'Méthode de journalisation d’audit',
@@ -867,6 +884,10 @@ AUDIT_TABLE_LABELS = {
         'Type de journal',
         'Journalisé par défaut',
         'Visibilité par défaut',
+        'Méthode ou signal',
+        'Catégorie de journal',
+        'Périmètre de l’opération',
+        'Événement ou signal CloudTrail',
     ),
     'hi': (
         'ऑडिट लॉग विधि',
@@ -877,6 +898,10 @@ AUDIT_TABLE_LABELS = {
         'लॉग का प्रकार',
         'डिफ़ॉल्ट रूप से दर्ज होता है',
         'डिफ़ॉल्ट दृश्यता',
+        'मेथड या संकेत',
+        'लॉग श्रेणी',
+        'ऑपरेशन की सीमा',
+        'CloudTrail इवेंट या संकेत',
     ),
     'it': (
         'Metodo del log di audit',
@@ -887,6 +912,10 @@ AUDIT_TABLE_LABELS = {
         'Tipo di log',
         'Registrato per impostazione predefinita',
         'Visibilità predefinita',
+        'Metodo o segnale',
+        'Categoria del log',
+        'Ambito dell’operazione',
+        'Evento o segnale CloudTrail',
     ),
     'ja': (
         '監査ログのメソッド',
@@ -897,6 +926,10 @@ AUDIT_TABLE_LABELS = {
         'ログの種類',
         'デフォルトで記録されるか',
         'デフォルトの可視性',
+        'メソッドまたはシグナル',
+        'ログの分類',
+        '操作の範囲',
+        'CloudTrail イベントまたはシグナル',
     ),
     'ko': (
         '감사 로그 메서드',
@@ -907,6 +940,10 @@ AUDIT_TABLE_LABELS = {
         '로그 유형',
         '기본적으로 기록됨',
         '기본 가시성',
+        '메서드 또는 신호',
+        '로그 분류',
+        '작업 범위',
+        'CloudTrail 이벤트 또는 신호',
     ),
     'pl': (
         'Metoda dziennika audytu',
@@ -917,6 +954,10 @@ AUDIT_TABLE_LABELS = {
         'Typ dziennika',
         'Rejestrowane domyślnie',
         'Domyślna widoczność',
+        'Metoda lub sygnał',
+        'Klasa dziennika',
+        'Zakres operacji',
+        'Zdarzenie lub sygnał CloudTrail',
     ),
     'pt': (
         'Método de log de auditoria',
@@ -927,6 +968,10 @@ AUDIT_TABLE_LABELS = {
         'Tipo de log',
         'Registrado por padrão',
         'Visibilidade padrão',
+        'Método ou sinal',
+        'Classe do log',
+        'Escopo da operação',
+        'Evento ou sinal do CloudTrail',
     ),
     'sr': (
         'Metod evidencije revizije',
@@ -937,6 +982,10 @@ AUDIT_TABLE_LABELS = {
         'Tip evidencije',
         'Podrazumevano se evidentira',
         'Podrazumevana vidljivost',
+        'Metod ili signal',
+        'Klasa evidencije',
+        'Obim operacije',
+        'CloudTrail događaj ili signal',
     ),
     'sw': (
         'Mbinu ya kumbukumbu za ukaguzi',
@@ -947,6 +996,10 @@ AUDIT_TABLE_LABELS = {
         'Aina ya kumbukumbu',
         'Huwekwa kwenye kumbukumbu kwa chaguo-msingi',
         'Mwonekano chaguo-msingi',
+        'Mbinu au ishara',
+        'Aina ya kumbukumbu',
+        'Upeo wa operesheni',
+        'Tukio au ishara ya CloudTrail',
     ),
     'tr': (
         'Denetim günlüğü yöntemi',
@@ -957,6 +1010,10 @@ AUDIT_TABLE_LABELS = {
         'Günlük türü',
         'Varsayılan olarak günlüğe kaydedilir',
         'Varsayılan görünürlük',
+        'Yöntem veya sinyal',
+        'Günlük sınıfı',
+        'İşlem sınırı',
+        'CloudTrail olayı veya sinyali',
     ),
     'uk': (
         'Метод журналу аудиту',
@@ -967,6 +1024,10 @@ AUDIT_TABLE_LABELS = {
         'Тип журналу',
         'Типово реєструється',
         'Типова видимість',
+        'Метод або сигнал',
+        'Клас журналу',
+        'Межі операції',
+        'Подія або сигнал CloudTrail',
     ),
     'vi': (
         'Phương thức nhật ký kiểm toán',
@@ -977,6 +1038,10 @@ AUDIT_TABLE_LABELS = {
         'Loại nhật ký',
         'Được ghi theo mặc định',
         'Khả năng hiển thị mặc định',
+        'Phương thức hoặc tín hiệu',
+        'Loại nhật ký',
+        'Phạm vi thao tác',
+        'Sự kiện hoặc tín hiệu CloudTrail',
     ),
     'zh': (
         '审计日志方法',
@@ -987,6 +1052,10 @@ AUDIT_TABLE_LABELS = {
         '日志类型',
         '默认记录',
         '默认可见性',
+        '方法或信号',
+        '日志类别',
+        '操作范围',
+        'CloudTrail 事件或信号',
     ),
 }
 READER_TABLE_HEADERS = frozenset({

@@ -2266,6 +2266,26 @@ class TranslationBatchTests(unittest.TestCase):
                                                              "gpt-4o", None, "fr"), expected)
         translate.assert_called_once()
 
+    def test_new_audit_labels_are_detected_and_translated_in_the_matching_table(self):
+        heading = "| Method or signal | Log class | Operation boundary | CloudTrail event or signal |"
+        localized_heading = (
+            "| Méthode ou signal | Catégorie de journal | Périmètre de l’opération | Événement ou signal CloudTrail |"
+        )
+        table = heading + "\n| --- | --- | --- | --- |\n"
+        example = f"\n```markdown\n{table}```\n"
+        source = table + "| Update | Administrative | Resource | Recorded |\n" + example
+        draft = table + "| Mise à jour | Administratif | Ressource | Enregistré |\n" + example
+        expected = draft.replace(heading, localized_heading, 1)
+        self.assertEqual(copied_reader_labels(source, draft, "fr"), {"table_headers": 4})
+        with patch.object(translator, "translate_text", return_value=draft) as translate:
+            self.assertEqual(translator.translate_page_chunks(
+                "French", "src/audit.md", [source], "gpt-4o", None, "fr",
+            ), expected)
+        translate.assert_called_once()
+        self.assertEqual(copied_reader_labels(source, expected, "fr"), {})
+        self.assertEqual(markdown_problems(source, expected), [])
+        self.assertEqual(translator.localize_audit_table_headers(source, expected, "fr"), expected)
+
     def test_localizes_plain_audit_heading_punctuation_variants(self):
         separator = "| --- | --- | --- | --- |\n"
         source = "| CloudTrail event | Audit service method | Logged by default? | **Event type** |\n" + separator
