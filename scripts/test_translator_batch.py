@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 import translator
 from translation_quality import (
-    chapter_headings, check_rendered_sidebar, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
+    chapter_headings, check_rendered_sidebar, copied_english_prose_locations, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
     introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
 )
@@ -599,6 +599,37 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertFalse(translator.copied_prose(names, names))
         self.assertTrue(translator.copied_prose(source, source))
         self.assertTrue(copied_sentence(source, source))
+
+    def test_formal_grammar_can_be_preserved_beside_translated_prose(self):
+        grammar = "\\\n".join((
+            "**Expression** = left and right / left or right",
+            "**Left** = ( symbol )",
+            "**Right** = argument / item",
+            "**Symbol** = name",
+        )) + "\\\n"
+        english = "Read these examples to learn which values you can use in your report."
+        french = "Lisez ces exemples pour savoir quelles valeurs utiliser dans votre rapport."
+        for eol in ("\n", "\r\n"):
+            for separator in ("\n", "\n\n"):
+                with self.subTest(eol=repr(eol), separator=repr(separator)):
+                    source = (grammar + separator + english).replace("\n", eol)
+                    localized = (grammar + separator + french).replace("\n", eol)
+                    self.assertFalse(translator.copied_prose(source, localized))
+                    self.assertFalse(copied_sentence(source, localized))
+                    self.assertFalse(copied_english_prose_locations(source, localized))
+                    self.assertTrue(copied_english_prose_locations(source, source))
+
+    def test_labeled_sentences_with_hard_breaks_still_count_as_prose(self):
+        text = "\\\n".join((
+            "**Account** = Sign in to your account.",
+            "**Address** = Update the address where you receive this notice.",
+            "**Report** = Keep your report where you can find it.",
+        )) + "\\\n"
+        self.assertTrue(translator.copied_prose(text, text))
+        self.assertTrue(copied_english_prose_locations(text, text))
+        lowercase = text.lower().replace(".", "")
+        self.assertTrue(translator.copied_prose(lowercase, lowercase))
+        self.assertTrue(copied_english_prose_locations(lowercase, lowercase))
 
     def test_language_checks_preserve_exact_standalone_bibliography_titles(self):
         title = "How you can renew the books you borrowed from your local library"
