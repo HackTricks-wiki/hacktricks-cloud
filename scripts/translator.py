@@ -32,7 +32,8 @@ from translation_quality import (
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
     parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
-    repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, summary_language_text, summary_parts,
+    repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
+    summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
 )
@@ -1070,12 +1071,8 @@ def check_page_structure(content, translated_content, branch):
             repaired = restore_chapter_inline_delimiters(content, translated_content, branch)
         if repaired is not None:
             return repaired, []
-    if branch in {"ja", "ko", "zh"} and problems:
-        repaired = translated_content
-        if VISIBLE_BOLD_DELIMITERS in problems:
-            repaired = repair_cjk_bold_boundaries(repaired)
-        if CHANGED_INLINE_FORMATTING in problems:
-            repaired = repair_cjk_italic_boundaries(repaired)
+    if problems:
+        repaired = repair_emphasis_boundaries(content, translated_content, branch, problems)
         if (
             repaired != translated_content
             and not markdown_problems(content, repaired)
@@ -1426,14 +1423,23 @@ def restore_chapter_inline_delimiters(source, localized, language):
     return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
 
 
-def restore_chapter_cjk_emphasis(source, localized, language):
-    """Repair CJK emphasis boundaries without regenerating the existing translation."""
-    if language not in {"ja", "ko", "zh"}:
-        return None
+def repair_emphasis_boundaries(source, localized, language, problems):
+    if VISIBLE_BOLD_DELIMITERS in problems:
+        if not markdown_inventory(source).visible_bold_markers:
+            localized = repair_spaced_bold_boundaries(localized)
+        if language in {"ja", "ko", "zh"}:
+            localized = repair_cjk_bold_boundaries(localized)
+    if language in {"ja", "ko", "zh"} and CHANGED_INLINE_FORMATTING in problems:
+        localized = repair_cjk_italic_boundaries(localized)
+    return localized
+
+
+def restore_chapter_emphasis(source, localized, language):
+    """Repair emphasis boundaries without regenerating the existing translation."""
     problems = set(markdown_problems(source, localized, allow_source_aliases=True))
     if not problems or problems - {CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS}:
         return None
-    updated = repair_cjk_italic_boundaries(repair_cjk_bold_boundaries(localized))
+    updated = repair_emphasis_boundaries(source, localized, language, problems)
     return updated if updated != localized and not chapter_validation_problems(source, updated, language) else None
 
 
@@ -1471,7 +1477,7 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
                 updated = None
             repair = "source inline field layout"
         if updated is None:
-            updated = restore_chapter_cjk_emphasis(original, labeled, branch)
+            updated = restore_chapter_emphasis(original, labeled, branch)
             repair = ("emphasis boundaries and translated audit table headers"
                       if labeled != previous else "emphasis boundaries")
         if updated is None and markdown_problems(original, previous, allow_source_aliases=True) == [CHANGED_LINK_TARGETS]:
