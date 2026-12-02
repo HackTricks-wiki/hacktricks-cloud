@@ -48,3 +48,4 @@ jobs:
         run: python3 scripts/merge_approved_prs.py
         env:
           GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GH_READ_TOKEN: ${{ github.token }}
