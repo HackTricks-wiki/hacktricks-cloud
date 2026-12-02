@@ -2187,8 +2187,11 @@ def check_rendered_anchor_collisions(book_dir, pages=None):
                 ids[ident] += count
                 if kind == "translation alias":
                     aliases.add(ident)
-        if any(ids[alias] > 1 for alias in aliases):
-            raise ValueError(f"Generated source bookmark duplicates a rendered ID in {chapter.relative_to(book_dir)}")
+        if duplicate := next((alias for alias in sorted(aliases) if ids[alias] > 1), None):
+            raise ValueError(
+                f"Generated source bookmark {duplicate!r} duplicates a rendered ID in "
+                f"{chapter.relative_to(book_dir)}"
+            )
 
 
 def rendered_chapter_main(markup):

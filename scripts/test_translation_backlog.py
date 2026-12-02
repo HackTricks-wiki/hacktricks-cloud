@@ -1269,7 +1269,7 @@ class TranslationBacklogTests(unittest.TestCase):
         path = self.root / "guide.html"
         markup = '<h2 id="source">Section</h2><span class="translation-source-anchor" id="source"></span>'
         path.write_text(markup)
-        with self.assertRaisesRegex(ValueError, "duplicates a rendered ID in guide.html"):
+        with self.assertRaisesRegex(ValueError, "bookmark 'source' duplicates a rendered ID in guide.html"):
             backlog.check_rendered_anchor_collisions(self.root)
         path.write_text(markup.replace('<h2 id="source">', '<h2 id="localized">'))
         (self.root / "print.html").write_text(markup)
