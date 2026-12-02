@@ -826,7 +826,7 @@
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-cloudfront-unauthenticated-enum/README.md": "59cda1f57694c6d05cbd3ba70babc97500295699",
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-cloudsearch-unauthenticated-enum/README.md": "314a9d3571a5528474acc8448adcd281fa9067c9",
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-codebuild-unauthenticated-access/README.md": "8e31fea0895d893277f6e6df65a910d402b8fedc",
-    "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-cognito-unauthenticated-enum/README.md": "3b41e1b32dcba5ebab575ecf6389efa7aa8d9a45",
+    "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-cognito-unauthenticated-enum/README.md": "69d5fed424f2672c17f4fc3f2fba08d5a7931601",
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-cognito-user-pool-unauthenticated-access/README.md": "f3df6eb665bd19b150df1163d2d0c9dfb8171884",
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-connect-participant-unauthenticated-enum/README.md": "d51f3f8eed942c5be30a4dffe9a10a4e1bd1ffff",
     "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-datasync-agent-unauthenticated-access/README.md": "a1f45f145066fe2d977bc9ea9788115f457f4dac",
