@@ -2083,11 +2083,41 @@ class TranslationBatchTests(unittest.TestCase):
                 translator, "commit_and_push"
             ), patch.object(translator.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
                 translator.cp_translation_to_repo_dir_and_check_gh_branch(
-                    "fr", stage, [path], "master", {path: "old"}, chapters_only=True, defer_push=True,
+                    "fr", stage, [path], "master", {path: "new"}, chapters_only=True, defer_push=True,
                 )
             result = chapter.read_text(encoding="utf-8")
             self.assertIn('id="old-guide"', result)
             self.assertIn('id="ancien-guide"', result)
+
+    def test_chapter_retry_carries_bookmarks_past_inserted_sections_with_shared_code(self):
+        path = "src/guide.md"
+        code = "\n```sh\necho same chapter\n```\n"
+        source = "# Guide\n\n## First section\n\n## Added section\n\n## Last section\n" + code
+        previous = (
+            "# Ancien guide\n\n## Première section\n\n"
+            '## <span class="translation-source-anchor" id="legacy-last"></span>Dernière section\n'
+        ) + code
+        localized = "# Nouveau guide\n\n## Première section\n\n## Section ajoutée\n\n## Dernière section\n" + code
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as stage:
+            root = Path(directory)
+            chapter = root / path
+            chapter.parent.mkdir(parents=True)
+            chapter.write_text(previous, encoding="utf-8")
+            staged = Path(stage, path)
+            staged.parent.mkdir(parents=True)
+            staged.write_text(localized, encoding="utf-8")
+            with chdir(root), patch.object(translator, "markdown_blobs", return_value={path: "new"}), patch.object(
+                translator, "read_blobs", return_value={"new": source}
+            ), patch.object(translator, "record_translations"), patch.object(
+                translator, "commit_and_push"
+            ), patch.object(translator.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+                translator.cp_translation_to_repo_dir_and_check_gh_branch(
+                    "fr", stage, [path], "master", {path: "old"}, chapters_only=True, defer_push=True,
+                )
+            result = chapter.read_text(encoding="utf-8")
+            self.assertIn('id="ancien-guide"', result)
+            self.assertIn('id="legacy-last"', result.split("Dernière section")[0])
+            self.assertNotIn('id="legacy-last"', result.split("Section ajoutée")[0])
 
     def test_fence_repair_keeps_localized_prose_and_bookmarks(self):
         english = (
