@@ -783,6 +783,10 @@ Also don't add any extra stuff in your response that is not part of the translat
     # source markers have been restored (or retried as separate prose).
     if not masked and not protected_markup_is_intact(text, response_message):
         if cont >= 2:
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+            save_failed_translation_candidate(
+                file_path, response_message, language, fragment=f"chunk-{digest}-protected",
+            )
             raise RuntimeError(f"Page {file_path} changed protected markup after retries")
         return translate_text(
             language, text, file_path, model, cont=cont + 1, client=client, retry_problems=retry_problems,

@@ -3159,8 +3159,14 @@ class TranslationBatchTests(unittest.TestCase):
                         result = "Lee esto.<sup>[[9]](#references)</sup>"
                         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=result))])
 
-        with self.assertRaisesRegex(RuntimeError, "changed protected markup after retries"):
-            translator.translate_text("Spanish", "Read this.", "src/page.md", "gpt-4o", client=Client())
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"TRANSLATION_DIAGNOSTIC_DIR": directory}
+        ):
+            with self.assertRaisesRegex(RuntimeError, "changed protected markup after retries"):
+                translator.translate_text("Spanish", "Read this.", "src/page.md", "gpt-4o", client=Client())
+            candidates = list(Path(directory).glob("Spanish/src/page.chunk-*-protected.md"))
+            self.assertEqual(len(candidates), 1)
+            self.assertIn("<sup>[[9]]", candidates[0].read_text(encoding="utf-8"))
 
     def test_page_level_validation_rejects_structural_drift_before_write(self):
         with tempfile.TemporaryDirectory() as tmp:
