@@ -2950,6 +2950,22 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             self.assertEqual(target.read_text(encoding="utf-8"), complete)
 
+    def test_protected_markup_failure_retries_smaller_markdown_chunks(self):
+        source = "# Guide\n\nRead the chapter.\n\n<sup>[[1]](#references)</sup>\n"
+        localized = "# Guide\n\nLisez le chapitre.\n\n<sup>[[1]](#references)</sup>\n"
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "source.md"
+            target = Path(directory) / "output.md"
+            original.write_text(source, encoding="utf-8")
+            with (patch.object(translator, "split_text", side_effect=[[source], [source[:9], source[9:]]]) as split,
+                  patch.object(translator, "translate_page_chunks", side_effect=[
+                      RuntimeError("Page source.md changed protected markup after retries"), localized,
+                  ]) as translate):
+                translator.translate_file("French", original, target, "gpt-4o", None, "fr")
+            self.assertEqual(split.call_args_list[-1].kwargs["max_tokens"], 700)
+            self.assertEqual(translate.call_count, 2)
+            self.assertEqual(target.read_text(encoding="utf-8"), localized)
+
     def test_page_retries_one_spanish_paragraph_in_german_prose(self):
         english = (
             "The library opens at noon.\n\n"
