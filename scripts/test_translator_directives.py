@@ -1,6 +1,9 @@
 import unittest
 
-from translator import preserve_mdbook_directives, preserve_reference_markup
+from translator import (
+    preserve_mdbook_directives, preserve_reference_markup,
+    protected_markup_is_intact, protected_markup_spans,
+)
 from translation_quality import markdown_problems
 
 
@@ -68,6 +71,17 @@ Gebruik die API.
 
 
 class PreserveReferenceMarkupTests(unittest.TestCase):
+    def test_restores_cross_chapter_citation_destination(self):
+        citation = '<sup>[[8]](../../aws-privilege-escalation/aws-eks-privesc/README.md#references)</sup>'
+        source = 'The public endpoint can be widened.' + citation
+        translated = '可以扩大公共端点的开放范围。<sup>[[8]](#references)</sup>'
+        repaired = '可以扩大公共端点的开放范围。' + citation
+
+        self.assertEqual(preserve_reference_markup(source, translated), repaired)
+        self.assertFalse(protected_markup_is_intact(source, translated))
+        self.assertTrue(protected_markup_is_intact(source, repaired))
+        self.assertEqual([source[start:end] for start, end in protected_markup_spans(source)], [citation])
+
     def test_preserves_blank_lines_and_line_endings_after_a_reference(self):
         for newline in ("\n", "\r\n"):
             with self.subTest(newline=newline):
