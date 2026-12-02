@@ -484,13 +484,18 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
         stale_sources = read_blobs(stale.values()) if stale else {}
         for path in translate_files:
             previous = Path(path)
-            if not previous.is_file() or (path in stale and not safe_heading_extension(
-                    stale_sources[stale[path]], previous.read_bytes().decode("utf-8"),
-                    Path(temp_folder, path).read_bytes().decode("utf-8"))):
+            if not previous.is_file():
                 continue
             previous_text = previous.read_bytes().decode("utf-8")
             staged = Path(temp_folder, path)
             localized = staged.read_bytes().decode("utf-8")
+            if path in stale and not safe_heading_extension(
+                    stale_sources[stale[path]], previous_text, localized):
+                # A chapter with the same heading outline can still carry its
+                # published bookmarks when there are too few code fences to
+                # prove an added-heading extension.
+                if markdown_inventory(previous_text).heading_levels != markdown_inventory(localized).heading_levels:
+                    continue
             if path in legacy:
                 restored = preserve_legacy_heading_anchors(legacy_sources[legacy[path]], previous_text, localized)
             else:
