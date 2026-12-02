@@ -1121,6 +1121,8 @@ CJK_PARENTHETICAL_END = re.compile(r".+(?:\([^()\r\n]+\)|（[^（）\r\n]+）)$"
 SLASH_PREFIXED_LABEL = re.compile(r"/[A-Za-z][A-Za-z0-9_./-]*")
 PLAIN_BOLD_SPAN = re.compile(r"(?<![\\*])\*\*(?!\*)([^*\\`<>\[\]\r\n]+)\*\*(?!\*)")
 CJK_BOLD_LINK = re.compile(r"(?<![\\*])\*\*\[([^\[\]\\*\r\n]+)\]\(([^()\s]+)\)\*\*(?!\*)")
+CJK_SPACED_BOLD = re.compile(r"(?<![\\*])\*\*(?!\*)(?:`[^`\n]+`|[^*\n]+?)\*\*(?!\*)")
+CJK_SPACED_ITALIC = re.compile(r"(?<![\\*])\*(?!\*)([^*\n]+?)\*(?!\*)")
 
 
 def repair_spaced_bold_boundaries(text):
@@ -1306,6 +1308,34 @@ def repair_cjk_italic_boundaries(text):
     for position in sorted(insertions, reverse=True):
         text = text[:position] + " " + text[position:]
     return text
+
+
+def repair_cjk_emphasis_spacing(text):
+    """Separate CJK prose from emphasis delimiters hidden by adjacent text."""
+    original = markdown_inventory(text)
+    repaired = text
+    for pattern in (CJK_SPACED_BOLD, CJK_SPACED_ITALIC):
+        code = fenced_code_spans(repaired, include_unfenced=True)
+        edits = []
+        for match in pattern.finditer(repaired):
+            if any(start <= match.start() < end for start, end in code):
+                continue
+            before = repaired[match.start() - 1:match.start()]
+            after = repaired[match.end():match.end() + 1]
+            leading = CJK_TEXT.fullmatch(before) is not None
+            trailing = CJK_TEXT.fullmatch(after) is not None
+            if leading or trailing:
+                edits.append((match.start(), match.end(),
+                              (" " if leading else "") + match[0] + (" " if trailing else "")))
+        for start, end, value in reversed(edits):
+            repaired = repaired[:start] + value + repaired[end:]
+    if repaired == text:
+        return text
+    updated = markdown_inventory(repaired)
+    if (updated.visible_bold_markers > original.visible_bold_markers
+            or updated.literals != original.literals or updated.targets != original.targets):
+        return text
+    return repaired
 
 
 class RenderedFence(NamedTuple):

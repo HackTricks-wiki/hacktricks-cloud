@@ -1710,6 +1710,33 @@ class TranslationBatchTests(unittest.TestCase):
                 translator.translate_file("Chinese", source, output, "gpt-4o", None, "zh")
             self.assertEqual(output.read_text(encoding="utf-8"), "请先**打开指南**。然后开始。\n")
 
+    def test_page_repairs_cjk_emphasis_next_to_code_and_particles(self):
+        source = (
+            "Members of the **Print Operators** group use **`SeLoadDriverPrivilege`** on a "
+            "**Domain Controller**.\n\nUse *type or usage* for allocations.\n"
+        )
+        korean = (
+            "**Print Operators** 그룹 구성원은 **`SeLoadDriverPrivilege`**를 "
+            "**Domain Controller**에서 사용합니다.\n\n할당에 *타입 또는 용도*를 사용합니다.\n"
+        )
+        repaired, problems = translator.check_page_structure(source, korean, "ko")
+        self.assertEqual(problems, [])
+        self.assertIn("**`SeLoadDriverPrivilege`** 를", repaired)
+
+    def test_page_repairs_cjk_italic_parenthetical_next_to_particle(self):
+        source = "Group allocations by *type or usage (pointer vs data)* to prevent confusion.\n"
+        korean = "*타입 또는 용도(포인터와 데이터)*에 따라 할당을 그룹화하여 혼동을 방지합니다.\n"
+        repaired, problems = translator.check_page_structure(source, korean, "ko")
+        self.assertEqual(problems, [])
+        self.assertIn("*타입 또는 용도(포인터와 데이터)* 에", repaired)
+
+    def test_page_repairs_cjk_bold_labels_with_brackets(self):
+        source = "Each page has **AP[2:1]** and **UXN / PXN** bits.\n"
+        korean = "각 페이지에는 **AP[2:1]**과 **UXN / PXN** 비트가 있습니다.\n"
+        repaired, problems = translator.check_page_structure(source, korean, "ko")
+        self.assertEqual(problems, [])
+        self.assertIn("**AP[2:1]** 과", repaired)
+
     def test_page_repairs_spaces_inside_plain_bold_markers(self):
         source = "Open the **main guide** and keep the label `** draft **` unchanged.\n"
         draft = "Ouvrez le ** guide principal ** et conservez le libellé `** draft **`.\n"

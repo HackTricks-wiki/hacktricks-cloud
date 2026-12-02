@@ -32,7 +32,7 @@ from translation_quality import (
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
     parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
-    repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
+    repair_cjk_bold_boundaries, repair_cjk_emphasis_spacing, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
     summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
@@ -1465,6 +1465,11 @@ def restore_link_and_emphasis(source, localized, language, problems, *, allow_so
     updated = repair_emphasis_boundaries(source, localized, language, problems)
     if updated != localized:
         problems = markdown_problems(source, updated, allow_source_aliases=allow_source_aliases)
+    if problems and language in {"ja", "ko", "zh"}:
+        spaced = repair_cjk_emphasis_spacing(updated)
+        if spaced != updated:
+            updated = spaced
+            problems = markdown_problems(source, updated, allow_source_aliases=allow_source_aliases)
     if problems == [CHANGED_LINK_TARGETS]:
         return restore_link_target_separators(source, updated, allow_source_aliases=allow_source_aliases)
     return updated if not problems else None
