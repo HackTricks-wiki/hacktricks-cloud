@@ -1017,7 +1017,17 @@ def translate_page_chunks(
             trailing = re.search(r'\s*$', chunk).group()
             has_prose = bool(english_segments(chunk))
             html_code = [match.span("body") for match in HTML_CODE_BODY_RE.finditer(chunk) if match["body"]]
-            spans = retry_inline_markup_spans(chunk, html_code) if protect_inline else html_code
+            spans = (retry_inline_markup_spans(chunk, html_code) if protect_inline else html_code)
+            # A Markdown boundary retry can contain both prose and fences.
+            # Keep those code examples out of every model request.
+            spans = sorted(spans + fenced_code_spans(chunk, include_unfenced=True))
+            merged = []
+            for start, end in spans:
+                if merged and start < merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+                else:
+                    merged.append((start, end))
+            spans = merged
             for attempt in range(3):
                 if spans:
                     prose = translate_around_protected_markup(
