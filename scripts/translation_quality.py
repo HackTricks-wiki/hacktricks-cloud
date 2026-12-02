@@ -1,6 +1,7 @@
 """Check Markdown translations for common coverage and structure regressions."""
 
 import ast
+import difflib
 import posixpath
 import re
 import unicodedata
@@ -2349,13 +2350,49 @@ def legacy_heading_layout_matches(source, previous):
     )
 
 
+def safe_heading_extension(source, previous, localized):
+    """Trust old bookmarks after added headings only when code payloads prove page identity."""
+    original, old, updated = map(markdown_inventory, (source, previous, localized))
+    if original.heading_levels != updated.heading_levels:
+        return False
+    code = [fence.payload for fence in original.rendered_fences]
+    if len(code) < 2 or Counter(code) != Counter(fence.payload for fence in old.rendered_fences):
+        return False
+    operations = difflib.SequenceMatcher(
+        None, old.heading_levels, original.heading_levels, autojunk=False,
+    ).get_opcodes()
+    return all(tag in {"equal", "insert"} for tag, *_ in operations)
+
+
 def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, trailing_footer=False):
     """Keep heading IDs and optionally existing translation aliases."""
     source_lines = re.split(r"\r\n?|\n", source) if carry_aliases else ()
     source_headings = list(chapter_headings(source))
     target_headings = list(chapter_headings(localized))
     matched = target_headings[:-1] if trailing_footer else target_headings
-    if [heading.level for heading in source_headings] != [heading.level for heading in matched]:
+    original_levels = [heading.level for heading in source_headings]
+    target_levels = [heading.level for heading in matched]
+    if original_levels == target_levels:
+        aligned = list(zip(source_headings, matched))
+    elif carry_aliases:
+        exact = difflib.SequenceMatcher(
+            None,
+            [(heading.level, heading.anchor) for heading in source_headings],
+            [(heading.level, heading.anchor) for heading in matched],
+            autojunk=False,
+        )
+        matcher = exact if all(tag in {"equal", "insert"} for tag, *_ in exact.get_opcodes()) else (
+            difflib.SequenceMatcher(None, original_levels, target_levels, autojunk=False)
+        )
+        operations = matcher.get_opcodes()
+        if any(tag not in {"equal", "insert"} for tag, *_ in operations):
+            return localized
+        aligned = [
+            (source_headings[old], matched[new])
+            for tag, start, end, target_start, _ in operations if tag == "equal"
+            for old, new in zip(range(start, end), range(target_start, target_start + end - start))
+        ]
+    else:
         return localized
 
     used = {heading.anchor for heading in target_headings}
@@ -2366,7 +2403,7 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, t
     used.update(target[-1] for target in raw_targets
                 if len(target) == 3 and target[1] in {"id", "name", "translation alias"})
     lines = re.split(r"(\r\n?|\n)", localized)
-    for original, target in zip(source_headings, matched):
+    for original, target in aligned:
         if original.alias_offset is None or target.alias_offset is None:
             continue
         anchors = [original.anchor]
