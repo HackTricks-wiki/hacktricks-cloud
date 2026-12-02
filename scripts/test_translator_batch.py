@@ -1409,6 +1409,28 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(result, expected)
         self.assertEqual(markdown_problems(source, result), [])
 
+    def test_mixed_chunk_keeps_fenced_commands_out_of_model_request(self):
+        source = (
+            "Read the procedure before running the command.\n\n"
+            "```bash\n# List managed instances\naws ssm describe-instance-information\n```\n\n"
+            "Continue with the next step.\n"
+        )
+
+        def translate(language, text, file_path, model, *, client, masked, retry_problems=()):
+            self.assertTrue(masked)
+            self.assertNotIn("List managed instances", text)
+            self.assertNotIn("aws ssm describe-instance-information", text)
+            return text.replace("Read the procedure before running the command.",
+                                "Lisez la procédure avant d'exécuter la commande.").replace(
+                "Continue with the next step.", "Passez à l'étape suivante."
+            )
+
+        with patch.object(translator, "translate_text", side_effect=translate):
+            result = translator.translate_page_chunks("French", "src/page.md", [source], "gpt-4o", None, "fr")
+        self.assertIn("# List managed instances\naws ssm describe-instance-information", result)
+        self.assertIn("Lisez la procédure", result)
+        self.assertIn("Passez à l'étape suivante", result)
+
     def test_inline_retry_preserves_html_targets_and_translates_html_labels(self):
         source = (
             '<figure><a href="https://example.org/original" id=diagram title="Original view">'
@@ -2526,7 +2548,12 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(translator.localize_audit_table_headers(source, draft, "fr"), expected)
         self.assertEqual(translator.localize_audit_table_headers(source, expected, "fr"), expected)
 
-        with patch.object(translator, "translate_text", return_value=draft) as translate:
+        def translate(_language, text, _file_path, _model, *, client, masked, retry_problems=()):
+            self.assertTrue(masked)
+            return text.replace("| Example source | Administrative | Yes | Private |",
+                                "| Source d’exemple | Administratif | Oui | Privée |")
+
+        with patch.object(translator, "translate_text", side_effect=translate) as translate:
             self.assertEqual(translator.translate_page_chunks("French", "src/audit.md", [source],
                                                              "gpt-4o", None, "fr"), expected)
         translate.assert_called_once()
@@ -2542,7 +2569,12 @@ class TranslationBatchTests(unittest.TestCase):
         draft = table + "| Mise à jour | Administratif | Ressource | Enregistré |\n" + example
         expected = draft.replace(heading, localized_heading, 1)
         self.assertEqual(copied_reader_labels(source, draft, "fr"), {"table_headers": 4})
-        with patch.object(translator, "translate_text", return_value=draft) as translate:
+        def translate(_language, text, _file_path, _model, *, client, masked, retry_problems=()):
+            self.assertTrue(masked)
+            return text.replace("| Update | Administrative | Resource | Recorded |",
+                                "| Mise à jour | Administratif | Ressource | Enregistré |")
+
+        with patch.object(translator, "translate_text", side_effect=translate) as translate:
             self.assertEqual(translator.translate_page_chunks(
                 "French", "src/audit.md", [source], "gpt-4o", None, "fr",
             ), expected)
