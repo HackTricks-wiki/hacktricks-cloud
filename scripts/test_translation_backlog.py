@@ -877,6 +877,10 @@ class TranslationBacklogTests(unittest.TestCase):
         report = backlog.audit("fr", source, localized, history, detailed=True)
         self.assertEqual(report["partly_untranslated"], [path])
         self.assertEqual(report["partly_untranslated_locations"], {path: [{"line": 3, "end_line": 4}]})
+        scoped = backlog.audit("fr", source, localized, history, include_partial=True)
+        self.assertEqual(scoped["partly_untranslated"], [path])
+        self.assertIn(path, backlog.planned_paths(source, source, scoped))
+        self.assertIn(path, backlog.planned_paths(source, source, {"untranslated_headings": {path: 1}}))
         self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
 
     def test_copy_locations_report_authored_callouts_and_omit_quotes(self):
