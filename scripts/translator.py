@@ -784,14 +784,15 @@ Also don't add any extra stuff in your response that is not part of the translat
     return response_message
 
 
-def split_text(text, model):
+def split_text(text, model, *, max_tokens=None):
     """Chunk prose for the model while keeping code and formal notation verbatim."""
+    limit = MAX_TOKENS if max_tokens is None else max_tokens
     def prose_chunks(prose):
         result = []
         start = 0
         end = 0
         for boundary in [*safe_markdown_breaks(prose), len(prose)]:
-            if end > start and reportTokens(prose[start:boundary], model) > MAX_TOKENS:
+            if end > start and reportTokens(prose[start:boundary], model) > limit:
                 result.append(prose[start:end])
                 start = end
             end = boundary
@@ -1289,9 +1290,16 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
               and not INLINE_RETRY_PROBLEMS.isdisjoint(problems)):
             protect_inline = True
             print(f"Retrying {file_path} with protected inline markup: {', '.join(problems)}")
+        elif attempt == 1 and fallback_model:
+            print(f"Retrying {file_path} in smaller Markdown chunks: {', '.join(problems)}")
         else:
             save_failed_translation_candidate(file_path, translated_content, branch or language)
             raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
+        if attempt == 1:
+            # A large response can merge list entries or omit a section even
+            # when each sentence is translated. Give the final retry shorter,
+            # independently translated Markdown blocks.
+            content_chunks = split_text(content, model, max_tokens=700)
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
     translated_content = preserve_source_heading_anchors(content, translated_content)
