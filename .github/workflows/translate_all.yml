@@ -13,6 +13,7 @@ on:
       - 'autonomous_research/**'
       # Tool-only releases can be reviewed and dispatched without scheduling a book backfill.
       - 'scripts/translation_backlog.py'
+      - 'scripts/upload_immutable_images.sh'
       - 'scripts/compare_and_fix_refs.py'
       - 'scripts/audit_translation_editions.py'
       - 'scripts/translation_matrix.py'
