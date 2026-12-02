@@ -24,7 +24,7 @@ Les champs, types de cibles, clés de sélecteur et placeholders inconnus sont r
 
 ### Jointures du schéma v2
 
-Le chargeur v2 ajoute deux placeholders et un sélecteur AWS, et autorise le sélecteur K8s existant `running-pod` pour les cibles GCP. Ces champs nécessitent une jointure exacte avec l’inventaire collecté ; si l’inventaire est manquant, la couverture est inconnue et aucun chemin accessible n’est indiqué.
+Le chargeur v2 ajoute deux placeholders et un sélecteur AWS, et autorise le sélecteur K8s existant running-pod pour les cibles GCP. Ces champs nécessitent une jointure exacte avec l’inventaire collecté ; si l’inventaire est manquant, la couverture est inconnue et aucun chemin accessible n’est indiqué.
 
 | Champ | Utilisation et forme requise |
 | --- | --- |
