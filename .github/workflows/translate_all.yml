@@ -807,6 +807,14 @@ jobs:
           DISTRIBUTION_ID: ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}
         run: |
           set -euo pipefail
+          bash /tmp/upload_immutable_images.sh hacktricks-cloud "$BRANCH"
+          python /tmp/translation_backlog.py list-requested-local-images --language "$BRANCH" \
+            --source-ref "$SOURCE_REF" --extra-env INPUT_FILES > /tmp/requested-images.txt
+          while IFS= read -r image; do
+            if ! aws s3api head-object --bucket hacktricks-cloud --key "$BRANCH/$image" >/dev/null 2>&1; then
+              aws s3 cp "book/$image" "s3://hacktricks-cloud/$BRANCH/$image" --no-progress
+            fi
+          done < /tmp/requested-images.txt
           python /tmp/translation_backlog.py list-rendered-chapters --language "$BRANCH" \
             --source-ref "$SOURCE_REF" --extra-env INPUT_FILES --published-bucket hacktricks-cloud > /tmp/requested-html.txt
           if [[ "$PUBLISH_REVIEWED" != true ]]; then
