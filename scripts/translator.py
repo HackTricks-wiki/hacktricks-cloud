@@ -32,7 +32,7 @@ from translation_quality import (
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
-    parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors, safe_heading_extension,
+    parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
     repair_cjk_bold_boundaries, repair_cjk_emphasis_spacing, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
     summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
@@ -477,11 +477,11 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
             if path not in state and baseline_blobs.get(path) == source_blobs[path]
         }
         legacy_sources = read_blobs(legacy.values()) if legacy else {}
-        stale = {
+        unverified = {
             path: source_blobs[path] for path in translate_files
             if path not in legacy and state.get(path) != source_blobs[path]
         }
-        stale_sources = read_blobs(stale.values()) if stale else {}
+        unverified_sources = read_blobs(unverified.values()) if unverified else {}
         for path in translate_files:
             previous = Path(path)
             if not previous.is_file():
@@ -489,16 +489,18 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
             previous_text = previous.read_bytes().decode("utf-8")
             staged = Path(temp_folder, path)
             localized = staged.read_bytes().decode("utf-8")
-            if path in stale and not safe_heading_extension(
-                    stale_sources[stale[path]], previous_text, localized):
-                # A chapter with the same heading outline can still carry its
-                # published bookmarks when there are too few code fences to
-                # prove an added-heading extension.
-                if markdown_inventory(previous_text).heading_levels != markdown_inventory(localized).heading_levels:
-                    continue
             if path in legacy:
                 restored = preserve_legacy_heading_anchors(legacy_sources[legacy[path]], previous_text, localized)
             else:
+                if path in unverified:
+                    source_code = Counter(fence.payload for fence in markdown_inventory(
+                        unverified_sources[unverified[path]]).rendered_fences)
+                    previous_code = Counter(fence.payload for fence in markdown_inventory(
+                        previous_text).rendered_fences)
+                    if not source_code & previous_code:
+                        continue
+                # Align matching outlines and inserted sections when the
+                # checkpoint or a shared code example proves chapter identity.
                 restored = preserve_source_heading_anchors(previous_text, localized, carry_aliases=True)
             if restored != localized:
                 staged.write_bytes(restored.encode("utf-8"))

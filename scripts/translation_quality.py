@@ -2384,15 +2384,26 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, t
             [(heading.level, heading.anchor) for heading in matched],
             autojunk=False,
         )
-        matcher = exact if all(tag in {"equal", "insert"} for tag, *_ in exact.get_opcodes()) else (
-            difflib.SequenceMatcher(None, original_levels, target_levels, autojunk=False)
+        exact_operations = exact.get_opcodes()
+        # A renamed heading can be aligned inside otherwise exact matches.
+        # Falling back to levels here can attach a prior bookmark to a newly
+        # inserted sibling when several headings share the same level.
+        exact_safe = all(
+            tag in {"equal", "insert"} or (
+                tag == "replace" and old_end - old_start == new_end - new_start
+                and original_levels[old_start:old_end] == target_levels[new_start:new_end]
+            )
+            for tag, old_start, old_end, new_start, new_end in exact_operations
         )
-        operations = matcher.get_opcodes()
-        if any(tag not in {"equal", "insert"} for tag, *_ in operations):
+        operations = exact_operations if exact_safe else difflib.SequenceMatcher(
+            None, original_levels, target_levels, autojunk=False,
+        ).get_opcodes()
+        if any(tag not in {"equal", "insert"} and not (tag == "replace" and exact_safe)
+               for tag, *_ in operations):
             return localized
         aligned = [
             (source_headings[old], matched[new])
-            for tag, start, end, target_start, _ in operations if tag == "equal"
+            for tag, start, end, target_start, _ in operations if tag in {"equal", "replace"}
             for old, new in zip(range(start, end), range(target_start, target_start + end - start))
         ]
     else:
