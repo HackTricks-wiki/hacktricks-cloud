@@ -441,7 +441,7 @@ def local_image_references(source, page):
 
 
 def verify_planned_source(branch, source, chapters, *, source_ref=None):
-    # Chapter-only retries retain localized images. Regular runs sync the pinned English assets.
+    # Chapter retries copy newly referenced English images into the localized branch.
     texts = read_blobs(source[path] for path in chapters)
     invalid_tabs = [
         f"{path}: {problem}"
@@ -465,11 +465,7 @@ def verify_planned_source(branch, source, chapters, *, source_ref=None):
         for image in sorted(images.keys() - assets)
     ]
     if missing:
-        if source_ref is None:
-            guidance = ("Chapter-only retry keeps the localized assets. "
-                        "Fix the source reference or commit the asset to the localized branch.")
-        else:
-            guidance = "Fix the image references or commit their assets to the English source."
+        guidance = "Fix the image references or commit their assets to the English source."
         raise SystemExit(f"{branch}: cannot publish with missing local images. {guidance}\n" + "\n".join(missing))
 
 
@@ -940,6 +936,7 @@ def main() -> None:
         "audit", "plan", "check-retry-paths", "mark", "verify", "verify-navigation", "verify-render",
         "verify-publish-revision", "restore-anchors",
         "localize-welcome-links", "localize-installation", "list-rendered-chapters",
+        "list-requested-local-images",
     ))
     parser.add_argument("--language", required=True, help="Local or remote-tracking language branch")
     parser.add_argument("--reference-footers", action="store_true",
@@ -1043,6 +1040,17 @@ def main() -> None:
             check_published_chapter_bookmarks(args.book_dir, pages, args.published_bucket, args.language)
         for page in pages:
             print(page.as_posix())
+    elif args.action == "list-requested-local-images":
+        source = markdown_blobs(args.source_ref)
+        chapters = requested_chapter_paths(source, requested)
+        texts = read_blobs(source[path] for path in chapters)
+        images = {
+            image
+            for path in chapters
+            for image in local_image_references(texts[source[path]], chapter_html_path(path))
+        }
+        for image in sorted(images):
+            print(image)
     elif args.action in {"plan", "check-retry-paths"}:
         source = markdown_blobs(args.source_ref) if args.only_requested else None
         explicit = requested_chapter_paths(source, requested) if args.only_requested else None
@@ -1056,7 +1064,7 @@ def main() -> None:
             if args.extras:
                 parser.error("--extras cannot be combined with --only-requested")
             verify_requested_chapters_in_summary(explicit, args.language, check_build=True)
-            verify_planned_source(args.language, source, explicit)
+            verify_planned_source(args.language, source, explicit, source_ref=args.source_ref)
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()

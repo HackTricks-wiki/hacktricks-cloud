@@ -22,7 +22,8 @@ from urllib.request import Request, urlopen
 from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
     SUMMARY_PATH, chapter_html_path, chapter_validation_problems, checkpoint_for_update, markdown_blobs,
-    normalize_reference_footer, read_blobs, record_translations, rendered_image_path,
+    local_image_references, normalize_reference_footer, read_blobs, record_translations, rendered_image_path,
+    tracked_image_paths,
     reusable_chapter_labels, summary_issue,
 )
 from translation_quality import (
@@ -432,6 +433,7 @@ def get_unused_files(branch, source_ref=MASTER_BRANCH):
 def cp_translation_to_repo_dir_and_check_gh_branch(
     branch, temp_folder, translate_files, source_ref=MASTER_BRANCH, state=None, keep_removed=False,
     *, assumed_baseline=None, navigation_only=False, chapters_only=False, defer_push=False,
+    chapter_assets=(),
 ):
     """
     Get the translated files from the temp folder and copy them to the repo directory in the expected branch.
@@ -445,7 +447,7 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     if chapters_only:
         staged_files = {path.relative_to(temp_folder).as_posix() for path in Path(temp_folder).rglob("*")
                         if path.is_file()}
-        if staged_files != set(translate_files):
+        if staged_files != set(translate_files) | set(chapter_assets):
             raise RuntimeError("Chapter-only translation staged a file outside the retry list")
 
     staged_summary = Path(temp_folder, SUMMARY_PATH)
@@ -835,6 +837,29 @@ def copy_dirs(source_path, dest_path, folder_names):
             os.makedirs(os.path.dirname(destination_folder.rstrip(os.sep)) or dest_path, exist_ok=True)
             shutil.copytree(source_folder, destination_folder)
             print(f"Copied {folder_name} folder from {source_folder} to {destination_folder}")
+
+def stage_missing_chapter_images(source_folder, dest_folder, chapter_paths, branch):
+    """Copy source images needed by requested chapters when the locale lacks them."""
+    available = tracked_image_paths(branch)
+    images = {
+        image
+        for chapter in chapter_paths
+        for image in local_image_references(
+            Path(source_folder, chapter).read_text(encoding="utf-8"), chapter_html_path(chapter)
+        )
+    }
+    copied = set()
+    image_root = Path(source_folder, "src/images").resolve()
+    for image in sorted(images - available):
+        source = Path(source_folder, "src", image)
+        if not source.is_file() or not source.resolve().is_relative_to(image_root):
+            raise RuntimeError(f"Requested chapter image is missing from source: {image}")
+        target = Path(dest_folder, "src", image)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        copied.add("src/" + image)
+    return copied
+
 
 def move_files_to_push(source_path, dest_path, relative_file_paths):
     for file_path in relative_file_paths:
@@ -1821,9 +1846,11 @@ if __name__ == "__main__":
         if not (args.navigation_only or args.chapters_only):
             copy_files(source_folder, dest_folder)
             copy_dirs(source_folder, dest_folder, ["theme/", "src/images/"])
+        chapter_assets = (stage_missing_chapter_images(source_folder, dest_folder, translate_files, branch)
+                          if args.chapters_only else ())
         cp_translation_to_repo_dir_and_check_gh_branch(
             args.branch, dest_folder, translate_files, args.source_ref, state,
             keep_removed=args.keep_removed or args.navigation_only,
             assumed_baseline=assumed_baseline, navigation_only=args.navigation_only, chapters_only=args.chapters_only,
-            defer_push=args.defer_push,
+            defer_push=args.defer_push, chapter_assets=chapter_assets,
         )

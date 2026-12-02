@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -407,7 +408,7 @@ class TranslationBacklogTests(unittest.TestCase):
                         backlog.main()
                     self.assertIn("src/old.md", output.read_text().splitlines())
 
-    def test_chapter_retry_checks_pinned_image_targets_before_writing_a_translation_plan(self):
+    def test_chapter_retry_accepts_pinned_images_absent_from_localized_branch(self):
         image = Path("src/images/site map.png")
         image.parent.mkdir()
         image.write_bytes(b"diagram fixture")
@@ -423,17 +424,13 @@ class TranslationBacklogTests(unittest.TestCase):
         command = ["backlog", "plan", "--language", "af", "--source-ref", "master",
                    "--only-requested", "--extra-env", "RETRY_FILES", "--output", str(output)]
         with patch.dict(os.environ, {"RETRY_FILES": str(page)}), patch.object(sys, "argv", command):
-            with self.assertRaisesRegex(SystemExit, r"src/old\.md: images/site map\.png"):
-                backlog.main()
-            self.assertFalse(output.exists())
-
-            self.git("checkout", "af")
-            image.parent.mkdir(exist_ok=True)
-            image.write_bytes(b"diagram fixture")
-            self.git("add", str(image))
-            self.git("commit", "-m", "Add the map to the localized edition")
             backlog.main()
             self.assertEqual(output.read_text(), "src/old.md\n")
+            listing = io.StringIO()
+            with patch.object(sys, "argv", ["backlog", "list-requested-local-images", "--language", "af",
+                                            "--source-ref", "master", "--extra-env", "RETRY_FILES"]), patch("sys.stdout", listing):
+                backlog.main()
+            self.assertEqual(listing.getvalue(), "images/site map.png\n")
 
     def test_regular_plan_checks_linked_chapter_images_against_pinned_english_assets(self):
         Path("src/old.md").write_text("![Map](images/map.png)\n", encoding="utf-8")
