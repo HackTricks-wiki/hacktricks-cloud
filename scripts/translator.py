@@ -51,8 +51,9 @@ REPLACEMENT_TOKEN  = "<END_OF_TEXT>"
 MDBOOK_DIRECTIVE_RE = re.compile(r"\{\{#[^{}]*\}\}")
 MDBOOK_REF_BLOCK_RE = re.compile(r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}")
 MDBOOK_TAB_OPEN_RE = re.compile(r"\{\{#tab\b([^{}]*)\}\}")
+CITATION_LINK_PATTERN = r"\[\[\d+\]\]\((?:[^()\r\n]|\([^()\r\n]*\))+\)"
 LINKED_CITATION_RE = re.compile(
-    r"<sup>(?:\[\[\d+\]\]\(#references\))+</sup>|\[\[\d+\]\]\(#references\)"
+    rf"<sup>(?:{CITATION_LINK_PATTERN})+</sup>|{CITATION_LINK_PATTERN}"
 )
 REFERENCES_HEADING_RE = re.compile(r"^## References[ \t]*(?=\r?$)", re.MULTILINE)
 REFERENCE_LINE_RE = re.compile(
@@ -61,8 +62,8 @@ REFERENCE_LINE_RE = re.compile(
 PROTECTED_MARKUP_RE = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#[^{}]*\}\}"
-    r"|<sup>(?:\[\[\d+\]\]\(#references\))+</sup>"
-    r"|\[\[\d+\]\]\(#references\)"
+    rf"|<sup>(?:{CITATION_LINK_PATTERN})+</sup>"
+    rf"|{CITATION_LINK_PATTERN}"
     r"|^## References[ \t]*(?=\r?$)"
     rf"|(?P<reference>{REFERENCE_LINE_RE.pattern})",
     re.MULTILINE,
