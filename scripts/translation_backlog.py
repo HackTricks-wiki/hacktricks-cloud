@@ -721,6 +721,9 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
             count = suspected_english_blocks(localized)
             if count:
                 english_review[path] = count
+        if include_partial and not detailed and review_source != localized:
+            if headings := copied_heading_count(review_source, localized, language):
+                heading_review[path] = headings
         if detailed:
             missing_images = local_image_references(localized, chapter_html_path(path)).keys() - image_files
             if missing_images:
@@ -768,6 +771,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
     }
     if detailed or include_partial:
         report["partly_untranslated"] = partial
+        report["untranslated_headings"] = heading_review
     if detailed:
         report.update(
             source_advanced=sorted(path for path, blob in comparable.items() if source[path] != blob),
@@ -779,7 +783,6 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
             cyrillic_prose_locations=cyrillic_locations,
             translation_request_locations=request_locations,
             untranslated_reader_labels=reader_label_review,
-            untranslated_headings=heading_review,
             reader_labels_in_fences=fenced_label_review,
             rendered_fence_details=rendered_fence_details,
             html_code_details=html_code_details,
@@ -792,7 +795,8 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
 
 
 def planned_paths(source, state, findings, extras=()):
-    planned_findings = ("missing", "untranslated", "partly_untranslated", "wrong_language", "navigation_structure")
+    planned_findings = ("missing", "untranslated", "partly_untranslated", "untranslated_headings",
+                        "wrong_language", "navigation_structure")
     repairs = {path for category in planned_findings for path in findings.get(category, ())}
     paths = (
         path for path, blob in source.items()
