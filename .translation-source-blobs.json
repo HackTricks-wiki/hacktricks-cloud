@@ -33,7 +33,7 @@
     "src/pentesting-ci-cd/github-security/abusing-github-actions/gh-actions-context-script-injections.md": "b39dba83c433b512ee6088869e687aba80050d3f",
     "src/pentesting-ci-cd/github-security/abusing-github-actions/gh-actions-npm-supply-chain-abuse.md": "09ac2c5b33cd98b324f7d88a3fdc0d835ef8213d",
     "src/pentesting-ci-cd/github-security/accessible-deleted-data-in-github.md": "7cecd3f796bf373dbbda3ff1dcf63c98b7524bb0",
-    "src/pentesting-ci-cd/github-security/basic-github-information.md": "19e573a133e0da32c6b3aee21e9882d43a1c6913",
+    "src/pentesting-ci-cd/github-security/basic-github-information.md": "2ac6d27dfc04e6e919e887a33e587939ec9fd7a7",
     "src/pentesting-ci-cd/github-security/github-release-asset-substitution.md": "addf68a73b8e0a952ff9b1cf647cade0279b9e76",
     "src/pentesting-ci-cd/gogs-security/README.md": "0413b1e055171f5f66f909de5b32857cbfb3e4db",
     "src/pentesting-ci-cd/jenkins-security/README.md": "3035695c67ec97088da15752e73254b4147bc8b5",
