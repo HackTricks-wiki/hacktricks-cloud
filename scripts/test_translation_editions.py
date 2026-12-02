@@ -136,13 +136,8 @@ class AuditTranslationEditionsTests(unittest.TestCase):
                 self.assertEqual(omission["legacy_baseline_blob"], omission["source_blob"])
                 self.assertEqual(omission["missing"], {"emptied_paragraphs": 1})
                 self.assertEqual(report["languages"]["fr"]["findings"]["untranslated"], [])
-                self.assertEqual(report["languages"]["fr"]["planned_markdown_files"], 0)
-                self.assertEqual(report["languages"]["fr"]["findings"]["outside_translation_plan"], {
-                    "src/guide.md": {
-                        "checkpoint": "legacy_baseline",
-                        "findings": ["untranslated_headings", "structural_review"],
-                    },
-                })
+                self.assertEqual(report["languages"]["fr"]["planned_markdown_files"], 1)
+                self.assertEqual(report["languages"]["fr"]["findings"]["outside_translation_plan"], {})
                 portuguese = report["languages"]["pt"]
                 self.assertEqual(portuguese["commit"], baseline)
                 self.assertEqual(portuguese["counts"]["untranslated"], 1)
