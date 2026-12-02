@@ -36,7 +36,7 @@
     "src/pentesting-ci-cd/github-security/basic-github-information.md": "19e573a133e0da32c6b3aee21e9882d43a1c6913",
     "src/pentesting-ci-cd/github-security/github-release-asset-substitution.md": "addf68a73b8e0a952ff9b1cf647cade0279b9e76",
     "src/pentesting-ci-cd/gogs-security/README.md": "0413b1e055171f5f66f909de5b32857cbfb3e4db",
-    "src/pentesting-ci-cd/jenkins-security/README.md": "890eb0af2c209717a446360bc433daf333638188",
+    "src/pentesting-ci-cd/jenkins-security/README.md": "3035695c67ec97088da15752e73254b4147bc8b5",
     "src/pentesting-ci-cd/jenkins-security/basic-jenkins-information.md": "9e97d7cecd78de250da222f27968727f1f25ab4e",
     "src/pentesting-ci-cd/jenkins-security/jenkins-arbitrary-file-read-to-rce-via-remember-me.md": "dff1f24568ea94091d9a3f8737f657d0a0bf2c2d",
     "src/pentesting-ci-cd/jenkins-security/jenkins-dumping-secrets-from-groovy.md": "12296d9cae036634672c8088a7cd3fcb539bfcc0",
