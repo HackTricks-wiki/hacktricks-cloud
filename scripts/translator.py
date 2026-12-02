@@ -1433,14 +1433,20 @@ def restore_chapter_fences(source, localized, language, *, require_chapter_valid
 
     old_fences = markdown_inventory(source).rendered_fences
     new_fences = markdown_inventory(localized).rendered_fences
-    if [(fence.section, fence.containers) for fence in old_fences] != [
+    rendered_positions_match = [(fence.section, fence.containers) for fence in old_fences] == [
         (fence.section, fence.containers) for fence in new_fences
-    ]:
-        return None
+    ]
 
     original_spans = fenced_code_spans(source)
     localized_spans = fenced_code_spans(localized)
-    if len(original_spans) != len(old_fences) or len(localized_spans) != len(new_fences):
+    if len(original_spans) != len(localized_spans) or len(original_spans) != len(old_fences):
+        return None
+    if rendered_positions_match and len(localized_spans) != len(new_fences):
+        return None
+    # A missing blank line after an HTML tag can hide a syntactically valid
+    # fence from the renderer. Rebuild its source spacing, then require the
+    # complete chapter check before accepting the repaired edition.
+    if not rendered_positions_match and not require_chapter_valid:
         return None
 
     updated = localized

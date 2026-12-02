@@ -2166,6 +2166,24 @@ class TranslationBatchTests(unittest.TestCase):
         )
         self.assertEqual(translator.restore_chapter_fences(source, localized, "fr"), expected)
 
+    def test_fence_repair_restores_fence_hidden_by_html_block(self):
+        source = (
+            "# Guide\n\n<details>\n<summary>Code</summary>\n\n"
+            "```text\nscan --help\n```\n\n</details>\n"
+        )
+        localized = (
+            "# Guía\n\n<details>\n<summary>Código</summary>\n"
+            "```text\nscan --aide\n```\n\n</details>\n"
+        )
+        expected = localized.replace(
+            "</summary>\n```text\nscan --aide",
+            "</summary>\n\n```text\nscan --help",
+        )
+        self.assertEqual(translator.restore_chapter_fences(source, localized, "es"), expected)
+        self.assertIsNone(translator.restore_chapter_fences(
+            source, localized, "es", require_chapter_valid=False,
+        ))
+
     def test_list_indentation_repair_changes_only_leading_spaces(self):
         source = "# Guide\n\n- Books\n  - Fiction\n  - Nonfiction\n- Periodicals\n"
         previous = "# Guide de lecture\n\n- Livres\n- Romans\n- Essais\n- Revues\n"
