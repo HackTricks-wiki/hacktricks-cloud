@@ -663,12 +663,12 @@ def verified_source_blobs(branch, source, existing, historical_blobs):
     }
 
 
-def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpoint_ref=None):
+def audit(branch, source, existing, historical_blobs, *, detailed=False, include_partial=False, checkpoint_ref=None):
     missing = sorted(source.keys() - existing.keys())
     paths = sorted(source.keys() & existing.keys())
     comparable = (
         verified_source_blobs(checkpoint_ref or branch, source, existing, historical_blobs)
-        if detailed else {}
+        if detailed or include_partial else {}
     )
     texts = read_blobs(
         [blob for path in paths for blob in (source[path], existing[path])]
@@ -712,10 +712,11 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
             copied.append(path)
         elif english_segments(original) and wrong_language(localized, language):
             language_mismatches.append(path)
-        elif detailed and (copied_prose(review_source, localized) or copied_sentence(review_source, localized)):
+        elif (detailed or include_partial) and (copied_prose(review_source, localized) or copied_sentence(review_source, localized)):
             partial.append(path)
-            if locations := copied_english_prose_locations(review_source, localized):
-                partial_locations[path] = locations
+            if detailed:
+                if locations := copied_english_prose_locations(review_source, localized):
+                    partial_locations[path] = locations
         elif detailed and language in LANGUAGE_CODES:
             count = suspected_english_blocks(localized)
             if count:
@@ -765,11 +766,12 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
         "missing": missing, "untranslated": copied, "wrong_language": language_mismatches,
         "navigation_structure": navigation,
     }
+    if detailed or include_partial:
+        report["partly_untranslated"] = partial
     if detailed:
         report.update(
             source_advanced=sorted(path for path, blob in comparable.items() if source[path] != blob),
             checkpoint_unverified=sorted(set(paths) - comparable.keys()),
-            partly_untranslated=partial,
             partly_untranslated_locations=partial_locations,
             english_prose_review=english_review,
             spanish_prose_review=spanish_review,
@@ -790,8 +792,8 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, checkpo
 
 
 def planned_paths(source, state, findings, extras=()):
-    planned_findings = ("missing", "untranslated", "wrong_language", "navigation_structure")
-    repairs = {path for category in planned_findings for path in findings[category]}
+    planned_findings = ("missing", "untranslated", "partly_untranslated", "wrong_language", "navigation_structure")
+    repairs = {path for category in planned_findings for path in findings.get(category, ())}
     paths = (
         path for path, blob in source.items()
         if state.get(path) != blob or path in repairs or path in extras
@@ -828,7 +830,7 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
     state = load_state(branch, existing.keys(), initial_ref)
     if not source:
         return []
-    findings = audit(branch, source, existing, english_history(source_ref))
+    findings = audit(branch, source, existing, english_history(source_ref), include_partial=True)
     return planned_paths(source, state, findings, extras | requested)
 
 
