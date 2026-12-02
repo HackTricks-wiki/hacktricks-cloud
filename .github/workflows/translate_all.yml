@@ -17,6 +17,7 @@ on:
       - 'scripts/audit_translation_editions.py'
       - 'scripts/translation_matrix.py'
       - 'scripts/translation_quality.py'
+      - 'scripts/check_translation_source.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'scripts/translator.py'
       - 'scripts/seo_postprocess.py'
@@ -31,6 +32,7 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - 'src/**'
       - '.github/workflows/translate_all.yml'
       - 'scripts/translation*.py'
       - 'scripts/compare_and_fix_refs.py'
@@ -39,6 +41,7 @@ on:
       - 'scripts/render_localized_error.py'
       - '.github/workflows/build_master.yml'
       - 'scripts/translator.py'
+      - 'scripts/check_translation_source.py'
       - 'scripts/test_translat*.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'theme/index.hbs'
@@ -160,6 +163,7 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
           python -m unittest discover -s scripts -p 'test_translat*.py'
+          python scripts/check_translation_source.py
           python scripts/translation_matrix.py --check-menu theme/index.hbs
           node --test scripts/test_navigation_l10n.js scripts/test_search.js
           python scripts/check_summary.py
