@@ -35,6 +35,12 @@ class TranslationBatchTests(unittest.TestCase):
         ):
             translator.save_failed_translation_candidate("src/guide.md", "Rejected **markup**\n", "ko")
             self.assertEqual((Path(directory) / "ko/src/guide.md").read_text(), "Rejected **markup**\n")
+            translator.save_failed_translation_candidate(
+                "src/guide.md", "Copied English label\n", "ko", fragment="chunk-1234",
+            )
+            self.assertEqual(
+                (Path(directory) / "ko/src/guide.chunk-1234.md").read_text(), "Copied English label\n",
+            )
             translator.save_failed_translation_candidate("../outside.md", "ignored", "ko")
             self.assertFalse((Path(directory) / "outside.md").exists())
 

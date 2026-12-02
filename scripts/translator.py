@@ -961,6 +961,10 @@ def translate_page_chunks(
                     break
                 print(f"Retrying untranslated or wrong-language text in {file_path} ({attempt + 1}/3)")
             else:
+                digest = hashlib.sha256(chunk.encode("utf-8")).hexdigest()[:12]
+                save_failed_translation_candidate(
+                    file_path, prose, branch or language, fragment=f"chunk-{digest}",
+                )
                 raise ChunkLanguageError(f"Page {file_path} returned untranslated or wrong-language text")
             localized = leading + prose.strip() + trailing
             translated_content += localized
@@ -1298,7 +1302,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
 
 
-def save_failed_translation_candidate(file_path, content, language):
+def save_failed_translation_candidate(file_path, content, language, *, fragment=None):
     """Keep the last rejected public chapter for debugging CI translation failures."""
     directory = os.environ.get("TRANSLATION_DIAGNOSTIC_DIR")
     path = Path(file_path)
@@ -1306,6 +1310,8 @@ def save_failed_translation_candidate(file_path, content, language):
         return
     try:
         target = Path(directory, language, path)
+        if fragment:
+            target = target.with_name(f"{target.stem}.{fragment}{target.suffix}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
     except OSError as error:
