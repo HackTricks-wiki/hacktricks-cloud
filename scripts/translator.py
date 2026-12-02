@@ -1341,6 +1341,20 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                     del completed_chunks[chunk]
             print(f"Retrying {file_path} with translation model {model} after chunk language validation failed")
             continue
+        except RuntimeError as exc:
+            if ("changed protected markup after retries" not in str(exc)
+                    and "Could not preserve protected markup" not in str(exc)) or attempt == 2:
+                raise
+            # A long chunk can make the model duplicate citations or whole
+            # sections even when their source markup is masked. Retry the
+            # original chapter in smaller Markdown blocks before rejecting it.
+            limit = 700 if attempt == 0 else 350
+            smaller = split_text(content, model, max_tokens=limit)
+            if smaller == content_chunks:
+                raise
+            content_chunks = smaller
+            print(f"Retrying {file_path} in {limit}-token Markdown chunks after protected markup changed")
+            continue
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if CHANGED_LINK_TARGETS in problems:
             restored = restore_image_filename_suffixes(content, translated_content, file_path)
