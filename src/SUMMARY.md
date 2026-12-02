@@ -1583,6 +1583,7 @@
     - [Az - SSO sin interrupciones](pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-seamless-sso.md)    
   - [Az - Postexplotación](pentesting-cloud/azure-security/az-post-exploitation/README.md)
     - [Az - Divulgación de secretos de configuración de servicios](pentesting-cloud/azure-security/az-post-exploitation/az-service-configuration-disclosure.md)
+    - [Az - Notificaciones de cambio de Microsoft Graph](pentesting-cloud/azure-security/az-post-exploitation/az-graph-change-notifications-post-exploitation.md)
     - [Az - App Configuration: Postexplotación](pentesting-cloud/azure-security/az-post-exploitation/az-app-configuration-post-exploitation.md)
     - [Az - Batch: Postexplotación](pentesting-cloud/azure-security/az-post-exploitation/az-batch-post-exploitation.md)
     - [Az - Synapse: Postexplotación](pentesting-cloud/azure-security/az-post-exploitation/az-synapse-post-exploitation.md)
