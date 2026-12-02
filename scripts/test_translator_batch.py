@@ -29,6 +29,15 @@ class FailingClient:
 
 
 class TranslationBatchTests(unittest.TestCase):
+    def test_rejected_candidate_is_saved_for_ci_diagnosis(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"TRANSLATION_DIAGNOSTIC_DIR": directory}
+        ):
+            translator.save_failed_translation_candidate("src/guide.md", "Rejected **markup**\n", "ko")
+            self.assertEqual((Path(directory) / "ko/src/guide.md").read_text(), "Rejected **markup**\n")
+            translator.save_failed_translation_candidate("../outside.md", "ignored", "ko")
+            self.assertFalse((Path(directory) / "outside.md").exists())
+
     def test_publish_preserves_unrelated_updates_and_aborts_on_conflicts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
