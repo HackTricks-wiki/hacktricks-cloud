@@ -12,6 +12,7 @@ import os
 import posixpath
 import re
 import subprocess
+import sys
 from collections import Counter
 from errno import ENAMETOOLONG
 from html import unescape
@@ -606,27 +607,54 @@ def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
                 if before is not None:
                     missing = rendered_chapter_bookmarks(before) - rendered_chapter_bookmarks(after)
                     if missing:
-                        raise SystemExit(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+                        raise RejectedPublishedChapter(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
                 existing = broken_chapter_fragments(before) if before is not None else Counter()
                 introduced = broken_chapter_fragments(after) - existing
                 old_images = rendered_chapter_image_keys(before, page, language) if before is not None else set()
                 new_images = rendered_chapter_image_keys(after, page, language) - old_images
             except ValueError as exc:
-                raise SystemExit(f"{key}: {exc}") from exc
+                raise RejectedPublishedChapter(f"{key}: {exc}") from exc
             if introduced:
                 names = ", ".join(repr(fragment) for fragment in sorted(introduced))
-                raise SystemExit(f"{key}: new broken links to same-page bookmarks: {names}")
+                raise RejectedPublishedChapter(f"{key}: new broken links to same-page bookmarks: {names}")
             for image in sorted(new_images - checked_images):
                 metadata = subprocess.run([
                     "aws", "s3api", "head-object", "--bucket", bucket, "--key", image,
                     "--query", "ContentLength", "--output", "text",
                 ], capture_output=True, text=True)
                 if metadata.returncode:
-                    raise SystemExit(f"{key}: could not verify published image {image!r}: {metadata.stderr.strip()}")
+                    raise RejectedPublishedChapter(f"{key}: could not verify published image {image!r}: {metadata.stderr.strip()}")
                 size = metadata.stdout.strip()
                 if not size.isdecimal() or int(size) == 0:
-                    raise SystemExit(f"{key}: published image {image!r} has no content")
+                    raise RejectedPublishedChapter(f"{key}: published image {image!r} has no content")
                 checked_images.add(image)
+
+
+class RejectedPublishedChapter(SystemExit):
+    """A specific rendered chapter is unsafe to replace in the published book."""
+
+
+def publishable_chapter_paths(book_dir, chapters, pages, bucket, language, rejected_file=None):
+    """Keep valid retry pages publishable when another page fails its guard."""
+    if rejected_file is None:
+        check_published_chapter_bookmarks(book_dir, pages, bucket, language)
+        return pages
+    source_by_page = {chapter_html_path(chapter): chapter for chapter in chapters}
+    accepted = []
+    rejected = []
+    for page in pages:
+        try:
+            check_published_chapter_bookmarks(book_dir, [page], bucket, language)
+        except RejectedPublishedChapter as exc:
+            print(exc, file=sys.stderr)
+            rejected.append(source_by_page[page])
+        else:
+            accepted.append(page)
+    if rejected:
+        with rejected_file.open("a", encoding="utf-8") as report:
+            for chapter in rejected:
+                report.write(chapter + "\n")
+    return accepted
 
 
 def read_blobs(blob_ids):
@@ -952,6 +980,8 @@ def main() -> None:
                         help="Use English Markdown changed by this push for automatic translation or render checks")
     parser.add_argument("--book-dir", type=Path, default=Path("book"))
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
+    parser.add_argument("--rejected-file", type=Path,
+                        help="Append unsafe chapter paths while listing publishable rendered chapters")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
@@ -1037,7 +1067,11 @@ def main() -> None:
         chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
         pages = rendered_chapter_paths(chapters, args.book_dir, args.language)
         if args.published_bucket:
-            check_published_chapter_bookmarks(args.book_dir, pages, args.published_bucket, args.language)
+            pages = publishable_chapter_paths(
+                args.book_dir, chapters, pages, args.published_bucket, args.language, args.rejected_file,
+            )
+        elif args.rejected_file:
+            parser.error("--rejected-file requires --published-bucket")
         for page in pages:
             print(page.as_posix())
     elif args.action == "list-requested-local-images":

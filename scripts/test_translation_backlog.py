@@ -1296,6 +1296,27 @@ class TranslationBacklogTests(unittest.TestCase):
             )
             backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
 
+    def test_scoped_publish_keeps_valid_pages_when_one_loses_a_bookmark(self):
+        invalid = Path("invalid.html")
+        valid = Path("valid.html")
+        (self.root / invalid).write_text('<main><h2 id="neu">Neu</h2></main>')
+        (self.root / valid).write_text('<main><h2 id="valid">Valid</h2></main>')
+        report = self.root / "rejected.txt"
+
+        def get_object(args, **_kwargs):
+            name = Path(args[-1])
+            bookmark = "old" if args[6] == "de/invalid.html" else "valid"
+            name.write_text(f'<main><h2 id="{bookmark}">Before</h2></main>')
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        with patch.object(backlog.subprocess, "run", side_effect=get_object):
+            accepted = backlog.publishable_chapter_paths(
+                self.root, ["src/invalid.md", "src/valid.md"], [invalid, valid],
+                "fixture", "de", report,
+            )
+        self.assertEqual(accepted, [valid])
+        self.assertEqual(report.read_text(), "src/invalid.md\n")
+
     def test_scoped_publish_rejects_new_broken_same_page_links(self):
         page = Path("guide.html")
         before = ('<header id="outside-main"></header><nav><a href="#missing-theme-target">Menu</a></nav>'
