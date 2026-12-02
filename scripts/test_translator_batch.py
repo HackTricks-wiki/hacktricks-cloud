@@ -1752,6 +1752,22 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertIn("| Sim |\n| `GetTrail` |", repaired)
         self.assertEqual(translator.restore_collapsed_table_rows(source, source), source)
 
+    def test_page_restores_multiple_joined_rows_in_one_table(self):
+        source = (
+            "| Event | Type | Logged? |\n| --- | --- | --- |\n"
+            "| ``A`` | Management | Yes |\n| ``B`` | Read | No |\n"
+            "| ``C`` | Read | Yes |\n| ``D`` | Read | No |\n"
+        )
+        collapsed = (
+            "| 事件 | 类型 | 记录？ |\n"
+            "| --- | --- | --- | ``A`` | 管理 | 是 |\n| ``B`` | 读取 | 否 |\n"
+            "| ``C`` | 读取 | 是 | ``D`` | 读取 | 否 |\n"
+        )
+        repaired, problems = translator.check_page_structure(source, collapsed, "zh")
+        self.assertEqual(problems, [])
+        self.assertEqual(repaired.count("\n| ``"), 4)
+        self.assertEqual(translator.restore_collapsed_table_rows(source, repaired), repaired)
+
     def test_page_repairs_spaces_inside_plain_bold_markers(self):
         source = "Open the **main guide** and keep the label `** draft **` unchanged.\n"
         draft = "Ouvrez le ** guide principal ** et conservez le libellé `** draft **`.\n"
