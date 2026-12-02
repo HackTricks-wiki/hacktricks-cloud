@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_translation_source import malformed_sources, visible_bold_sources
+from check_translation_source import malformed_sources, missing_local_images, visible_bold_sources
 
 
 class TranslationSourceTests(unittest.TestCase):
@@ -18,6 +18,23 @@ class TranslationSourceTests(unittest.TestCase):
             guide = root / "guide.md"
             guide.write_text("Open [**guide**](guide.md)** :**.\n\n```text\n** code **\n```\n")
             self.assertEqual(visible_bold_sources(root), [(guide, 2)])
+
+    def test_missing_local_image_is_reported_without_flagging_existing_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "src")
+            images = root / "images"
+            images.mkdir(parents=True)
+            (images / "image (107).png").write_bytes(b"image")
+            chapter = root / "guide.md"
+            chapter.write_text(
+                "![existing](<images/image (107).png>)\n"
+                "![missing](images/old-diagram.png)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                missing_local_images(root),
+                [(chapter, "images/old-diagram.png")],
+            )
 
 
 if __name__ == "__main__":
