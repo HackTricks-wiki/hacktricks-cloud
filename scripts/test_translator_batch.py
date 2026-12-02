@@ -2151,6 +2151,33 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(pending, [])
             self.assertEqual(Path(dest, path).read_text(encoding="utf-8"), expected)
 
+    def test_staging_restores_code_fence_and_audit_headers_together(self):
+        path = "src/audit.md"
+        source = (
+            "# Audit activity\n\nReview the event.\n\n"
+            "```bash\naws event \\\n  --type TEST\n```\n\n"
+            "| CloudTrail event | Event type |\n| --- | --- |\n"
+            "| `PutAlternateContact` | Management |\n"
+        )
+        previous = (
+            "# ऑडिट गतिविधि\n\nघटना देखें।\n\n"
+            "```bash\naws event \\\n--type TEST\n```\n\n"
+            "| CloudTrail event | Event type |\n| --- | --- |\n"
+            "| `PutAlternateContact` | प्रबंधन |\n"
+        )
+        with tempfile.TemporaryDirectory() as dest:
+            with patch.object(translator, "markdown_blobs", return_value={path: "localized"}), patch.object(
+                translator, "read_blobs", return_value={"localized": previous},
+            ), patch.object(Path, "read_bytes", return_value=source.encode("utf-8")):
+                pending = translator.stage_markup_repairs(
+                    [path], dest, {path: "source"}, {path: "source"}, None, "hi"
+                )
+            self.assertEqual(pending, [])
+            repaired = Path(dest, path).read_text(encoding="utf-8")
+            self.assertIn("  --type TEST", repaired)
+            self.assertIn("| CloudTrail इवेंट | इवेंट का प्रकार |", repaired)
+            self.assertEqual(translator.chapter_validation_problems(source, repaired, "hi"), [])
+
     def test_staging_markup_repairs_requires_a_current_source_checkpoint(self):
         current, advanced = "src/current.md", "src/advanced.md"
         previous = {current: "localized-current", advanced: "localized-advanced"}
