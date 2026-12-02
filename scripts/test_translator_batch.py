@@ -2061,6 +2061,21 @@ class TranslationBatchTests(unittest.TestCase):
         moved = localized.replace("\n```text", "\n## Table des matières\n\n```text")
         self.assertIsNone(translator.restore_chapter_fences(original + "\n## Index\n", moved, "fr"))
 
+    def test_fence_repair_restores_blank_lines_around_mdbook_tabs(self):
+        source = (
+            "# Example\n\n{{#tabs}}\n{{#tab name=\"example.c\"}}\n\n"
+            "```c\nreturn 1;\n```\n\n{{#endtab}}\n{{#endtabs}}\n"
+        )
+        localized = (
+            "# Exemple\n\n{{#tabs}}\n{{#tab name=\"example.c\"}}\n"
+            "```c\nretourner 1;\n```\n{{#endtab}}\n{{#endtabs}}\n"
+        )
+        expected = localized.replace(
+            "}}\n```c\nretourner 1;\n```\n{{#endtab}}",
+            "}}\n\n```c\nreturn 1;\n```\n\n{{#endtab}}",
+        )
+        self.assertEqual(translator.restore_chapter_fences(source, localized, "fr"), expected)
+
     def test_list_indentation_repair_changes_only_leading_spaces(self):
         source = "# Guide\n\n- Books\n  - Fiction\n  - Nonfiction\n- Periodicals\n"
         previous = "# Guide de lecture\n\n- Livres\n- Romans\n- Essais\n- Revues\n"
