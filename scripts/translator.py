@@ -1286,6 +1286,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             protect_inline = True
             print(f"Retrying {file_path} with protected inline markup: {', '.join(problems)}")
         else:
+            save_failed_translation_candidate(file_path, translated_content, branch or language)
             raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
     # make sure directory exists
     os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
@@ -1295,6 +1296,20 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         f.write(translated_content)
     
     print(f"Page {file_path} translated in {file_dest_path} in {time.time() - start_time:.2f} seconds")
+
+
+def save_failed_translation_candidate(file_path, content, language):
+    """Keep the last rejected public chapter for debugging CI translation failures."""
+    directory = os.environ.get("TRANSLATION_DIAGNOSTIC_DIR")
+    path = Path(file_path)
+    if not directory or not path.parts or path.parts[0] != "src" or ".." in path.parts:
+        return
+    try:
+        target = Path(directory, language, path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    except OSError as error:
+        print(f"Could not save translation diagnostic for {file_path}: {error}")
 
 
 def restore_chapter_fences(source, localized, language):
