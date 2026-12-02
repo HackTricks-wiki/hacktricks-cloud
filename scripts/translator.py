@@ -31,8 +31,8 @@ from translation_quality import (
     copied_heading_count, copied_prose, copied_reader_labels, copied_sentence, english_segments,
     fenced_code_blocks, fenced_code_spans, inline_code_mismatches, inline_formatting_mismatches, localize_audit_table_headers,
     markdown_inventory, markdown_problems,
-    parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors,
-    repair_cjk_bold_boundaries, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
+    parsed_markdown, preserve_legacy_heading_anchors, preserve_source_heading_anchors, safe_heading_extension,
+    repair_cjk_bold_boundaries, repair_cjk_emphasis_spacing, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
     summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
@@ -475,9 +475,16 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
             if path not in state and baseline_blobs.get(path) == source_blobs[path]
         }
         legacy_sources = read_blobs(legacy.values()) if legacy else {}
+        stale = {
+            path: source_blobs[path] for path in translate_files
+            if path not in legacy and state.get(path) != source_blobs[path]
+        }
+        stale_sources = read_blobs(stale.values()) if stale else {}
         for path in translate_files:
             previous = Path(path)
-            if not previous.is_file() or (path not in legacy and state.get(path) != source_blobs[path]):
+            if not previous.is_file() or (path in stale and not safe_heading_extension(
+                    stale_sources[stale[path]], previous.read_bytes().decode("utf-8"),
+                    Path(temp_folder, path).read_bytes().decode("utf-8"))):
                 continue
             previous_text = previous.read_bytes().decode("utf-8")
             staged = Path(temp_folder, path)
@@ -919,6 +926,39 @@ def protected_code_blocks(text):
     return [text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)]
 
 
+def restore_collapsed_table_rows(source, localized):
+    """Split a table separator and data rows that a model joined on one line."""
+    lines = localized.splitlines(keepends=True)
+    changed = False
+    for index in range(1, len(lines)):
+        header = lines[index - 1].rstrip("\r\n")
+        line = lines[index].rstrip("\r\n")
+        if not (header.startswith("|") and header.rstrip().endswith("|")
+                and line.startswith("|") and line.rstrip().endswith("|")):
+            continue
+        columns = header.count("|") - 1
+        pipes = [position for position, char in enumerate(line) if char == "|"]
+        if columns < 2 or len(pipes) <= columns + 1 or (len(pipes) - 1) % columns:
+            continue
+        separator = line[pipes[0] + 1:pipes[columns]]
+        if not all(re.fullmatch(r"\s*:?-{3,}:?\s*", cell) for cell in separator.split("|")):
+            continue
+        rows = ["| " + line[pipes[start] + 1:pipes[start + columns] + 1].strip()
+                for start in range(0, len(pipes) - 1, columns)]
+        ending = lines[index][len(line):]
+        lines[index] = (ending or "\n").join(rows) + ending
+        changed = True
+    if not changed:
+        return localized
+    repaired = "".join(lines)
+    original, before, after = map(markdown_inventory, (source, localized, repaired))
+    missing_rows = (original.blocks - before.blocks)["tr_open"]
+    if (missing_rows <= 0 or (original.blocks - after.blocks)["tr_open"] >= missing_rows
+            or before.literals != after.literals or before.targets != after.targets):
+        return localized
+    return repaired
+
+
 class ChunkLanguageError(RuntimeError):
     """A model returned copied or wrong-language prose for a chapter chunk."""
 
@@ -1058,6 +1098,7 @@ def restore_image_filename_suffixes(source, localized, file_path, *, allow_sourc
 def check_page_structure(content, translated_content, branch):
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
+    translated_content = restore_collapsed_table_rows(content, translated_content)
     if not protected_markup_is_intact(content, translated_content):
         return translated_content, ["changed protected markup"]
     protected_code = protected_code_blocks(content)
@@ -1465,6 +1506,11 @@ def restore_link_and_emphasis(source, localized, language, problems, *, allow_so
     updated = repair_emphasis_boundaries(source, localized, language, problems)
     if updated != localized:
         problems = markdown_problems(source, updated, allow_source_aliases=allow_source_aliases)
+    if problems and language in {"ja", "ko", "zh"}:
+        spaced = repair_cjk_emphasis_spacing(updated)
+        if spaced != updated:
+            updated = spaced
+            problems = markdown_problems(source, updated, allow_source_aliases=allow_source_aliases)
     if problems == [CHANGED_LINK_TARGETS]:
         return restore_link_target_separators(source, updated, allow_source_aliases=allow_source_aliases)
     return updated if not problems else None
