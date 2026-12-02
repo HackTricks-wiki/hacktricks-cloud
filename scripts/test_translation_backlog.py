@@ -712,10 +712,12 @@ class TranslationBacklogTests(unittest.TestCase):
         old_fence = "```text\nOu opdrag\n```\n"
         legacy = "# Lesersgids\n\n## Leeskamer\n\n" + old_fence
         moved_fence = "# Lesersgids\n\n" + old_fence + "\n## Leeskamer\n"
+        moved_shared_fence = "# Lesersgids\n\n```text\nOriginal command\n```\n\n## Leeskamer\n"
         cases = (
             ("same_source", current_source, legacy, {}, True),
             ("changed_source", self.baseline, legacy, {}, False),
             ("moved_fence", current_source, moved_fence, {}, False),
+            ("moved_shared_fence", current_source, moved_shared_fence, {}, True),
             ("different_recorded_source", current_source, legacy,
              {str(page): self.git("rev-parse", f"{self.baseline}:{page}")}, False),
         )

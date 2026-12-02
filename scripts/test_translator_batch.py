@@ -2033,6 +2033,16 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertNotIn('id="last-section"', restored.split("### Added detail")[0])
         self.assertEqual(preserve_source_heading_anchors(previous, localized), localized)
 
+    def test_existing_bookmark_follows_heading_with_html_code(self):
+        previous = (
+            '## <span class="translation-source-anchor" id="backdoor-bashrc"></span>'
+            'Backdoor <code>.bashrc</code>\n'
+        )
+        localized = "## Κερκόπορτα <code>.bashrc</code>\n"
+        restored = preserve_source_heading_anchors(previous, localized, carry_aliases=True)
+        self.assertIn('id="backdoor-bashrc"', restored)
+        self.assertEqual(preserve_source_heading_anchors(previous, restored, carry_aliases=True), restored)
+
     def test_chapter_retry_carries_prior_bookmarks_when_source_advanced(self):
         path = "src/guide.md"
         code = "\n```sh\necho first\n```\n\n```sh\necho second\n```\n"

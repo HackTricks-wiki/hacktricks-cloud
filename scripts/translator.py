@@ -490,7 +490,15 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
             staged = Path(temp_folder, path)
             localized = staged.read_bytes().decode("utf-8")
             if path in legacy:
-                restored = preserve_legacy_heading_anchors(legacy_sources[legacy[path]], previous_text, localized)
+                original_text = legacy_sources[legacy[path]]
+                restored = preserve_legacy_heading_anchors(original_text, previous_text, localized)
+                if restored == localized:
+                    source_code = Counter(fence.payload for fence in markdown_inventory(
+                        original_text).rendered_fences)
+                    previous_code = Counter(fence.payload for fence in markdown_inventory(
+                        previous_text).rendered_fences)
+                    if source_code & previous_code:
+                        restored = preserve_source_heading_anchors(previous_text, localized, carry_aliases=True)
             else:
                 if path in unverified:
                     source_code = Counter(fence.payload for fence in markdown_inventory(
