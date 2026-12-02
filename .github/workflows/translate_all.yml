@@ -653,8 +653,18 @@ jobs:
             exit 1
           fi
 
-          # Clone the searchindex repo
-          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git" /tmp/searchindex-repo
+          # A transient network EOF must not discard a validated translation batch.
+          for attempt in 1 2 3; do
+            rm -rf /tmp/searchindex-repo
+            if git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git" /tmp/searchindex-repo; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Search index clone failed after three attempts" >&2
+              exit 1
+            fi
+            sleep "$attempt"
+          done
           
           # Compress the searchindex file
           python3 /tmp/build_compact_search_index.py "$ASSET" "$COMPACT_ASSET"
