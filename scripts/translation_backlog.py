@@ -806,12 +806,25 @@ def changed_markdown(push_range):
 
 def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
             requested=frozenset(), push_range=None) -> list[str]:
-    source = markdown_blobs(source_ref)
-    validate_retry_paths(source, requested)
+    all_source = markdown_blobs(source_ref)
+    validate_retry_paths(all_source, requested)
+    source = all_source
     if push_range is not None:
         changed = changed_markdown(push_range)
         source = {path: blob for path, blob in source.items() if path in changed}
     existing = markdown_blobs(branch)
+    if push_range is not None:
+        # A narrow push still needs to leave a buildable sidebar. Catch up linked
+        # chapters missing from older runs, and refresh a sidebar that links to a
+        # chapter no longer present in the English source.
+        summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+        linked = set(sidebar_chapters(summary))
+        if linked - all_source.keys():
+            source[SUMMARY_PATH] = all_source[SUMMARY_PATH]
+        if SUMMARY_PATH in source:
+            linked = set(sidebar_chapters(git("show", f"{source_ref}:{SUMMARY_PATH}").decode("utf-8")))
+        for path in (linked & all_source.keys()) - existing.keys():
+            source[path] = all_source[path]
     state = load_state(branch, existing.keys(), initial_ref)
     if not source:
         return []

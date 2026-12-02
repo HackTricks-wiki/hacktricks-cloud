@@ -212,7 +212,7 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn("src/new.md", backlog.pending("af", "master", set()))
         self.assertIn("src/later.md", backlog.pending("af", "master", set()))
 
-    def test_push_plan_rejects_missing_sidebar_chapters_outside_the_push(self):
+    def test_push_plan_repairs_missing_sidebar_chapters_outside_the_push(self):
         self.git("checkout", "af")
         self.git("rm", "src/old.md")
         self.git("commit", "-m", "Remove a linked chapter from the localized edition")
@@ -224,9 +224,8 @@ class TranslationBacklogTests(unittest.TestCase):
         output = self.root / "pending.txt"
         command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
         with patch.object(sys, "argv", [*command, before, after]):
-            with self.assertRaisesRegex(SystemExit, r"after this translation plan:\nsrc/old\.md"):
-                backlog.main()
-        self.assertFalse(output.exists())
+            backlog.main()
+        self.assertIn("src/old.md", output.read_text().splitlines())
 
         with patch.object(sys, "argv", [*command, self.baseline, after]):
             backlog.main()
@@ -241,9 +240,9 @@ class TranslationBacklogTests(unittest.TestCase):
         output = self.root / "pending.txt"
         command = ["backlog", "plan", "--language", "af", "--output", str(output), "--push-range"]
         with patch.object(sys, "argv", [*command, before, after]):
-            with self.assertRaisesRegex(SystemExit, r"after this translation plan:\nsrc/new\.md"):
-                backlog.main()
-        self.assertFalse(output.exists())
+            backlog.main()
+        self.assertIn("src/new.md", output.read_text().splitlines())
+        self.assertIn(backlog.SUMMARY_PATH, output.read_text().splitlines())
 
         with patch.object(sys, "argv", [*command, self.baseline, after]):
             backlog.main()
