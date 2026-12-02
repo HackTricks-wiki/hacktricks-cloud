@@ -1420,7 +1420,14 @@ def restore_chapter_fences(source, localized, language, *, require_chapter_valid
 
     updated = localized
     for (a, b), (start, end) in reversed(list(zip(original_spans, localized_spans))):
-        updated = updated[:start] + source[a:b] + updated[end:]
+        # mdBook tab directives need a blank line around their fenced content.
+        # Markdown inventories can match even when a model removes those gaps.
+        before = min(2, len(source[:a]) - len(source[:a].rstrip("\n")))
+        after = min(2, len(source[b:]) - len(source[b:].lstrip("\n")))
+        current_before = len(localized[:start]) - len(localized[:start].rstrip("\n"))
+        current_after = len(localized[end:]) - len(localized[end:].lstrip("\n"))
+        updated = (updated[:start] + "\n" * max(0, before - current_before)
+                   + source[a:b] + "\n" * max(0, after - current_after) + updated[end:])
     return updated if not require_chapter_valid or not chapter_validation_problems(source, updated, language) else None
 
 
