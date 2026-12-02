@@ -1376,7 +1376,7 @@ def save_failed_translation_candidate(file_path, content, language, *, fragment=
         print(f"Could not save translation diagnostic for {file_path}: {error}")
 
 
-def restore_chapter_fences(source, localized, language):
+def restore_chapter_fences(source, localized, language, *, require_chapter_valid=True):
     """Copy exact source fences into a localized chapter with an unchanged source checkpoint."""
     if markdown_problems(source, localized, allow_source_aliases=True) != [CHANGED_RENDERED_FENCES]:
         return None
@@ -1396,7 +1396,7 @@ def restore_chapter_fences(source, localized, language):
     updated = localized
     for (a, b), (start, end) in reversed(list(zip(original_spans, localized_spans))):
         updated = updated[:start] + source[a:b] + updated[end:]
-    return updated if not chapter_validation_problems(source, updated, language) else None
+    return updated if not require_chapter_valid or not chapter_validation_problems(source, updated, language) else None
 
 
 MARKDOWN_LIST_MARKER = re.compile(r"^( *)([-+*]|[0-9]{1,9}[.)]) +")
@@ -1556,6 +1556,10 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
             labeled = localize_audit_table_headers(original, previous, branch)
             if labeled != previous and not chapter_validation_problems(original, labeled, branch):
                 updated, repair = labeled, "translated audit table headers"
+            elif labeled != previous:
+                combined = restore_chapter_fences(original, labeled, branch, require_chapter_valid=False)
+                if combined is not None and not chapter_validation_problems(original, combined, branch):
+                    updated, repair = combined, "source code fences and audit table headers"
         if updated is None:
             updated = restore_chapter_list_indentation(original, previous, branch)
             repair = "source list indentation"
