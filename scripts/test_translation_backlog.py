@@ -1271,6 +1271,11 @@ class TranslationBacklogTests(unittest.TestCase):
         (self.root / "print.html").write_text(markup)
         backlog.check_rendered_anchor_collisions(self.root)
 
+    def test_restoring_existing_source_bookmark_is_idempotent(self):
+        source = "## References\n"
+        localized = '## <span class="translation-source-anchor" id="references"></span>참고 자료\n'
+        self.assertEqual(backlog.preserve_source_heading_anchors(source, localized), localized)
+
     def test_scoped_publish_requires_existing_chapter_bookmarks(self):
         page = Path("guide.html")
         (self.root / page).write_text('<main><h2 id="beispiel">Beispiel</h2></main>')

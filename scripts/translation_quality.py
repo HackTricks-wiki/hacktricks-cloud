@@ -2329,6 +2329,9 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, t
         return localized
 
     used = {heading.anchor for heading in target_headings}
+    # Markdown inventory tracks link destinations, but generated heading spans
+    # are HTML targets. Include them so a second restore does not duplicate IDs.
+    used.update(HEADING_ALIAS.findall(localized))
     raw_targets = markdown_inventory(localized).targets
     used.update(target[-1] for target in raw_targets
                 if len(target) == 3 and target[1] in {"id", "name", "translation alias"})
