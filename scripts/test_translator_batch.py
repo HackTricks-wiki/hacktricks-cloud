@@ -1737,6 +1737,21 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertIn("**AP[2:1]** 과", repaired)
 
+    def test_page_restores_collapsed_table_separator_and_rows(self):
+        source = (
+            "| Event | Type | Logged? |\n| --- | --- | --- |\n"
+            "| `UpdateTrail` | Management | Yes |\n| `GetTrail` | Read | No |\n"
+        )
+        collapsed = (
+            "| Evento | Tipo | Registrado? |\n"
+            "| --- | --- | --- | `UpdateTrail` | Gerenciamento | Sim | `GetTrail` | Leitura | Não |\n"
+        )
+        repaired, problems = translator.check_page_structure(source, collapsed, "pt")
+        self.assertEqual(problems, [])
+        self.assertIn("| --- | --- | --- |\n| `UpdateTrail` |", repaired)
+        self.assertIn("| Sim |\n| `GetTrail` |", repaired)
+        self.assertEqual(translator.restore_collapsed_table_rows(source, source), source)
+
     def test_page_repairs_spaces_inside_plain_bold_markers(self):
         source = "Open the **main guide** and keep the label `** draft **` unchanged.\n"
         draft = "Ouvrez le ** guide principal ** et conservez le libellé `** draft **`.\n"
