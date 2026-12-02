@@ -2212,8 +2212,8 @@ def rendered_chapter_bookmarks(markup):
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
 SETEXT_HEADING_INDENT = re.compile(r"^ {0,3}")
 HEADING_ALIAS = re.compile(rf'<span class="{SOURCE_ANCHOR_CLASS}" id="([^"]+)"></span>')
-HEADING_LINK_TAGS = re.compile(
-    r"""(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)*""",
+HEADING_SAFE_TAGS = re.compile(
+    r"""(?:(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)|(?:<code></code>))*""",
     re.I,
 )
 HEADING_CITATION_SUFFIX = re.compile(r"(?:[ \t]*<sup>(?:\[\[\d+\]\]\(#references\))+</sup>)+[ \t]*\Z")
@@ -2272,7 +2272,7 @@ def chapter_headings(text):
             suffix += 1
         generated.add(anchor)
         supported = (
-            bool(base) and not attributes and HEADING_LINK_TAGS.fullmatch(HEADING_ALIAS.sub("", markup)) is not None
+            bool(base) and not attributes and HEADING_SAFE_TAGS.fullmatch(HEADING_ALIAS.sub("", markup)) is not None
             and not any(child.type == "image" for child in children)
         )
         prefix = None
