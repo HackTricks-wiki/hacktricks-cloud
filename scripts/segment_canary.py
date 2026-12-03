@@ -46,6 +46,9 @@ def main() -> None:
         translated, stats = translate_page(
             source, arguments.language, model, client, usage=capture_usage,
         )
+        candidate_path = Path(arguments.output).parent / "translated" / arguments.language / path
+        candidate_path.parent.mkdir(parents=True, exist_ok=True)
+        candidate_path.write_text(translated, encoding="utf-8")
         _checked, problems = check_page_structure(source, translated, arguments.language)
         if english_segments(source) and (
             copied_prose(source, translated) or copied_sentence(source, translated)
@@ -59,7 +62,7 @@ def main() -> None:
         result = {
             "language": arguments.language, "path": str(path), "model": model,
             "valid": not problems, "problems": problems, "segment_stats": stats,
-            "usage": counts, "sample_diff": diff[:100],
+            "usage": counts, "sample_diff": diff[:100], "candidate_path": str(candidate_path.relative_to(Path(arguments.output).parent)),
         }
         if model == "gpt-6-luna":
             uncached = counts["input"] - counts["cached_input"]

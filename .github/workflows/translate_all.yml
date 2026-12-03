@@ -199,7 +199,9 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
         with:
           name: segment-canary
-          path: ${{ runner.temp }}/segment-canary.json
+          path: |
+            ${{ runner.temp }}/segment-canary.json
+            ${{ runner.temp }}/translated/
           if-no-files-found: error
 
   review-language-editions:
