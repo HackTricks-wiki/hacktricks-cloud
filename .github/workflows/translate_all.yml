@@ -610,7 +610,12 @@ jobs:
           fi
           if [[ "$TRANSLATION_REPAIR_LIMIT" != 0 ]]; then
             # The plan writes the validation backlog; verify rechecks the chapters it repaired.
-            plan_options+=(--repair-limit "$TRANSLATION_REPAIR_LIMIT" --repair-file "$RUNNER_TEMP/validation-backlog.json")
+            # The history rotates repairs that keep failing and caches chapter checks between runs.
+            if ! aws s3 cp "s3://hacktricks-cloud/_validation-repairs/${BRANCH}.json" "$RUNNER_TEMP/repair-history.json" --only-show-errors; then
+              echo "No validation repair history for ${BRANCH}; starting a new one"
+            fi
+            plan_options+=(--repair-limit "$TRANSLATION_REPAIR_LIMIT" --repair-file "$RUNNER_TEMP/validation-backlog.json"
+              --repair-history "$RUNNER_TEMP/repair-history.json")
             verify_options+=(--repair-file "$RUNNER_TEMP/validation-backlog.json")
           fi
           if [[ "$RETRY_ONLY" == true ]]; then
@@ -799,6 +804,10 @@ jobs:
         run: |
           if [[ -s "$TRANSLATION_MEMORY_FILE" ]]; then
             aws s3 cp "$TRANSLATION_MEMORY_FILE" "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" --only-show-errors
+          fi
+          # Save repair attempts even when a repair failed, so the next run tries other chapters first.
+          if [[ -s "$RUNNER_TEMP/repair-history.json" ]]; then
+            aws s3 cp "$RUNNER_TEMP/repair-history.json" "s3://hacktricks-cloud/_validation-repairs/${BRANCH}.json" --only-show-errors
           fi
 
       - name: Upload per-page translation costs

@@ -260,6 +260,50 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after), repair_limit=5),
                          ["src/first.md", "src/new.md"])
 
+    def test_repeated_failed_repairs_rotate_and_validation_results_are_cached(self):
+        # Selection by priority alone would pick a repair that keeps failing
+        # in every run, and the deferred chapters would never be repaired.
+        english = "# Request logs\n\nThe service **does not** keep request logs after the instance stops.\n"
+        dropped_bold = "# Versoeklogboeke\n\nDie diens hou nie versoeklogboeke nadat die instansie stop nie.\n"
+        pages = {f"src/page{index}.md": dropped_bold for index in range(3)}
+        for path in pages:
+            (self.root / path).write_text(english, encoding="utf-8")
+        self.git("add", "src")
+        self.git("commit", "-m", "add pages with bold text")
+        self.record_current_afrikaans_pages(pages)
+
+        history_file = self.root / "repair-history.json"
+        plan = ["backlog", "plan", "--language", "af", "--output", str(self.root / "pending.txt"),
+                "--repair-limit", "2", "--repair-file", str(self.root / "report.json"),
+                "--repair-history", str(history_file)]
+        waves = []
+        for _ in range(3):
+            # Each repair fails: the chapters stay invalid on the branch.
+            with patch.object(sys, "argv", plan), redirect_stdout(io.StringIO()), \
+                    patch.object(backlog, "chapter_validation_problems",
+                                 wraps=backlog.chapter_validation_problems) as check:
+                backlog.main()
+            waves.append(((self.root / "pending.txt").read_text().split(), check.call_count))
+        self.assertEqual([wave for wave, _ in waves], [
+            ["src/page0.md", "src/page1.md"], ["src/page0.md", "src/page2.md"], ["src/page1.md", "src/page2.md"],
+        ])
+        # The first wave checks all five current chapters; later waves reuse the results.
+        self.assertEqual([calls for _, calls in waves], [5, 0, 0])
+        history = json.loads(history_file.read_text())
+        self.assertEqual(history["attempts"], {"src/page0.md": 2, "src/page1.md": 2, "src/page2.md": 2})
+
+        # A change to the chapter checks clears the cached results.
+        with patch.object(backlog, "validation_checker_id", return_value="changed"):
+            self.assertEqual(backlog.load_repair_history(history_file)["checked"], {})
+        self.assertEqual(backlog.load_repair_history(self.root / "missing.json"), {"attempts": {}, "checked": {}})
+
+        # A repaired chapter leaves the history.
+        (self.root / "src" / "page0.md").write_text(dropped_bold.replace("hou nie", "hou **nie**"), encoding="utf-8")
+        self.git("commit", "-am", "repair page0")
+        with patch.object(sys, "argv", plan), redirect_stdout(io.StringIO()):
+            backlog.main()
+        self.assertNotIn("src/page0.md", json.loads(history_file.read_text())["attempts"])
+
     def test_repairs_wrong_language_text_before_structure_and_emphasis(self):
         invalid = {
             "src/a.md": [backlog.CHANGED_INLINE_FORMATTING],

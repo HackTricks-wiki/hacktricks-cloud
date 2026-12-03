@@ -7,6 +7,7 @@ instead records the Git blob ID of every English page it has translated.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import posixpath
@@ -1002,7 +1003,44 @@ UNTRANSLATED_READER_TEXT = "untranslated or wrong-language reader text"
 EMPHASIS_PROBLEMS = frozenset({CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS})
 
 
-def invalid_current_chapters(branch, source, existing, state):
+def validation_checker_id():
+    """Identify the chapter checks, so cached results expire when they change."""
+    digest = hashlib.sha256()
+    for name in ("translation_backlog.py", "translation_quality.py"):
+        digest.update(Path(__file__).with_name(name).read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def load_repair_history(path):
+    """Read the repair history that the workflow keeps between runs.
+
+    It counts how often each invalid chapter was planned for repair, and
+    caches validation results by English and localized blob. A missing or
+    unreadable file starts a new history, and a change to the chapter checks
+    clears the cached results.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict) or data.get("schema") != 1:
+        data = {}
+    attempts = {
+        page: count for page, count in (data.get("attempts") or {}).items()
+        if isinstance(page, str) and isinstance(count, int) and count > 0
+    }
+    checked = data.get("checked") if data.get("checker") == validation_checker_id() else None
+    return {"attempts": attempts, "checked": checked if isinstance(checked, dict) else {}}
+
+
+def save_repair_history(path, history):
+    Path(path).write_text(json.dumps({
+        "schema": 1, "checker": validation_checker_id(),
+        "attempts": dict(sorted(history["attempts"].items())), "checked": history["checked"],
+    }, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def invalid_current_chapters(branch, source, existing, state, checked=None):
     """Return {path: problems} for current translations that fail chapter validation.
 
     A chapter is current when the branch recorded the English blob that is in
@@ -1016,13 +1054,18 @@ def invalid_current_chapters(branch, source, existing, state):
         path for path, blob in source.items()
         if path != SUMMARY_PATH and path in existing and state.get(path) == blob
     )
-    texts = read_blobs(blob for path in current for blob in (source[path], existing[path]))
-    invalid = {}
-    for path in current:
-        problems = chapter_validation_problems(texts[source[path]], texts[existing[path]], language)
-        if problems:
-            invalid[path] = problems
-    return invalid
+    # Checking a whole book takes minutes, so reuse earlier results for
+    # unchanged English and localized pages and keep only those still used.
+    cache = dict(checked or {})
+    keys = {path: f"{source[path]}:{existing[path]}" for path in current}
+    unchecked = [path for path in current if keys[path] not in cache]
+    texts = read_blobs(blob for path in unchecked for blob in (source[path], existing[path]))
+    for path in unchecked:
+        cache[keys[path]] = chapter_validation_problems(texts[source[path]], texts[existing[path]], language)
+    if checked is not None:
+        checked.clear()
+        checked.update({key: cache[key] for key in keys.values()})
+    return {path: cache[keys[path]] for path in current if cache[keys[path]]}
 
 
 def repair_priority(item):
@@ -1033,10 +1076,16 @@ def repair_priority(item):
     return (2 if set(problems) <= EMPHASIS_PROBLEMS else 1), path
 
 
-def select_repairs(invalid, planned, limit):
-    """Split invalid current chapters into this run's repairs and a deferred backlog."""
+def select_repairs(invalid, planned, limit, attempts=None):
+    """Split invalid current chapters into this run's repairs and a deferred backlog.
+
+    Chapters planned fewer times come first, so a repair that keeps failing
+    moves behind the others instead of filling every run.
+    """
+    attempts = attempts or {}
     candidates = sorted(
-        ((path, problems) for path, problems in invalid.items() if path not in planned), key=repair_priority,
+        ((path, problems) for path, problems in invalid.items() if path not in planned),
+        key=lambda item: (attempts.get(item[0], 0), *repair_priority(item)),
     )
     return dict(candidates[:limit]), dict(candidates[limit:])
 
@@ -1068,13 +1117,16 @@ def changed_markdown(push_range):
 
 
 def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
-            requested=frozenset(), push_range=None, repair_limit=0, repairs=None) -> list[str]:
+            requested=frozenset(), push_range=None, repair_limit=0, repairs=None,
+            repair_history=None) -> list[str]:
     """Return the chapters to translate.
 
     With repair_limit, the plan also adds up to that many current chapters
     that fail chapter validation, from the whole book even for a push. The
     caller can pass a dict as repairs to receive the selected and deferred
-    chapters with their problems.
+    chapters with their problems. A repair_history from load_repair_history
+    rotates repeated repairs and caches validation results; pending()
+    updates it for the next run.
     """
     all_source = markdown_blobs(source_ref)
     validate_retry_paths(all_source, requested)
@@ -1101,8 +1153,15 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
         findings = audit(branch, source, existing, english_history(source_ref), include_partial=True)
         planned = planned_paths(source, state, findings, extras | requested)
     if repair_limit:
-        invalid = invalid_current_chapters(branch, all_source, existing, state)
-        selected, deferred = select_repairs(invalid, set(planned), repair_limit)
+        history = repair_history if repair_history is not None else {"attempts": {}, "checked": None}
+        invalid = invalid_current_chapters(branch, all_source, existing, state, history["checked"])
+        attempts = history["attempts"]
+        selected, deferred = select_repairs(invalid, set(planned), repair_limit, attempts)
+        # Count every planned repair, whether or not it passes. A repaired
+        # chapter leaves the invalid set; a failed one waits behind the others.
+        history["attempts"] = {
+            path: attempts.get(path, 0) + (path in selected) for path in invalid if attempts.get(path) or path in selected
+        }
         if repairs is not None:
             repairs.update(selected=selected, deferred=deferred)
         planned = sorted({*planned, *selected}, key=lambda path: (path == SUMMARY_PATH, path))
@@ -1236,6 +1295,8 @@ def main() -> None:
                         help="With plan, also repair up to this many current chapters that fail chapter validation")
     parser.add_argument("--repair-file", type=Path,
                         help="JSON report of invalid current chapters: plan writes it, verify rechecks its planned repairs")
+    parser.add_argument("--repair-history", type=Path,
+                        help="With --repair-limit, JSON history of repair attempts and cached checks, updated in place")
     parser.add_argument("--detailed", action="store_true",
                         help="Include mixed-prose and Markdown differences in the read-only audit")
     args = parser.parse_args()
@@ -1251,6 +1312,8 @@ def main() -> None:
         parser.error("--repair-limit cannot be negative")
     if args.repair_limit and (args.action != "plan" or args.only_requested or not args.repair_file):
         parser.error("--repair-limit requires plan with --repair-file and without --only-requested")
+    if args.repair_history and not args.repair_limit:
+        parser.error("--repair-history requires --repair-limit")
     if args.repair_file and (args.action not in {"plan", "verify"} or args.only_requested):
         parser.error("--repair-file requires plan or verify without --only-requested")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
@@ -1362,9 +1425,12 @@ def main() -> None:
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
             repairs = {}
+            history = load_repair_history(args.repair_history) if args.repair_history else None
             paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
                             requested=requested, push_range=args.push_range,
-                            repair_limit=args.repair_limit, repairs=repairs)
+                            repair_limit=args.repair_limit, repairs=repairs, repair_history=history)
+            if history is not None:
+                save_repair_history(args.repair_history, history)
             if args.repair_limit:
                 selected, deferred = repairs["selected"], repairs["deferred"]
                 write_repair_report(args.repair_file, args.language, selected, deferred)
