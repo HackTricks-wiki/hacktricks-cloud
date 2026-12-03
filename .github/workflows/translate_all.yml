@@ -400,7 +400,7 @@ jobs:
       LANGUAGE: ${{ matrix.language }}
       BRANCH:   ${{ matrix.branch }}
       TRANSLATOR_MODE: segment
-      TRANSLATION_MEMORY_FILE: ${{ runner.temp }}/translation-memory.jsonl.gz
+      TRANSLATION_MEMORY_FILE: /tmp/translation-memory.jsonl.gz
 
     steps:
       - name: Wait for build_master to start
