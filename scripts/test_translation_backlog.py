@@ -237,6 +237,12 @@ class TranslationBacklogTests(unittest.TestCase):
         with patch.object(sys, "argv", verify):
             with self.assertRaisesRegex(SystemExit, "src/first.md failed chapter validation: changed Markdown emphasis"):
                 backlog.main()
+        # A repair the translator rejected in this run keeps its old translation and
+        # is reported after the other chapters publish; it must not block verify.
+        rejects = self.root / "rejected.txt"
+        rejects.write_text("src/first.md\n", encoding="utf-8")
+        with patch.object(sys, "argv", [*verify, "--known-rejects", str(rejects)]):
+            backlog.main()
         # Once it passes, the deferred chapter does not fail the job.
         (self.root / "src" / "first.md").write_text(valid, encoding="utf-8")
         self.git("commit", "-am", "repair the first page")
@@ -244,6 +250,41 @@ class TranslationBacklogTests(unittest.TestCase):
             backlog.main()
         # The next run plans the deferred chapter.
         self.assertEqual(backlog.pending("af", "master", set(), repair_limit=1), ["src/second.md"])
+
+    def test_verify_allows_only_this_runs_rejected_pages_to_stay_pending(self):
+        rejects = self.root / "rejected.txt"
+        verify = ["backlog", "verify", "--language", "af", "--known-rejects", str(rejects)]
+        # The plan scheduled both pages. The translator published neither of them.
+        stale = patch.object(backlog, "pending", return_value=["src/new.md", "src/old.md"])
+        stale.start()
+        self.addCleanup(stale.stop)
+        # Without a reject list, or with a list that misses a pending page, verify fails.
+        with patch.object(sys, "argv", verify[:-2]):
+            with self.assertRaisesRegex(SystemExit, "2 pages still pending"):
+                backlog.main()
+        rejects.write_text("src/old.md\n", encoding="utf-8")
+        with patch.object(sys, "argv", verify):
+            with self.assertRaisesRegex(SystemExit, r"1 pages still pending; first: \['src/new.md'\]"):
+                backlog.main()
+        rejects.write_text("src/old.md\nsrc/new.md\n", encoding="utf-8")
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", verify), redirect_stdout(stdout):
+            backlog.main()
+        self.assertIn("af: 2 rejected pages stay pending", stdout.getvalue())
+        # A rejected new page has no translation to fall back on, so the sidebar cannot link it.
+        self.git("checkout", "af")
+        summary = self.root / "src" / "SUMMARY.md"
+        summary.write_text(summary.read_text() + "- [New](new.md)\n", encoding="utf-8")
+        self.git("commit", "-am", "link the new page")
+        self.git("checkout", "master")
+        with patch.object(sys, "argv", verify):
+            with self.assertRaisesRegex(SystemExit, "sidebar requires chapters unavailable.*\nsrc/new.md"):
+                backlog.main()
+        # The reject list is only for the final checks, never for planning.
+        with patch.object(sys, "argv", ["backlog", "plan", "--language", "af", "--output", "p.txt",
+                                        "--known-rejects", str(rejects)]):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                backlog.main()
 
     def test_push_plan_repairs_invalid_chapters_outside_the_pushed_range(self):
         english = "# Request logs\n\nThe service **does not** keep request logs after the instance stops.\n"
@@ -1864,6 +1905,39 @@ class TranslationBacklogTests(unittest.TestCase):
             "[Aufräumanleitung](https://example.test/setup), bevor du mit der Übung beginnst.\n"
         )
         self.assertIn(moved, translator.chapter_validation_problems(two_links, swapped_labels, "de"))
+
+
+class PartialBatchWorkflowTests(unittest.TestCase):
+    """The workflow publishes validated pages and stays red for rejected ones."""
+
+    def setUp(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/translate_all.yml"
+        self.text = workflow.read_text(encoding="utf-8")
+
+    def step(self, name):
+        start = self.text.index(f"      - name: {name}\n")
+        end = self.text.find("\n      - name: ", start + 1)
+        return self.text[start:end]
+
+    def test_normal_batches_keep_going_and_verify_only_skips_their_rejects(self):
+        translate = self.step("Translate and verify pending pages")
+        self.assertIn('options+=(--rejected-file "$RUNNER_TEMP/failed-translation-pages.txt")', translate)
+        # Status 3 means "validated pages published, some rejected"; any other failure stops the job.
+        self.assertIn("elif (( translate_status != 3 )); then\n              exit \"$translate_status\"", translate)
+        self.assertIn('verify_options+=(--known-rejects "$RUNNER_TEMP/failed-translation-pages.txt")', translate)
+        build = self.step("Build mdBook")
+        self.assertIn('render_options+=(--known-rejects "$RUNNER_TEMP/failed-translation-pages.txt")', build)
+
+    def test_rejected_pages_fail_the_job_after_publishing_and_keep_their_diagnostics(self):
+        report = self.step("Report rejected chapters after publishing validated chapters")
+        self.assertNotIn("if:", report.split("run:", 1)[0])
+        self.assertIn("exit 1", report)
+        self.assertLess(self.text.index("      - name: Sync to S3\n"), self.text.index(report))
+        upload = self.step("Upload rejected chapter list")
+        self.assertIn("if: ${{ always() }}", upload)
+        history = self.step("Save validation repair history")
+        self.assertIn("always()", history)
+        self.assertNotIn("continue-on-error", history)
 
 
 class SourceRawCodeBlockTests(unittest.TestCase):
