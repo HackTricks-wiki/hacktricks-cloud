@@ -838,8 +838,11 @@ def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> t
 RAW_HTML_TAG = re.compile(
     r"</?(a|b|br|code|del|details|div|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|s|small|span"
     r"|strong|sub|summary|sup|table|tbody|td|th|thead|tr|u|ul)\b[^<>]*>", re.I)
-# Text of a raw HTML table cell that holds no nested tags, e.g. <td>Text</td>.
-HTML_TABLE_CELL_TEXT = re.compile(r"<(t[dh])\b[^>]*>([^<]*[^\W\d_][^<]*)</\1\s*>", re.I)
+# Content of a raw HTML table cell. Inline tags inside it, such as <strong>,
+# <em>, <br> or <a>, stay in the segment; tag_inline masks them and keeps
+# <code> spans whole, so only the reader text is translated.
+HTML_TABLE_CELL = re.compile(r"<(t[dh])\b[^>]*>((?:(?!<(?:table|t[dh])\b).)*?)</\1\s*>", re.I | re.S)
+HTML_CELL_HIDDEN = re.compile(r"<(code|pre|script|style)\b.*?</\1\s*>|<[^>]*>", re.I | re.S)
 
 
 def _hidden_html_ranges(markup: str) -> list[tuple[int, int]]:
@@ -852,10 +855,12 @@ def _html_table_cell_spans(markup: str, base: int) -> list[tuple[int, int]]:
     """Find reader text in raw HTML table cells outside code and comments."""
     hidden = _hidden_html_ranges(markup)
     spans = []
-    for match in HTML_TABLE_CELL_TEXT.finditer(markup):
-        if any(left <= match.start() < right for left, right in hidden):
-            continue
+    for match in HTML_TABLE_CELL.finditer(markup):
         text = match[2]
+        if (any(left <= match.start() < right for left, right in hidden)
+                or re.search(r"\n[ \t]*\n", text)
+                or not re.search(r"[^\W\d_]", HTML_CELL_HIDDEN.sub(" ", text))):
+            continue
         start = match.start(2) + len(text) - len(text.lstrip())
         end = match.end(2) - (len(text) - len(text.rstrip()))
         spans.append((base + start, base + end))
