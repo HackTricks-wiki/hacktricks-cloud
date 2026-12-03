@@ -25,7 +25,7 @@ from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
     LANGUAGE_CODES, MARKDOWN, chapter_headings, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
-    copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
+    copied_heading_count, copied_html_table_cells, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, malformed_tab_directive, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main,
     translation_request_locations,
@@ -855,6 +855,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
     cyrillic_locations = {}
     request_locations = {}
     reader_label_review = {}
+    html_cell_review = {}
     heading_review = {}
     fenced_label_review = {}
     rendered_fence_details = {}
@@ -911,6 +912,8 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
             labels = copied_reader_labels(review_source, normalized, language)
             if labels:
                 reader_label_review[path] = labels
+            if cells := copied_html_table_cells(review_source, normalized):
+                html_cell_review[path] = cells
             headings = copied_heading_count(review_source, normalized, language)
             if headings:
                 heading_review[path] = headings
@@ -953,6 +956,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
             cyrillic_prose_locations=cyrillic_locations,
             translation_request_locations=request_locations,
             untranslated_reader_labels=reader_label_review,
+            copied_html_table_cells=html_cell_review,
             reader_labels_in_fences=fenced_label_review,
             rendered_fence_details=rendered_fence_details,
             html_code_details=html_code_details,
