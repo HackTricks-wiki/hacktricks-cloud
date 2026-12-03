@@ -398,6 +398,11 @@ def plan_page(source: str) -> PagePlan:
         raw = source[start:end]
         if TECHNICAL_REFERENCE.fullmatch(raw.strip()):
             continue
+        if (not re.search(r"\s", raw.strip()) and re.fullmatch(r"[A-Za-z0-9._:/-]+", raw.strip())
+                and any(character in raw for character in "/._:")):
+            # Bare API role names, paths, flags, and dotted identifiers are
+            # reader-visible literals, not English prose to paraphrase.
+            continue
         masked, protected, pairs, soft_ids = tag_inline(raw)
         prose = TAG_TOKEN.sub("", masked).strip()
         if not any(char.isalpha() for char in prose):

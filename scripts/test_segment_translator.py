@@ -196,6 +196,11 @@ class SegmentTranslatorTests(unittest.TestCase):
         source = "- [9] [gcloud workstations configs create](https://example.test/gcloud)\n"
         self.assertEqual(plan_page(source).segments, ())
 
+    def test_bare_technical_identifier_is_not_sent_as_english_prose(self):
+        self.assertEqual(plan_page("roles/iam.serviceAccountTokenCreator\n").segments, ())
+        self.assertEqual(plan_page("compute.instances.get\n").segments, ())
+        self.assertTrue(plan_page("Metadata access\n").segments)
+
     def test_soft_break_can_be_replaced_with_space(self):
         source = "The first line\ncontinues on the second line.\n"
         segment = plan_page(source).segments[0]
