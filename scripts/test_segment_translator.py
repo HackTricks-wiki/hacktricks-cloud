@@ -193,6 +193,25 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn("**。**", rendered)
         self.assertEqual(markdown_problems(segment.original, rendered), [])
 
+    def test_translated_noun_is_restored_inside_its_bold_pair(self):
+        source = 'Use an **embed** **tag.**'
+        segment = plan_page(source).segments[0]
+        candidate = 'Використайте <b0>embed</b0> тег <b2>.</b2>'
+        self.assertEqual(validate_segment(segment, candidate, 'uk'),
+                         (False, 'bold phrase reduced to punctuation'))
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn('<b2>тег.</b2>', repaired)
+        self.assertEqual(validate_segment(segment, repaired, 'uk'), (True, ''))
+        self.assertEqual(markdown_problems(source, render_translated_segment(segment, repaired)), [])
+
+    def test_multiword_bold_phrase_is_not_repaired_as_one_word(self):
+        source = 'This is **remote code execution.** ok'
+        segment = plan_page(source).segments[0]
+        candidate = 'Esto es ejecución remota de código <b0>.</b0> ok'
+        self.assertEqual(restore_tag_boundary_spaces(segment, candidate), candidate)
+        self.assertEqual(validate_segment(segment, candidate, 'es'),
+                         (False, 'bold phrase reduced to punctuation'))
+
     def test_fragment_boundary_space_is_removed_only_for_ja_and_zh(self):
         source = "One. Two."
         plan = PagePlan(source, (Segment("0000", 0, 5, "One. ", "One. ", ()),
@@ -601,6 +620,13 @@ class SegmentTranslatorTests(unittest.TestCase):
         without_break = re.sub(r"<soft[0-9]+/>", " ", segment.masked)
         self.assertNotIn("\n", unmask_inline(segment, without_break))
         self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+
+    def test_terminal_protected_hardbreak_does_not_add_a_blank_line(self):
+        source = '  - As noted in [this writeup](https://example.test/a):\\\n    “_A quoted sentence_”'
+        segment = plan_page(source).segments[0]
+        self.assertIn('\\\n    ', segment.original)
+        self.assertEqual(unmask_inline(segment, normalize_edge_whitespace(segment, segment.masked)),
+                         segment.original)
 
     def test_translation_memory_reuses_valid_segments_and_misses_after_edit(self):
         memory = TranslationMemory()

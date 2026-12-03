@@ -895,6 +895,18 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
+    if segment.tag_pairs:
+        original_mask, _ = mask_inline(segment.original)
+        for kind, opener, closer, _bang in segment.tag_pairs:
+            if kind != "b":
+                continue
+            opening = f"__HTC_SEG_P_{opener:04d}__"
+            closing = f"__HTC_SEG_P_{closer:04d}__"
+            left, right = original_mask.find(opening), original_mask.find(closing)
+            if (left >= 0 and right >= 0
+                    and any(char.isalpha() for char in original_mask[left + len(opening):right])
+                    and re.search(rf"<b{opener}>[.!?。！？]+</b{opener}>", masked)):
+                return False, "bold phrase reduced to punctuation"
     if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
     syntax = TAG_TOKEN if segment.tagged else MARKER
@@ -932,6 +944,12 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     """Use the source leaf's edge spacing, not the model's extra spacing."""
     leading = re.match(r"\A\s*", segment.original)[0]
     trailing = re.search(r"\s*\Z", segment.original)[0]
+    terminal = re.search(r"<x([0-9]+)/>\Z", segment.masked.rstrip()) if segment.tagged else None
+    if (terminal and int(terminal[1]) < len(segment.protected)
+            and segment.protected[int(terminal[1])].endswith("\n")):
+        # A protected hard break already carries its own newline. Appending
+        # the source edge newline again would split one list item into two.
+        trailing = re.sub(r"\r?\n(?=[ \t]*\Z)", "", trailing)
     return leading + masked.strip() + trailing
 
 
@@ -991,6 +1009,17 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if left < 0 or right < 0:
             continue
         source_inside = original_mask[left + len(open_marker):right].strip()
+        source_word_part = source_inside.rstrip(".!?。！？").strip()
+        if (source_word_part and len(source_word_part.split()) == 1
+                and any(char.isalpha() for char in source_word_part)):
+            # A model can move a translated noun outside its source bold pair
+            # and leave only its period inside, which CommonMark does not parse
+            # as emphasis. Pull that adjacent noun into the original pair.
+            open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
+            pattern = re.compile(r"(?P<word>[^\W\d_]+)[ \t]+" + re.escape(open_tag)
+                                 + r"(?P<punct>[.!?。！？]+)" + re.escape(close_tag))
+            masked = pattern.sub(lambda match: open_tag + match["word"] + match["punct"] + close_tag,
+                                 masked)
         if not source_inside or not all(unicodedata.category(char).startswith("P") for char in source_inside):
             continue
         open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
