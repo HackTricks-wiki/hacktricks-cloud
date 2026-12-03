@@ -643,8 +643,16 @@ def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int, str, tuple[in
     blocked.extend((protected[opener].start(), protected[closer].end())
                    for _kind, opener, closer, _bang in pairs)
     boundaries = [0]
-    for match in re.finditer(r"(?<=[.!?])[ \t]+(?=[A-Z])", raw):
-        at = match.end()
+    # Sentence ends and Markdown hard breaks are natural leaf boundaries. A
+    # hard break must never be followed by a dangling word of the next line,
+    # which a target language may drop and turn the break into a literal "\\".
+    # Continuation-line indentation stays with the break so the next leaf never
+    # starts with spaces that would parse as an indented code block.
+    hard_breaks = {match.end() + len(re.match(r"[ \t]*", raw[match.end():])[0])
+                   for match in protected if re.fullmatch(r"\\\r?\n[ \t]*", match[0])}
+    candidates = sorted({match.end() for match in re.finditer(r"(?<=[.!?])[ \t]+(?=[A-Z])", raw)}
+                        | hard_breaks)
+    for at in candidates:
         if (at - boundaries[-1] < 60 or len(raw) - at < 50
                 or any(start < at < end for start, end in blocked)):
             continue
@@ -665,11 +673,15 @@ def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int, str, tuple[in
                         or any(left < at < right for left, right in blocked)):
                     continue
                 choices.append((at, raw[start + gap.start() - 1:start + gap.start()]))
+            for at in hard_breaks:
+                if (start + 65 <= at <= sentence_end - 50
+                        and not any(left < at < right for left, right in blocked)):
+                    choices.append((at, "\n"))
             if not choices:
                 break
             under_limit = [item for item in choices if item[0] - start <= 280]
             pool = under_limit or choices
-            clauses = [item for item in pool if item[1] in ".!?;:,—"]
+            clauses = [item for item in pool if item[1] == "\n"] or [item for item in pool if item[1] in ".!?;:,—"]
             pool = clauses or pool
             chosen = min(pool, key=lambda item: (abs(item[0] - (start + 220)), item[0]))
             fragments.append((start, chosen[0], chosen not in clauses))
