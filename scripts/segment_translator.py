@@ -1189,6 +1189,28 @@ def spanish_leaf(text: str) -> bool:
     return language == "es" and confidence >= 0.8
 
 
+def cited_identifier_title(title: str, url: str) -> bool:
+    """Accept a numbered citation whose title only repeats identifiers from its URL.
+
+    Write-up references often name an author handle and a CTF challenge, as in
+    "[5] [guyinatuxedo - asis17 marymorton](https://guyinatuxedo.github.io/
+    14-ret_2_system/asis17_marymorton/index.html)". Such a title has no words
+    to translate, so every language keeps it. The title must be lower case,
+    contain an identifier that mixes letters and digits ("asis17",
+    "cve-2012-1823"), use only words that also appear in the URL, and contain
+    no common English word. English titles such as "Managing protected
+    branches" or "heap exploitation tutorial 2" still need a translation,
+    because they are capitalized, have no such identifier or use an English
+    word.
+    """
+    words = re.findall(r"[a-z0-9]+", title)
+    url_words = set(re.findall(r"[a-z0-9]+", url.lower()))
+    return bool(
+        title == title.lower()
+        and any(re.search(r"[a-z]", word) and re.search(r"[0-9]", word) for word in title.split())
+        and all(word in url_words for word in words)
+        and not COMMON_ENGLISH_WORDS.intersection(re.findall(r"[a-z]+", title))
+    )
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -1225,8 +1247,9 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                                                    or source_file_reference(segment)
                                                    or tool_name_list_copy(segment)):
         return True, ""
-    reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
-    technical_reference_title = bool(reference and len(reference[1].split()) == 1)
+    reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
+    technical_reference_title = bool(reference and (len(reference[1].split()) == 1
+                                                    or cited_identifier_title(reference[1], reference[2])))
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
             and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
