@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from segment_translator import (
-    TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
-    normalize_edge_whitespace, restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
+    PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
+    normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
+    restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
@@ -186,6 +187,21 @@ class SegmentTranslatorTests(unittest.TestCase):
         repaired = restore_tag_boundary_spaces(segment, candidate)
         self.assertIn("で送信できます <b8>。</b8>", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+        rendered = render_translated_segment(segment, repaired)
+        self.assertIn("で送信できます。", rendered)
+        self.assertNotIn("**。**", rendered)
+        self.assertEqual(markdown_problems(segment.original, rendered), [])
+
+    def test_fragment_boundary_space_is_removed_only_for_ja_and_zh(self):
+        source = "One. Two."
+        plan = PagePlan(source, (Segment("0000", 0, 5, "One. ", "One. ", ()),
+                                 Segment("0001", 5, 9, "Two.", "Two.", ())))
+        for language in ("ja", "zh", "ko"):
+            with self.subTest(language=language):
+                translated = {"0000": "説明。 ", "0001": "永続化"}
+                normalize_fragment_boundaries(plan, translated, language)
+                self.assertEqual(plan.assemble(translated)[0],
+                                 "説明。永続化" if language in {"ja", "zh"} else "説明。 永続化")
 
     def test_duplicate_callout_marker_from_context_is_removed(self):
         source = "> [!CAUTION]\n> **Read the warning.**\n"

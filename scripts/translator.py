@@ -1774,6 +1774,18 @@ def save_translation_draft(path, staged, draft, branch):
         print(f"Could not save the translation draft for {path}")
 
 
+def translation_reject_record(language, path, error, prior_rejects=()):
+    message = str(error)
+    leaf = re.search(r"Segment ([0-9]+) failed after targeted retries: ([^;]+)", message)
+    return {
+        "language": language,
+        "path": path,
+        "leaf": leaf[1] if leaf else None,
+        "reason": leaf[2] if leaf else message.split("; source=", 1)[0][:200],
+        "repeat": path in prior_rejects,
+    }
+
+
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *,
                              fallback_model=None, drafts=None, memory=None):
     # Initialize once before worker threads race to download the same vocabulary.
@@ -1797,6 +1809,15 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
             except Exception as exc:
                 failures.append((futures[future], exc))
                 print(f'Translation failed for {futures[future]}: {exc}')
+                if reject_log := os.environ.get("TRANSLATION_REJECT_LOG"):
+                    record = translation_reject_record(
+                        branch or language, futures[future], exc,
+                        set(os.environ.get("TRANSLATION_PRIOR_REJECTS", "").split(",")),
+                    )
+                    with SEGMENT_COST_LOG_LOCK:
+                        Path(reject_log).parent.mkdir(parents=True, exist_ok=True)
+                        with open(reject_log, "a", encoding="utf-8") as resource:
+                            resource.write(json.dumps(record, ensure_ascii=False) + "\n")
             else:
                 path = futures[future]
                 if drafts and path in drafts:

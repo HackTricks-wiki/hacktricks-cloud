@@ -374,6 +374,32 @@ def unmask_inline(segment: Segment, masked: str) -> str:
     return MARKER.sub(lambda match: segment.protected[int(match[0][-6:-2])], masked)
 
 
+def render_translated_segment(segment: Segment, masked: str) -> str:
+    """Render translated tags, dropping meaningless source bold on punctuation."""
+    if not segment.tagged or not segment.tag_pairs:
+        return unmask_inline(segment, masked)
+    original_mask, _ = mask_inline(segment.original)
+    protected = list(segment.protected)
+    for kind, opener, closer, _bang in segment.tag_pairs:
+        if kind != "b" or closer >= len(protected):
+            continue
+        opening = f"__HTC_SEG_P_{opener:04d}__"
+        closing = f"__HTC_SEG_P_{closer:04d}__"
+        left, right = original_mask.find(opening), original_mask.find(closing)
+        if left < 0 or right < 0:
+            continue
+        source_inside = original_mask[left + len(opening):right].strip()
+        if not source_inside or not all(char in ".!?" for char in source_inside):
+            continue
+        open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
+        punctuation = re.compile(r"[ \t]*" + re.escape(open_tag) + r"([.!?。！？]+)" + re.escape(close_tag))
+        if not punctuation.search(masked):
+            continue
+        masked = punctuation.sub(lambda match: open_tag + match[1] + close_tag, masked)
+        protected[opener] = protected[closer] = ""
+    return unmask_inline(replace(segment, protected=tuple(protected)), masked)
+
+
 def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int, str, tuple[int, int] | None, bool]]:
     """Split long prose at sentence boundaries outside protected Markdown."""
     protected = list(PROTECTED.finditer(raw))
@@ -618,6 +644,28 @@ def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bo
               for index in range(len(run) - minimum + 1)}
     return any(run[index:index + minimum] in ngrams for run in candidate
                for index in range(len(run) - minimum + 1))
+
+
+def normalize_fragment_boundaries(plan: PagePlan, translated: dict[str, str], language: str) -> None:
+    """Remove source ASCII gaps around Japanese and Chinese punctuation."""
+    if language not in {"ja", "zh"}:
+        return
+    punctuation = "。！？、：；）」』】"
+    for left, right in zip(plan.segments, plan.segments[1:]):
+        if left.end != right.start or left.ident not in translated or right.ident not in translated:
+            continue
+        before, after = translated[left.ident], translated[right.ident]
+        if not before or not after:
+            continue
+        end = before.rstrip(" \t")
+        beginning = after.lstrip(" \t")
+        if not end or not beginning:
+            continue
+        if (end[-1] in punctuation or beginning[0] in punctuation):
+            if len(end) != len(before):
+                translated[left.ident] = end
+            elif len(beginning) != len(after):
+                translated[right.ident] = beginning
 
 
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
@@ -872,7 +920,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
             if cached is None:
                 chunk.append(segment)
             else:
-                translated[segment.ident] = unmask_inline(segment, cached)
+                translated[segment.ident] = render_translated_segment(segment, cached)
                 cache_hits += 1
         if not chunk:
             continue
@@ -958,11 +1006,12 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         f"plain_response={candidate[:240] if candidate else None!r}"
                     )
                 degraded += 1
-                translated[segment.ident] = unmask_inline(plain_segment, candidate)
+                translated[segment.ident] = render_translated_segment(plain_segment, candidate)
             else:
-                translated[segment.ident] = unmask_inline(segment, candidate)
+                translated[segment.ident] = render_translated_segment(segment, candidate)
                 if pending_updates is not None:
                     pending_updates[segment_cache_key(segment)] = candidate
+    normalize_fragment_boundaries(plan, translated, language)
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
     return output, {"segments": 1 if only_segment is not None else len(plan.segments), "retried": retried,
