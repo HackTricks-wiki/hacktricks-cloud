@@ -9,7 +9,7 @@ from segment_translator import (
     TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
 )
-from translation_quality import markdown_problems
+from translation_quality import copied_prose, markdown_problems, reader_text
 
 
 class FakeCompletions:
@@ -158,6 +158,13 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("<a0><x1/></a0>", segment.masked)
         self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
         self.assertEqual(plan_page(sentence).assemble({})[0], sentence)
+
+    def test_file_attachment_name_is_excluded_from_reader_prose(self):
+        attachment = "{{#file}}\nEN-Server-Side-Template-Injection-RCE-For-The-Modern-Web-App-BlackHat-15 (1).pdf\n{{#endfile}}"
+        source = "## Related Help\n\n" + attachment
+        translated = "## 関連するヘルプ\n\n" + attachment
+        self.assertNotIn("Server-Side", reader_text(translated))
+        self.assertFalse(copied_prose(source, translated))
 
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"

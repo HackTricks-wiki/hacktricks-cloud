@@ -282,7 +282,10 @@ def reader_text(text, *, include_quotes=True):
     fragments.append(text[cursor:])
     text = "\n\n".join(fragments)
     text = re.sub(r"<!--.*?-->|<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>", "", text, flags=re.S | re.I)
-    text = re.sub(r"\{\{#ref\}\}.*?\{\{#endref\}\}|\{\{#[^{}]*\}\}", "", text, flags=re.S)
+    text = re.sub(
+        r"\{\{#(?P<directive>ref|file)\}\}.*?\{\{#end(?P=directive)\}\}|\{\{#[^{}]*\}\}",
+        "", text, flags=re.S,
+    )
     if "(#references)</sup>" in text:
         # A standalone link with the same title, URL, and number as its
         # bibliography entry is a citation. Preserve surrounding reader prose.
