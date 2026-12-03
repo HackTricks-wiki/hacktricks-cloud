@@ -200,10 +200,12 @@ def tag_inline(raw: str) -> tuple[str, tuple[str, ...], tuple[tuple[str, int, in
     pairs: list[tuple[str, int, int, int]] = []
     soft_ids = []
 
-    for ident, start, _end in markers:
+    for position, (ident, start, _end) in enumerate(markers):
         value = protected[ident]
+        after_callout = (position > 0 and markers[position - 1][2] == start
+                         and re.fullmatch(r"\[![A-Za-z]+\]", protected[markers[position - 1][0]]))
         if (value.startswith(("\n", "\r\n")) and start > 0
-                and not masked[:start].endswith("  ")):
+                and not masked[:start].endswith("  ") and not after_callout):
             replacements[ident] = f"<soft{ident}/>"
             soft_ids.append(ident)
 

@@ -166,6 +166,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         plan = plan_page(source)
         callout = next(item for item in plan.segments if "CAUTION" in item.original)
         self.assertNotIn("CAUTION", callout.masked)
+        self.assertNotIn("<soft", callout.masked)
         self.assertEqual(unmask_inline(callout, callout.masked), callout.original)
 
     def test_paired_tags_cover_formatting_links_and_images(self):
