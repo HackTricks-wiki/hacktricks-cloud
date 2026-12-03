@@ -741,6 +741,11 @@ class TranslationMemory:
             self.rows.pop(key, None)
         return None
 
+    def forget(self, keys: set[str]) -> int:
+        with self._lock:
+            removed = [key for key in keys if self.rows.pop(key, None) is not None]
+        return len(removed)
+
     def record_updates(self, updates: dict[str, str]) -> None:
         with self._lock:
             self.rows.update(updates)

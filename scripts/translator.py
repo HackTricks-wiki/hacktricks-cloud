@@ -1335,6 +1335,25 @@ def fresh_retry(file_path):
     return file_path in set(os.environ.get("TRANSLATION_PRIOR_REJECTS", "").split(","))
 
 
+def memory_page_in_wrong_language(source, translated, branch):
+    """Whether a page built from translation memory reads as another language.
+
+    Each memory row passed segment validation, which checks one leaf at a
+    time and cannot tell French from Italian. Rows saved from a bad page can
+    therefore rebuild that page in every run: an Italian page in French, or
+    a Turkish page in Armenian. The page audit then keeps it pending forever
+    and stops the language job before publishing.
+    """
+    return bool(english_segments(source)) and wrong_language(translated, branch)
+
+
+def forget_page_memory(memory, source):
+    """Remove the memory rows of every leaf of a page; return how many were removed."""
+    from segment_translator import plan_page, segment_cache_key
+
+    return memory.forget({segment_cache_key(segment) for segment in plan_page(source).segments})
+
+
 def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None, memory=None):
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
@@ -1359,11 +1378,27 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
         succeeded = False
         try:
+            page_memory = None if fresh_retry(file_path) else memory
             translated_content, stats = translate_segment_page(
                 content, branch or language, model, client, fallback_model=fallback_model,
                 usage=capture_segment_usage,
-                memory=None if fresh_retry(file_path) else memory, pending_updates=pending_updates,
+                memory=page_memory, pending_updates=pending_updates,
             )
+            if (page_memory is not None and stats.get("cache_hits")
+                    and memory_page_in_wrong_language(content, translated_content, branch or language)):
+                forgotten = forget_page_memory(page_memory, content)
+                print(f"Page {file_path} rebuilt from translation memory is in another language; "
+                      f"forgot {forgotten} cached segments and translating it again", flush=True)
+                pending_updates.clear()
+                translated_content, stats = translate_segment_page(
+                    content, branch or language, model, client, fallback_model=fallback_model,
+                    usage=capture_segment_usage, memory=None, pending_updates=pending_updates,
+                )
+            if memory_page_in_wrong_language(content, translated_content, branch or language):
+                # Publishing it would leave the page pending and stop the
+                # language job before it publishes the other pages.
+                save_failed_translation_candidate(file_path, translated_content, branch or language)
+                raise RuntimeError(f"Page {file_path}: translated page is in another language")
             translated_content, problems = check_page_structure(
                 content, translated_content, branch, allow_inline_reorder=True)
             if problems:

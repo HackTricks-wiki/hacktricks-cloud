@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import translator
+from segment_translator import TranslationMemory, plan_page, segment_cache_key
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_english_prose_locations, copied_heading_count, copied_html_table_cells, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
@@ -61,6 +62,69 @@ class FreshRetryTests(unittest.TestCase):
                         translator.translate_file("Italian", path, os.path.join(root, "out", path), "model", None,
                                                   branch="it", memory=memory)
         self.assertEqual(seen, [None, memory, memory])
+
+
+class WrongLanguageMemoryTests(unittest.TestCase):
+    ENGLISH = ("Account recovery lets an attacker who controls the management account change the root email "
+               "address of a member account. The old address receives a notification, but the new owner can reset "
+               "the password and sign in as root. Monitor these events and keep access to the old mailbox. ") * 3
+    FRENCH = ("La récupération du compte permet à un attaquant qui contrôle le compte de gestion de modifier "
+              "l'adresse e-mail racine d'un compte membre. L'ancienne adresse reçoit une notification, mais le "
+              "nouveau propriétaire peut réinitialiser le mot de passe et se connecter en tant que root. ") * 3
+    ITALIAN = ("Il recupero dell'account permette a un attaccante che controlla l'account di gestione di modificare "
+               "l'indirizzo email root di un account membro. Il vecchio indirizzo riceve una notifica, ma il nuovo "
+               "proprietario può reimpostare la password e accedere come root. ") * 3
+
+    def test_page_rebuilt_from_memory_in_another_language_is_translated_again(self):
+        # Production: an Italian page came back in French and a Turkish page
+        # in Armenian, with every segment a cache hit, in every run.
+        source = f"# Account recovery\n\n{self.ENGLISH}\n"
+        memory = TranslationMemory({key: "cached" for key in (
+            segment_cache_key(segment) for segment in plan_page(source).segments)})
+        cached_keys = len(memory.rows)
+        calls = []
+
+        def fake_translate_page(content, language, model, client, **options):
+            calls.append(options["memory"])
+            body = self.FRENCH if options["memory"] is not None else self.ITALIAN
+            return f"# Recupero dell'account\n\n{body}\n", {"cache_hits": 3 if options["memory"] else 0}
+
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            Path("src").mkdir()
+            Path("src/a.md").write_text(source, encoding="utf-8")
+            with patch("segment_translator.translate_page", fake_translate_page), \
+                    patch.object(translator, "check_page_structure", lambda source, text, *a, **k: (text, [])), \
+                    patch.dict(os.environ, {"TRANSLATOR_MODE": "segment"}), patch("builtins.print"):
+                translator.translate_file("Italian", "src/a.md", os.path.join(root, "out.md"), "model", None,
+                                          branch="it", memory=memory)
+            written = Path(root, "out.md").read_text(encoding="utf-8")
+        self.assertEqual(calls, [memory, None])
+        self.assertIn("Il recupero", written)
+        self.assertEqual(0, sum(key in memory.rows for key in (
+            segment_cache_key(segment) for segment in plan_page(source).segments)))
+        self.assertGreater(cached_keys, 0)
+
+    def test_page_still_in_another_language_after_a_fresh_try_is_rejected(self):
+        source = f"# Account recovery\n\n{self.ENGLISH}\n"
+
+        def fake_translate_page(content, language, model, client, **options):
+            return f"# Récupération\n\n{self.FRENCH}\n", {"cache_hits": 0}
+
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            Path("src").mkdir()
+            Path("src/a.md").write_text(source, encoding="utf-8")
+            with patch("segment_translator.translate_page", fake_translate_page), \
+                    patch.object(translator, "save_failed_translation_candidate"), \
+                    patch.dict(os.environ, {"TRANSLATOR_MODE": "segment"}), patch("builtins.print"), \
+                    self.assertRaisesRegex(RuntimeError, "in another language"):
+                translator.translate_file("Italian", "src/a.md", os.path.join(root, "out.md"), "model", None,
+                                          branch="it", memory=None)
+            self.assertFalse(Path(root, "out.md").exists())
+
+    def test_page_in_the_right_language_keeps_its_memory(self):
+        source = f"# Account recovery\n\n{self.ENGLISH}\n"
+        self.assertFalse(translator.memory_page_in_wrong_language(source, f"# Recupero\n\n{self.ITALIAN}\n", "it"))
+        self.assertTrue(translator.memory_page_in_wrong_language(source, f"# Récupération\n\n{self.FRENCH}\n", "it"))
 
 
 class TranslationBatchTests(unittest.TestCase):
