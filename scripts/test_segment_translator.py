@@ -71,6 +71,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(segment.protected, protected)
         self.assertEqual(unmask_inline(segment, segment.masked), source)
 
+    def test_short_code_is_visible_to_model_but_restored_by_id(self):
+        source = "Set `signInAudience = AzureADMyOrg` and `passwordCredentials` here.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<c0>signInAudience = AzureADMyOrg</c0>", segment.masked)
+        changed = segment.masked.replace("signInAudience = AzureADMyOrg", "modified by model")
+        self.assertEqual(unmask_inline(segment, changed), segment.original)
+        with self.assertRaisesRegex(ValueError, "changed protected Markdown placeholders"):
+            unmask_inline(segment, changed.replace("<c1>", "<c0>").replace("</c1>", "</c0>"))
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)
@@ -144,6 +153,10 @@ class SegmentTranslatorTests(unittest.TestCase):
         output, _ = plan.assemble({item.ident: item.original.replace("explanation", "Erklärung")
                                    for item in plan.segments})
         self.assertIn("{{#ref}}\n../english-target.md\n{{#endref}}", output)
+
+    def test_code_identifier_with_only_product_name_is_not_prose(self):
+        source = "`v1.compute.routers.insert` (Cloud Router / NAT)\n"
+        self.assertEqual(plan_page(source).segments, ())
 
     def test_directive_sharing_inline_block_does_not_hide_prose(self):
         source = (
@@ -293,7 +306,8 @@ class SegmentTranslatorTests(unittest.TestCase):
         output, stats = translate_page("# Hello wonderful world\n", "zh", "gpt-6-luna", client)
         self.assertIn("你好", output)
         self.assertEqual(stats["retried"], 1)
-        self.assertEqual(completions.requests[0]["reasoning_effort"], "low")
+        self.assertEqual(completions.requests[0]["reasoning_effort"], "none")
+        self.assertEqual(completions.requests[1]["reasoning_effort"], "low")
         self.assertIn("previous translation failed", completions.requests[1]["messages"][1]["content"])
 
     def test_one_leaf_diagnostic_keeps_other_leaves_exact(self):
@@ -307,9 +321,9 @@ class SegmentTranslatorTests(unittest.TestCase):
 
     def test_model_edge_whitespace_is_replaced_with_source_spacing(self):
         segment = plan_page("> Read the `tool` output.\n").segments[0]
-        candidate = "  Lies die <x0/> Ausgabe.  "
+        candidate = "  Lies die <c0>tool</c0> Ausgabe.  "
         normalized = normalize_edge_whitespace(segment, candidate)
-        self.assertEqual(normalized, "Lies die <x0/> Ausgabe.")
+        self.assertEqual(normalized, "Lies die <c0>tool</c0> Ausgabe.")
         self.assertEqual(unmask_inline(segment, normalized), "Lies die `tool` Ausgabe.")
 
     def test_source_space_after_bold_is_kept_for_cjk_text(self):
@@ -328,6 +342,19 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("</b0> <b2>", repaired)
         self.assertIn("</b2> が", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_cjk_after_bold_code_or_parenthesis_keeps_emphasis_rendered(self):
+        cases = (
+            ("**`Application`** type", "<b0><c1>Application</c1></b0>型"),
+            ("**Template (MIG)** works", "<b0>模板（MIG）</b0>实现"),
+            ("**Scope:** default", "<b0>范围：</b0>默认"),
+        )
+        for source, candidate in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source).segments[0]
+                repaired = restore_tag_boundary_spaces(segment, candidate)
+                localized = unmask_inline(segment, repaired)
+                self.assertEqual(markdown_problems(segment.original, localized), [])
 
 
 if __name__ == "__main__":

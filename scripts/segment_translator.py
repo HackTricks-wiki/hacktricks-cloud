@@ -59,7 +59,9 @@ PROTECTED_PLAIN = re.compile(
     re.I | re.S,
 )
 MARKER = re.compile(r"__HTC_SEG_P_[0-9]{4}__")
-TAG_TOKEN = re.compile(r"</?(?:b|i|s|a|img)[0-9]+>|<(?:x|soft)[0-9]+/>")
+TAG_TOKEN = re.compile(r"<c[0-9]+>[^<]*</c[0-9]+>|</?(?:b|i|s|a|img)[0-9]+>|<(?:x|soft)[0-9]+/>")
+CODE_TAG = re.compile(r"<c(?P<ident>[0-9]+)>[^<]*</c(?P=ident)>")
+CJK_CHARACTER = r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
 SUMMARY_TEXT = re.compile(r"<(?:summary|figcaption)\b[^>]*>(.*?)</(?:summary|figcaption)\s*>", re.I | re.S)
 DIRECTIVE_LINE = re.compile(r"^[ \t]*(?:\{\{#|\{\{/|\{\{#end|\{\{#tab)")
 FRONT_MATTER = re.compile(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.S)
@@ -142,6 +144,13 @@ def segment_cache_key(segment: Segment) -> str:
                  for ident, value in enumerate(segment.protected)]
     payload = json.dumps([segment.masked, protected, segment.tagged], ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def canonical_tag(tag: str) -> str:
+    if tag.startswith("<c"):
+        match = CODE_TAG.fullmatch(tag)
+        return f"<c{match['ident']}>" if match else tag
+    return tag
 
 
 class TranslationMemory:
@@ -256,6 +265,9 @@ def tag_inline(raw: str) -> tuple[str, tuple[str, ...], tuple[tuple[str, int, in
                 and not masked[:start].endswith("  ") and not after_callout):
             replacements[ident] = f"<soft{ident}/>"
             soft_ids.append(ident)
+        code = re.fullmatch(r"(`+)([^`<>\r\n]{1,60})\1", value)
+        if code:
+            replacements[ident] = f"<c{ident}>{code[2]}</c{ident}>"
 
     # Markdown-it decides which punctuation really opens inline emphasis.
     # Intraword underscores and literal asterisks must stay literal text.
@@ -301,11 +313,11 @@ def tag_inline(raw: str) -> tuple[str, tuple[str, ...], tuple[tuple[str, int, in
 def unmask_inline(segment: Segment, masked: str) -> str:
     expected = segment.placeholders
     found = tuple(TAG_TOKEN.findall(masked) if segment.tagged else MARKER.findall(masked))
-    mandatory = Counter(expected)
+    mandatory = Counter(map(canonical_tag, expected))
     if segment.tagged:
         for ident in segment.soft_ids:
             mandatory.pop(f"<soft{ident}/>", None)
-    observed = Counter(found)
+    observed = Counter(map(canonical_tag, found))
     for ident in segment.soft_ids:
         observed.pop(f"<soft{ident}/>", None)
     if observed != mandatory or any(found.count(f"<soft{ident}/>") > 1 for ident in segment.soft_ids):
@@ -315,7 +327,7 @@ def unmask_inline(segment: Segment, masked: str) -> str:
         pair_lookup = {(kind, opener): (closer, bang) for kind, opener, closer, bang in segment.tag_pairs}
         for match in TAG_TOKEN.finditer(masked):
             tag = match[0]
-            if tag.startswith(("<x", "<soft")):
+            if tag.startswith(("<x", "<soft", "<c")):
                 continue
             if tag.startswith("</"):
                 if not stack or stack.pop() != tag[2:-1]:
@@ -331,6 +343,8 @@ def unmask_inline(segment: Segment, masked: str) -> str:
                 return segment.protected[int(tag[5:-2])]
             if tag.startswith("<x"):
                 return segment.protected[int(tag[2:-2])]
+            if tag.startswith("<c"):
+                return segment.protected[int(CODE_TAG.fullmatch(tag)["ident"])]
             closing = tag.startswith("</")
             name = tag[2:-1] if closing else tag[1:-1]
             kind, number = re.fullmatch(r"(img|[bisa])([0-9]+)", name).groups()
@@ -453,6 +467,11 @@ def plan_page(source: str) -> PagePlan:
             continue
         masked, protected, pairs, soft_ids = tag_inline(raw)
         prose = TAG_TOKEN.sub("", masked).strip()
+        if (any(value.startswith("`") for value in protected)
+                and re.fullmatch(r"\(?[A-Z][A-Za-z0-9]*(?:[ /+–-]+[A-Z][A-Za-z0-9]*)*\)?", prose)):
+            # A code identifier followed only by a product or API name is a
+            # technical label. Asking the model to translate it yields a copy.
+            continue
         if not any(char.isalpha() for char in prose):
             continue
         ident = f"{len(segments):04d}"
@@ -528,6 +547,11 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             continue
         close_tag = f"</{kind}{opener}>"
         masked = re.sub(re.escape(close_tag) + r"(?=\S)", close_tag + " ", masked)
+    # CommonMark cannot close some emphasis spans directly before CJK prose,
+    # especially after punctuation or inline code. A separating space keeps
+    # the delimiters structural when the source had no such boundary.
+    masked = re.sub(r"(</(?:b|i|s)[0-9]+>)(?=" + CJK_CHARACTER + r")", r"\1 ", masked)
+    masked = re.sub(r"(?<=" + CJK_CHARACTER + r")(<(?:b|i|s)[0-9]+>)", r" \1", masked)
     return masked
 
 
@@ -548,7 +572,7 @@ def _schema():
 
 
 def request_segments(client, model: str, language: str, segments: list[Segment], *, usage=None,
-                     feedback=None, previous=None):
+                     feedback=None, previous=None, effort=None):
     """Ask for a numbered JSON array; fall back if the model lacks json_schema."""
     request = [{"id": segment.ident, "text": segment.masked} for segment in segments]
     messages = [
@@ -557,7 +581,9 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "containing exactly the same id values. Translate all reader-visible English prose. "
             "Keep technical names natural. Preserve every paired <b1>, <i1>, <s1>, <a1>, <img1> "
             "tag with its matching close tag and every self-closing <x1/> tag exactly once. "
-            "Keep self-closing <x1/> tags in their source order. A <soft1/> tag is an optional soft paragraph "
+            "A <c1>literal</c1> tag shows protected inline code: keep its numbered pair once; its content "
+            "is restored from the source. Reorder protected tags only when natural in the target language. "
+            "A <soft1/> tag is an optional soft paragraph "
             "break: keep it or replace it with a space, except keep it after a callout marker. "
             "You may reorder whole paired tagged phrases naturally, but keep tag nesting valid and add no Markdown. "
             "Preserve code and link targets with their original phrases. Do not introduce bold, lists, or headings. "
@@ -575,7 +601,7 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
     messages.append({"role": "user", "content": json.dumps({"segments": request}, ensure_ascii=False)})
     arguments = {"model": model, "messages": messages, "temperature": 1}
     if model == "gpt-6-luna":
-        arguments["reasoning_effort"] = "low" if language in {"zh", "ja", "ko", "hi"} else "none"
+        arguments["reasoning_effort"] = effort or "none"
     try:
         response = client.chat.completions.create(**arguments, response_format=_schema())
     except Exception as error:
@@ -654,6 +680,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = request_segments(
                             client, model, language, [segment], usage=usage,
                             feedback=reason, previous=candidate,
+                            effort=("low", "medium")[_attempt],
                         )[segment.ident]
                         candidate = normalize_edge_whitespace(segment, candidate)
                         candidate = restore_tag_boundary_spaces(segment, candidate)
@@ -682,6 +709,11 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                             attempts.append((reason, candidate[:160]))
                     except (ValueError, KeyError):
                         valid = False
+            if not valid and model == "gpt-6-luna":
+                raise RuntimeError(
+                    f"Segment {segment.ident} failed after targeted retries: {reason}; "
+                    f"source={segment.original[:240]!r}; attempts={attempts!r}"
+                )
             if not valid:
                 plain_masked, plain_protected = mask_inline(segment.original, protect_formatting=False)
                 plain_segment = replace(segment, masked=plain_masked, protected=plain_protected)
