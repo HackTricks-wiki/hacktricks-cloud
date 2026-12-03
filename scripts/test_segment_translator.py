@@ -4,11 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from segment_translator import (
     TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment,
+    validate_segment, request_segments,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 
@@ -87,6 +88,25 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertTrue(all(len(item.original) <= 300 for item in plan.segments))
         self.assertEqual(plan.assemble({})[0], source)
         self.assertTrue(all(unmask_inline(item, item.masked) == item.original for item in plan.segments))
+        split_groups = [item for item in plan.segments if item.context]
+        self.assertTrue(split_groups)
+        self.assertEqual(len({item.context_group for item in split_groups}), 1)
+        self.assertTrue(all(item.context == source.rstrip("\n") for item in split_groups))
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with patch("segment_translator.validate_segment", return_value=(True, "")):
+            _output, stats = translate_page(source, "ja", "test-model", client, chunk_size=1)
+        self.assertEqual(completions.calls[0], [item.ident for item in split_groups])
+        self.assertTrue(all("context" in row for row in json.loads(
+            completions.requests[0]["messages"][-1]["content"])["segments"]))
+        self.assertEqual(stats["bare_space_splits"], sum(item.bare_space_split for item in plan.segments))
+
+    def test_bare_space_fragments_carry_sentence_context_and_count(self):
+        source = ("The attacker can use access to read private records and pivot to another service " * 6).strip() + ".\n"
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 2)
+        self.assertGreaterEqual(sum(item.bare_space_split for item in plan.segments), 1)
+        self.assertTrue(all(item.context == source.rstrip("\n") for item in plan.segments))
 
     def test_inline_protection_round_trips_code_links_html_and_citations(self):
         source = ('Read `task_for_pid()` and [the guide](https://example.test/a) '
@@ -197,6 +217,12 @@ class SegmentTranslatorTests(unittest.TestCase):
         )
         self.assertEqual(validate_segment(segment, candidate, "zh"), (True, ""))
 
+    def test_chinese_fragment_with_english_prose_is_rejected(self):
+        source = "This permission allows the attacker to read every secret in the vault and pivot."
+        segment = plan_page(source).segments[0]
+        candidate = "此权限 allows the attacker to read every secret in the vault and pivot."
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "wrong language"))
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)
@@ -211,7 +237,8 @@ class SegmentTranslatorTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, stats = translate_page(source, "de", "test-model", client)
         self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
-        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0, "cache_hits": 0})
+        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0,
+                                 "cache_hits": 0, "bare_space_splits": 0})
         self.assertIn("`protected`", output)
         self.assertEqual(markdown_problems(source, output), [])
 

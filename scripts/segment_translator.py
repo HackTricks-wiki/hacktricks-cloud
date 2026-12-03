@@ -73,6 +73,12 @@ TECHNICAL_REFERENCE = re.compile(
     r"\[[0-9]+\] \[(?:gcloud|kubectl|docker|aws|az|terraform|git|curl|pip|npm|npx)\b[^]]*\]\([^)]+\)",
     re.I,
 )
+TECHNICAL_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9])(?:[A-Za-z][A-Za-z0-9]*(?:[._/:][A-Za-z0-9-]+)+"
+    r"|[A-Za-z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+"
+    r"|[A-Z]{2,}[A-Za-z0-9]*"
+    r"|(?:Azure|Microsoft|Google|Graph|Editor|Admin|Entra|OAuth))(?![A-Za-z0-9])"
+)
 LIST_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?")
 FENCE_LINE = re.compile(r"^[ \t]*(?:```+|~~~+)")
 TABLE_SEPARATOR = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)*[ \t]*\|?[ \t]*$")
@@ -89,6 +95,9 @@ class Segment:
     tag_pairs: tuple[tuple[str, int, int, int], ...] = ()
     tagged: bool = False
     soft_ids: tuple[int, ...] = ()
+    context: str = ""
+    context_group: tuple[int, int] | None = None
+    bare_space_split: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -145,7 +154,10 @@ def segment_cache_key(segment: Segment) -> str:
                     if kind in {"a", "img"}} if segment.tagged else set()
     protected = ["<destination>" if ident in destinations else value
                  for ident, value in enumerate(segment.protected)]
-    payload = json.dumps([segment.masked, protected, segment.tagged], ensure_ascii=False)
+    identity = [segment.masked, protected, segment.tagged]
+    if segment.context:
+        identity.append(segment.context)
+    payload = json.dumps(identity, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -361,11 +373,11 @@ def unmask_inline(segment: Segment, masked: str) -> str:
     return MARKER.sub(lambda match: segment.protected[int(match[0][-6:-2])], masked)
 
 
-def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int]]:
+def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int, str, tuple[int, int] | None, bool]]:
     """Split long prose at sentence boundaries outside protected Markdown."""
     protected = list(PROTECTED.finditer(raw))
     if len(raw) < 320 and len(protected) < 9:
-        return [(offset, offset + len(raw))]
+        return [(offset, offset + len(raw), "", None, False)]
     _masked, _values, pairs, _soft = tag_inline(raw)
     blocked = [match.span() for match in protected]
     blocked.extend((protected[opener].start(), protected[closer].end())
@@ -380,6 +392,7 @@ def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int]]:
     boundaries.append(len(raw))
     spans = []
     for sentence_start, sentence_end in zip(boundaries, boundaries[1:]):
+        fragments = []
         start = sentence_start
         while True:
             protected_count = sum(start <= match.start() < sentence_end for match in protected)
@@ -398,10 +411,14 @@ def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int]]:
             pool = under_limit or choices
             clauses = [item for item in pool if item[1] in ".!?;:,—"]
             pool = clauses or pool
-            chosen = min(pool, key=lambda item: (abs(item[0] - (start + 220)), item[0]))[0]
-            spans.append((offset + start, offset + chosen))
-            start = chosen
-        spans.append((offset + start, offset + sentence_end))
+            chosen = min(pool, key=lambda item: (abs(item[0] - (start + 220)), item[0]))
+            fragments.append((start, chosen[0], chosen not in clauses))
+            start = chosen[0]
+        fragments.append((start, sentence_end, False))
+        context = raw[sentence_start:sentence_end] if len(fragments) > 1 else ""
+        group = (offset + sentence_start, offset + sentence_end) if context else None
+        spans.extend((offset + left, offset + right, context, group, bare_space)
+                     for left, right, bare_space in fragments)
     return spans
 
 
@@ -525,7 +542,7 @@ def plan_page(source: str) -> PagePlan:
              for part in split_long_leaf(source[start:end], start)]
     segments = []
     previous_end = 0
-    for start, end in spans:
+    for start, end, context, context_group, bare_space_split in spans:
         if start < previous_end:
             continue
         raw = source[start:end]
@@ -555,7 +572,8 @@ def plan_page(source: str) -> PagePlan:
         if not any(char.isalpha() for char in prose):
             continue
         ident = f"{len(segments):04d}"
-        segment = Segment(ident, start, end, raw, masked, protected, pairs, True, soft_ids)
+        segment = Segment(ident, start, end, raw, masked, protected, pairs, True, soft_ids,
+                          context, context_group, bare_space_split)
         try:
             if unmask_inline(segment, segment.masked) != raw:
                 raise ValueError("tag round trip changed source text")
@@ -563,7 +581,8 @@ def plan_page(source: str) -> PagePlan:
             # Unusual overlapping emphasis can be legal Markdown. Keep the
             # byte-exact legacy mask for that one leaf instead of guessing.
             legacy_masked, legacy_protected = mask_inline(raw)
-            segment = Segment(ident, start, end, raw, legacy_masked, legacy_protected)
+            segment = Segment(ident, start, end, raw, legacy_masked, legacy_protected,
+                              context=context, context_group=context_group, bare_space_split=bare_space_split)
         segments.append(segment)
         previous_end = end
     return PagePlan(source, tuple(segments))
@@ -586,14 +605,10 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
-    if english_segments(original) and wrong_language(translated, language):
-        # A short Chinese/Japanese/Korean clause can carry many unchanged API
-        # identifiers. The page-level detector still checks the full output.
-        letters = [char for char in translated if char.isalpha()]
-        native = sum(bool(re.fullmatch(CJK_CHARACTER, char)) for char in letters)
-        if not (language in {"ja", "ko", "zh"} and native >= 12
-                and native >= 0.08 * len(letters)):
-            return False, "wrong language"
+    linguistic = re.sub(r"https?://\S+", " ", translated)
+    linguistic = TECHNICAL_TOKEN.sub(" ", linguistic)
+    if english_segments(original) and wrong_language(linguistic, language):
+        return False, "wrong language"
     return True, ""
 
 
@@ -695,11 +710,16 @@ def _schema():
 def request_segments(client, model: str, language: str, segments: list[Segment], *, usage=None,
                      feedback=None, previous=None, effort=None):
     """Ask for a numbered JSON array; fall back if the model lacks json_schema."""
-    request = [{"id": segment.ident, "text": segment.masked} for segment in segments]
+    request = [{**{"id": segment.ident, "text": segment.masked},
+                **({"context": segment.context} if segment.context else {})}
+               for segment in segments]
     messages = [
         {"role": "system", "content": (
             f"Translate the text values into {language}. Return a JSON object with a segments array "
             "containing exactly the same id values. Translate all reader-visible English prose. "
+            "When a row has context, it is the full source sentence shared by neighboring rows. "
+            "Translate only that row's text fragment; the translated fragments will be concatenated "
+            "in order. Use context to preserve natural grammar and meaning across the sentence. "
             "Keep technical names natural. Preserve every paired <b1>, <i1>, <s1>, <a1>, <img1> "
             "tag with its matching close tag and every self-closing <x1/> tag exactly once. "
             "A <c1>literal</c1> tag shows protected inline code: keep its numbered pair once; its content "
@@ -761,9 +781,18 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
     retried = 0
     degraded = 0
     cache_hits = 0
-    for start in range(0, len(plan.segments), chunk_size):
+    batches: list[list[Segment]] = []
+    for segment in plan.segments:
+        if (batches and len(batches[-1]) >= chunk_size
+                and (segment.context_group is None
+                     or segment.context_group != batches[-1][-1].context_group)):
+            batches.append([])
+        if not batches:
+            batches.append([])
+        batches[-1].append(segment)
+    for batch_index, batch in enumerate(batches):
         chunk = []
-        for segment in plan.segments[start:start + chunk_size]:
+        for segment in batch:
             if only_segment is not None and segment.ident != only_segment:
                 translated[segment.ident] = segment.original
                 continue
@@ -780,7 +809,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
         except (ValueError, KeyError) as error:
             # A malformed batch must not discard the rest of the chapter. The
             # targeted requests below can still recover every leaf separately.
-            print(f"Segment batch {start // chunk_size} rejected: {error}", flush=True)
+            print(f"Segment batch {batch_index} rejected: {error}", flush=True)
             initial = {}
         for segment in chunk:
             candidate = initial.get(segment.ident)
@@ -865,4 +894,5 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
     return output, {"segments": 1 if only_segment is not None else len(plan.segments), "retried": retried,
-                    "degraded_to_plain": degraded, "cache_hits": cache_hits}
+                    "degraded_to_plain": degraded, "cache_hits": cache_hits,
+                    "bare_space_splits": sum(item.bare_space_split for item in plan.segments)}
