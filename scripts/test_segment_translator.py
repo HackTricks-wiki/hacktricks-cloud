@@ -1401,6 +1401,28 @@ class CodeLikeLeafCopyTests(unittest.TestCase):
                 self.assertFalse(validate_segment(segment, segment.masked, "uk")[0])
 
 
+class TerminalHardBreakTests(unittest.TestCase):
+    # hi local-cloud-storage segment 0022 in main wave 47147961975: a
+    # verb-final translation moved the closing hard break mid-sentence.
+    SOURCE = ("Intro sentence that is long enough to make this paragraph split at its hard break. " * 3
+              + "In Windows, you can find the folder in `\\Users\\<username>\\Drive`\\\n"
+              + "This folder contains a file called Sync_log.log that records everything the client does.\n")
+
+    def test_moved_terminal_hard_break_returns_to_the_end(self):
+        segment = next(s for s in plan_page(self.SOURCE).segments if "Windows" in s.original)
+        self.assertTrue(segment.original.endswith("\\\n"))
+        code, brk = re.findall(r"<x[0-9]+/>", segment.masked)[-2:]
+        raw = f"Windows में, आप फ़ोल्डर {code}{brk} में पा सकते हैं"
+        self.assertFalse(validate_segment(segment, raw, "hi")[0])
+        fixed = restore_tag_boundary_spaces(segment, raw)
+        self.assertEqual(fixed, f"Windows में, आप फ़ोल्डर {code} में पा सकते हैं{brk}")
+        self.assertEqual(validate_segment(segment, fixed, "hi"), (True, ""))
+
+    def test_inner_hard_break_is_not_moved(self):
+        segment = plan_page("First line\\\nsecond line\n").segments[0]
+        self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
+
+
 class RawHtmlTableCellTests(unittest.TestCase):
     # Shape of the PCR table in aws-nitro-enum.md. Its cells were never
     # planned, so the Japanese chapter kept them in English and failed

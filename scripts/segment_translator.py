@@ -1425,6 +1425,27 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     return leading + masked.strip() + trailing
 
 
+def keep_terminal_hard_break(segment: Segment, masked: str) -> str:
+    """Put a leaf's closing hard break back at the end of the translation.
+
+    "... folder in `C:\\Drive`\\" + newline masks as "... folder in <x0/><x1/>".
+    A verb-final language writes "... <x0/><x1/> में पा सकते हैं", which moves
+    the line break into the middle of the sentence. The break ends the line in
+    every language, so its position is not a translation choice.
+    """
+    edge = re.search(r"(<x[0-9]+/>|__HTC_SEG_P_[0-9]{4}__)\s*\Z", segment.masked)
+    if not edge:
+        return masked
+    token = edge[1]
+    index = int(re.search(r"[0-9]+", token)[0])
+    if (index >= len(segment.protected)
+            or not re.fullmatch(r"(?:\\| {2,})\r?\n[ \t]*", segment.protected[index])
+            or masked.count(token) != 1 or re.search(re.escape(token) + r"\s*\Z", masked)):
+        return masked
+    moved = re.sub(r"(?<=\s)" + re.escape(token) + r"[ \t]+|[ \t]*" + re.escape(token), "", masked, count=1)
+    return moved.rstrip() + token
+
+
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     """Insert only spaces needed to keep emphasis delimiters structural.
 
@@ -1433,6 +1454,7 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     restored afterwards: an extra space after "1. " moves the item's content
     column, so the sub-list below it is no longer nested.
     """
+    masked = keep_terminal_hard_break(segment, masked)
     return normalize_edge_whitespace(segment, _restore_tag_boundary_spaces(segment, masked))
 
 
