@@ -133,7 +133,14 @@ class PagePlan:
 
 
 def segment_cache_key(segment: Segment) -> str:
-    payload = json.dumps([segment.original, segment.masked, segment.tagged], ensure_ascii=False)
+    # Keep source literals in the key, except link/image destinations. Those
+    # destinations are restored from the current source by unmask_inline, so
+    # a path-only edit should reuse the already validated translated prose.
+    destinations = {closer for kind, _opener, closer, _bang in segment.tag_pairs
+                    if kind in {"a", "img"}} if segment.tagged else set()
+    protected = ["<destination>" if ident in destinations else value
+                 for ident, value in enumerate(segment.protected)]
+    payload = json.dumps([segment.masked, protected, segment.tagged], ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

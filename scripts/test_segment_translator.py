@@ -229,6 +229,29 @@ class SegmentTranslatorTests(unittest.TestCase):
         _output, edited = translate_page(source.replace("World", "Planet"), "de", "test-model", client, memory=restored)
         self.assertEqual(edited["cache_hits"], 1)
 
+    def test_link_and_image_destination_edits_reuse_translated_prose(self):
+        source = "Read [the guide](docs/old.md) and ![the diagram](img/old.png) before starting.\n"
+        changed = source.replace("docs/old.md", "docs/new.md").replace("img/old.png", "img/new.png")
+        first_segment = plan_page(source).segments[0]
+        second_segment = plan_page(changed).segments[0]
+        self.assertEqual(segment_cache_key(first_segment), segment_cache_key(second_segment))
+        completions = FakeCompletions(
+            lambda _ident, text, _attempt: text.replace("Read", "Lies")
+            .replace("the guide", "die Anleitung").replace("the diagram", "das Diagramm")
+            .replace("and", "und").replace("before starting", "vor dem Start")
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        memory = TranslationMemory()
+        updates = {}
+        translate_page(source, "de", "test-model", client, memory=memory, pending_updates=updates)
+        memory.record_updates(updates)
+        calls = len(completions.calls)
+        output, stats = translate_page(changed, "de", "test-model", client, memory=memory)
+        self.assertEqual(stats["cache_hits"], 1)
+        self.assertEqual(len(completions.calls), calls)
+        self.assertIn("[die Anleitung](docs/new.md)", output)
+        self.assertIn("![das Diagramm](img/new.png)", output)
+
     def test_invalid_cached_entry_is_retranslated(self):
         segment = plan_page("# Hello world\n").segments[0]
         memory = TranslationMemory({segment_cache_key(segment): "broken <x999/>"})
