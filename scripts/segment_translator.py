@@ -1413,16 +1413,36 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
     return translated
 
 
+def review_request_failed(error: Exception) -> bool:
+    """Return True for a failed model request or answer, not for a bug in this file.
+
+    The client is passed in, so this module does not import openai. Its
+    connection, timeout, rate-limit and server errors come from the openai,
+    httpx or httpcore packages. A malformed answer raises ValueError,
+    KeyError or IndexError, and socket errors are OSError.
+    """
+    package = type(error).__module__.partition(".")[0]
+    return package in {"openai", "httpx", "httpcore"} or isinstance(error, (ValueError, KeyError, IndexError, OSError))
+
+
 def review_unchanged_copies(client, model: str, language: str, copies: list[Segment],
-                            translated: dict[str, str], usage, pending_updates) -> None:
-    """Ask once more for leaves the model returned unchanged; keep the copy if the answer fails."""
+                            translated: dict[str, str], usage, pending_updates) -> bool:
+    """Ask once more for leaves the model returned unchanged.
+
+    The earlier copy already passed validation, so a failed review request
+    keeps it and returns False for the page stats. The review must never fail
+    the translation job by itself.
+    """
     if not copies:
-        return
+        return True
     try:
         answers = request_segments(client, model, language, copies, usage=usage, review_copies=True)
-    except (ValueError, KeyError) as error:
-        print(f"Unchanged-copy review skipped: {error}", flush=True)
-        return
+    except Exception as error:
+        if not review_request_failed(error):
+            raise
+        print(f"::warning::Unchanged-copy review failed; keeping {len(copies)} validated copies: "
+              f"{type(error).__name__}: {error}", flush=True)
+        return False
     for segment in copies:
         candidate = normalize_edge_whitespace(segment, answers[segment.ident])
         candidate = restore_tag_boundary_spaces(segment, candidate)
@@ -1432,6 +1452,7 @@ def review_unchanged_copies(client, model: str, language: str, copies: list[Segm
         translated[segment.ident] = render_translated_segment(segment, candidate)
         if pending_updates is not None:
             pending_updates[segment_cache_key(segment)] = candidate
+    return True
 
 
 def translate_page(source: str, language: str, model: str, client, *, fallback_model=None, usage=None,
@@ -1446,6 +1467,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
     degraded = 0
     cache_hits = 0
     reviewed_copies = 0
+    failed_copy_reviews = 0
     batches: list[list[Segment]] = []
     for segment in plan.segments:
         if (batches and len(batches[-1]) >= chunk_size
@@ -1471,7 +1493,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 if unchanged_reader_copy(segment, cached, language):
                     copies.append(segment)
         if not chunk:
-            review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates)
+            if not review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates):
+                failed_copy_reviews += 1
             reviewed_copies += len(copies)
             continue
         try:
@@ -1565,11 +1588,13 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     pending_updates[segment_cache_key(segment)] = candidate
                 if unchanged_reader_copy(segment, candidate, language):
                     copies.append(segment)
-        review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates)
+        if not review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates):
+            failed_copy_reviews += 1
         reviewed_copies += len(copies)
     normalize_fragment_boundaries(plan, translated, language)
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
     return output, {"segments": 1 if only_segment is not None else len(plan.segments), "retried": retried,
                     "degraded_to_plain": degraded, "cache_hits": cache_hits, "reviewed_copies": reviewed_copies,
+                    "failed_copy_reviews": failed_copy_reviews,
                     "bare_space_splits": sum(item.bare_space_split for item in plan.segments)}

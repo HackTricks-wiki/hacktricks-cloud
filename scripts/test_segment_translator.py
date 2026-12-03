@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import re
 import tempfile
@@ -615,7 +617,8 @@ class SegmentTranslatorTests(unittest.TestCase):
         output, stats = translate_page(source, "de", "test-model", client)
         self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
         self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0,
-                                 "cache_hits": 0, "reviewed_copies": 0, "bare_space_splits": 0})
+                                 "cache_hits": 0, "reviewed_copies": 0, "failed_copy_reviews": 0,
+                                 "bare_space_splits": 0})
         self.assertIn("`protected`", output)
         self.assertEqual(markdown_problems(source, output), [])
 
@@ -653,6 +656,45 @@ class SegmentTranslatorTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, _stats = translate_page(source, "es", "test-model", client)
         self.assertEqual(output, source)
+
+    def test_review_api_error_keeps_the_valid_copy(self):
+        # The client is passed in, so the test builds errors shaped like the
+        # openai package's own classes instead of importing openai.
+        api_error = type("APIConnectionError", (Exception,), {"__module__": "openai._exceptions"})
+        rate_limit = type("RateLimitError", (Exception,), {"__module__": "openai._exceptions"})
+        source = "## Defensive guidance\n\nThe attacker reads the token.\n"
+        for error in (api_error("Connection error."), rate_limit("429 Too Many Requests"),
+                      ConnectionError("reset by peer"), TimeoutError("timed out")):
+            with self.subTest(error=type(error).__name__):
+                completions = FakeCompletions(lambda _ident, text, _attempt: text.replace(
+                    "The attacker reads the token.", "El atacante lee el token."))
+                first = completions.create
+                def create(**kwargs):
+                    if completions.calls:
+                        raise error
+                    return first(**kwargs)
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+                updates = {}
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    output, stats = translate_page(source, "es", "test-model", client, pending_updates=updates)
+                self.assertEqual(output, "## Defensive guidance\n\nEl atacante lee el token.\n")
+                self.assertEqual((stats["reviewed_copies"], stats["failed_copy_reviews"]), (1, 1))
+                self.assertIn("::warning::Unchanged-copy review failed", printed.getvalue())
+                self.assertIn(type(error).__name__, printed.getvalue())
+                # The first-pass copy stays cached; the next run reviews the cache hit.
+                self.assertIn("Defensive guidance", updates.values())
+
+    def test_review_programming_error_is_not_hidden(self):
+        source = "## Defensive guidance\n"
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        first = completions.create
+        def create(**kwargs):
+            if completions.calls:
+                raise TypeError("bug in the review request")
+            return first(**kwargs)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with self.assertRaises(TypeError):
+            translate_page(source, "es", "test-model", client)
 
     def test_cached_unchanged_heading_is_reviewed(self):
         source = "## Race timeline\n"
