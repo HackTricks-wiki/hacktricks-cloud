@@ -12,6 +12,7 @@ import hashlib
 import gzip
 import os
 import re
+import string
 import threading
 import tempfile
 import unicodedata
@@ -318,9 +319,15 @@ HTTP_REQUEST_LINE = re.compile(
 )
 
 
+# An absolute file path with at least two parts, such as /etc/postfix/transport.
+# Its last part ("transport") is a file name, not a reader word.
+UNIX_ABSOLUTE_PATH = re.compile(r"(?<![\w/.~-])~?/[A-Za-z0-9_.+@%-]+(?:/[A-Za-z0-9_.+@%-]+)+/?")
+
+
 def technical_literal_remainder(visible: str) -> str:
     """Leave ordinary reader words visible after removing technical atoms."""
     visible = HTTP_REQUEST_LINE.sub(" ", visible)
+    visible = UNIX_ABSOLUTE_PATH.sub(" ", visible)
 
     def strip_atom(match):
         atom = match[0]
@@ -1266,6 +1273,33 @@ CITED_TITLE_LEAF = re.compile(
 )
 
 
+def url_identifier_title(title: str, url: str) -> bool:
+    """Accept a citation title made only of identifiers spelled in its URL.
+
+    "[3] [Jonathan Salwan — ROPgadget](https://github.com/JonathanSalwan/ROPgadget)"
+    names an author and a repository. Split at separators such as "—", ":" or
+    ",", every part must equal one URL host label or path part written without
+    "-" or "_" (a joined name such as "JonathanSalwan", not a slug such as
+    "managing-protected-branches"). A one-word part must also look like a name
+    (mixed case or a digit), and no word may be an English function word.
+    """
+    url_parts = {part.casefold() for part in re.split(r"[/.?#=&:]+", url.split("://", 1)[-1])
+                 if part and re.fullmatch(r"[A-Za-z0-9]+", part)}
+    groups = [group.split() for group in re.split(r"\s+[—–|:,/-]\s+|[,:]\s+", title.strip()) if group.strip()]
+    if len(groups) < 2:
+        return False
+    for words in groups:
+        if not all(re.fullmatch(r"[A-Za-z0-9]+", word) for word in words):
+            return False
+        if any(word.casefold() in ENGLISH_FUNCTION_WORDS for word in words):
+            return False
+        if "".join(words).casefold() not in url_parts:
+            return False
+        if len(words) == 1 and not NAME_SHAPE.search(words[0][1:]):
+            return False
+    return True
+
+
 def localized_cited_title(segment: Segment, language: str) -> bool:
     """Accept an unchanged cited title only when it is already in the target language."""
     match = CITED_TITLE_LEAF.fullmatch(segment.original.strip())
@@ -1383,7 +1417,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
-                                                    or cited_identifier_title(reference[1], reference[2])))
+                                                    or cited_identifier_title(reference[1], reference[2])
+                                                    or url_identifier_title(reference[1], reference[2])))
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
             and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
@@ -1456,6 +1491,13 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     """
     masked = keep_terminal_hard_break(segment, masked)
     return normalize_edge_whitespace(segment, _restore_tag_boundary_spaces(segment, masked))
+
+
+def markdown_punctuation(char: str) -> bool:
+    """CommonMark's punctuation for delimiter flanking: ASCII punctuation such
+    as "+" or "$", or any Unicode P or S character. "**glibc 2.32+**에서" does
+    not close the bold, because "+" precedes the delimiter and a letter follows."""
+    return char in string.punctuation or unicodedata.category(char)[0] in "PS"
 
 
 def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
@@ -1575,7 +1617,7 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             needs_space = ((source_space and (following == "<" or following.isascii())) or
                            (following and following.isalnum() and
                             (delimiter == "_" or
-                             (preceding and unicodedata.category(preceding).startswith("P")))))
+                             (preceding and markdown_punctuation(preceding)))))
             if needs_space and following and not following.isspace():
                 masked = masked[:closing.end()] + " " + masked[closing.end():]
     # CommonMark cannot close emphasis after punctuation or code directly
@@ -1584,13 +1626,13 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         before = masked[match.start() - 1:match.start()]
         after = masked[match.end():match.end() + 1]
         if (after and re.fullmatch(CJK_CHARACTER, after) and after.isalpha()
-                and before and (before == ">" or unicodedata.category(before).startswith("P"))):
+                and before and (before == ">" or markdown_punctuation(before))):
             masked = masked[:match.end()] + " " + masked[match.end():]
     for match in reversed(list(re.finditer(r"<(?:b|i|s)[0-9]+>", masked))):
         before = masked[match.start() - 1:match.start()]
         after = masked[match.end():match.end() + 1]
         if (before and re.fullmatch(CJK_CHARACTER, before) and before.isalpha()
-                and after and (after == "<" or unicodedata.category(after).startswith("P"))):
+                and after and (after == "<" or markdown_punctuation(after))):
             masked = masked[:match.start()] + " " + masked[match.start():]
     # A standalone bold math symbol such as **+** needs the source's word
     # boundaries to remain visible when CJK prose moves next to it.

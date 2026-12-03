@@ -11,7 +11,7 @@ from unittest.mock import patch
 from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
-    restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
+    restore_tag_boundary_spaces, url_identifier_title, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
     SPANISH_LEAF, spanish_leaf,
 )
@@ -1421,6 +1421,36 @@ class TerminalHardBreakTests(unittest.TestCase):
     def test_inner_hard_break_is_not_moved(self):
         segment = plan_page("First line\\\nsecond line\n").segments[0]
         self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
+
+
+class WaveRejectShapeTests(unittest.TestCase):
+    # Rejected leaves from main wave 47147961975.
+    def test_bold_ending_in_ascii_symbol_before_hangul_particle_gets_a_space(self):
+        source = ("On **glibc 2.32+**, if you finish with tcache poisoning, remember that "
+                  "**safe-linking** protects the singly linked freelist pointer:\n")
+        segment = plan_page(source).segments[0]
+        raw = ("<b0>glibc 2.32+</b0>에서 tcache poisoning으로 마무리한다면, <b2>safe-linking</b2>이 "
+               "단일 연결 프리리스트 포인터를 보호한다는 점을 기억하세요:")
+        self.assertFalse(validate_segment(segment, raw, "ko")[0])
+        fixed = restore_tag_boundary_spaces(segment, raw)
+        self.assertIn("</b0> 에서", fixed)
+        self.assertIn("</b2>이", fixed)
+        self.assertEqual(validate_segment(segment, fixed, "ko"), (True, ""))
+
+    def test_citation_title_that_spells_its_url_identifiers_may_stay_unchanged(self):
+        segment = plan_page("[3] [Jonathan Salwan — ROPgadget](https://github.com/JonathanSalwan/ROPgadget)\n").segments[0]
+        self.assertEqual(validate_segment(segment, segment.masked, "tr"), (True, ""))
+        for title, url in (("Managing protected branches", "https://docs.github.com/x/managing-protected-branches"),
+                           ("Exploitation — Tutorial", "https://x.com/Exploitation/Tutorial"),
+                           ("Notes on the ROPgadget tool", "https://github.com/JonathanSalwan/ROPgadget")):
+            self.assertFalse(url_identifier_title(title, url), title)
+
+    def test_bold_absolute_path_may_stay_unchanged(self):
+        segment = plan_page("**/etc/postfix/transport**\n").segments[0]
+        self.assertTrue(technical_literal_copy(segment))
+        self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+        for source in ("Edit /etc/postfix/transport to route mail", "**/etc/passwd file**"):
+            self.assertFalse(technical_literal_copy(plan_page(source + "\n").segments[0]), source)
 
 
 class RawHtmlTableCellTests(unittest.TestCase):
