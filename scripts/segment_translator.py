@@ -880,6 +880,12 @@ class TranslationMemory:
             self.rows.pop(key, None)
         return None
 
+    def forget(self, keys) -> None:
+        """Drop cached leaves, so the next pages translate them again."""
+        with self._lock:
+            for key in keys:
+                self.rows.pop(key, None)
+
     def record_updates(self, updates: dict[str, str]) -> None:
         with self._lock:
             self.rows.update(updates)
