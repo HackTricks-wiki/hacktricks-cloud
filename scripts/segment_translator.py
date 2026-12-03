@@ -392,11 +392,15 @@ def command_line_copy(visible: str) -> bool:
     tokens = re.findall(r"\"[^\"\n]*\"|'[^'\n]*'|\S+", visible.strip())
     if tokens[:1] == ["sudo"]:
         tokens = tokens[1:]
-    if len(tokens) < 2 or not re.fullmatch(rf"(?:{CLI_PROGRAMS}|{'|'.join(sorted(CLI_LITERAL_NAMES))})", tokens[0]):
+    if len(tokens) < 2 or tokens[0] not in CLI_PROGRAM_NAMES:
         return False
     if not any(COMMAND_OPTION.fullmatch(token) for token in tokens[1:]):
         return False
     return not any(token.casefold() in ENGLISH_FUNCTION_WORDS for token in tokens[1:] if token.isalpha())
+
+
+# A placeholder argument such as <filename> or \<path/core>.
+COMMAND_PLACEHOLDER = re.compile(r"(?:--?[A-Za-z0-9-]+=)?\\?<[A-Za-z0-9_./-]+>")
 
 
 REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
@@ -527,6 +531,10 @@ POWERSHELL_VERBS = (
     "Revoke|Save|Search|Select|Send|Set|Show|Skip|Split|Start|Stop|Submit|Suspend|Sync|Test|Trace|"
     "Unblock|Uninstall|Unlock|Unprotect|Unregister|Update|Use|Wait|Watch|Write"
 )
+# A media type such as image/png or application/xhtml+xml.
+MIME_TYPE = re.compile(r"(?:application|audio|font|image|message|multipart|text|video)/[a-z0-9][a-z0-9.+-]*")
+# C#, F#: language names; file.php#.png: a file name with a URL fragment.
+LITERAL_NAME_TOKEN = re.compile(r"[A-Z]#|[A-Za-z0-9_-]+\.[a-z0-9]{1,5}#[A-Za-z0-9_.-]*")
 IDENTIFIER_TOKEN = re.compile(
     rf"(?:{POWERSHELL_VERBS})-[A-Z][A-Za-z0-9]*"  # Get-MgGroup: a PowerShell cmdlet
     r"|[^/]*(?:[0-9_]|::|[a-z][A-Z]|[A-Z]{2,}[a-z])[^/]*"  # ESC15, jwt_audience, ICertRequest::Submit, ROADtools
@@ -534,7 +542,7 @@ IDENTIFIER_TOKEN = re.compile(
     r"|\.?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"  # Az.Automation, dpapi.py, .phps
 )
 CLI_PROGRAM_NAMES = frozenset(CLI_PROGRAMS.split("|")) | CLI_LITERAL_NAMES | frozenset(
-    "adb aapt doctl frida objection openssl nmap sqlmap msfconsole netsh wmic certutil".split())
+    "adb aapt doctl frida objection openssl nmap sqlmap msfconsole netsh wmic certutil gdb".split())
 NAME_TOKEN_EDGE = "\"'“”‘’()[]{}*_!?:;,.…<>"
 # Small words that join English compounds such as "end-to-end" or "out-of-band".
 COMPOUND_JOINERS = ENGLISH_FUNCTION_WORDS | frozenset("a an as at by in of on to up per non via".split())
@@ -554,10 +562,12 @@ def identifier_token(token: str) -> bool:
     avahi-browse). "read-only", "end-to-end" and "Import/export" are English,
     so they are not identifiers.
     """
+    if MIME_TYPE.fullmatch(token):
+        return True
     if "/" in token:
         parts = [part for part in token.split("/") if part]
         return len(parts) > 1 and all(part.isdigit() or identifier_token(part) for part in parts)
-    if token in CLI_PROGRAM_NAMES or IDENTIFIER_TOKEN.fullmatch(token):
+    if token in CLI_PROGRAM_NAMES or IDENTIFIER_TOKEN.fullmatch(token) or LITERAL_NAME_TOKEN.fullmatch(token):
         return True
     if token.isalpha() and token.isupper() and len(token) > 1:
         return token.casefold() not in COMMON_ENGLISH_WORDS
@@ -734,6 +744,120 @@ def book_name(phrase: str) -> bool:
                    if (start, end) != (0, len(folded)))
 
 
+# One escaped HTML tag shown as text, such as \\<link rel="prerender" href=".."/>.
+HTML_TAG_LITERAL = re.compile(r'\\?<[a-z][a-z0-9-]*(?:\s+[a-z][a-z-]*="[^"\n]*")*\s*/?>')
+
+
+def html_tag_literal_copy(segment: Segment) -> bool:
+    """Accept an unchanged leaf that is only one HTML tag written as text.
+
+    Pages show tags such as \\<form method="GET" action="..."> as examples.
+    The tag name and attributes are code, so every language keeps them.
+    """
+    # The escaped "\\<" is masked as an inline tag, so read the source text.
+    return bool(HTML_TAG_LITERAL.fullmatch(segment.original.strip()))
+
+
+def placeholder_command_copy(segment: Segment) -> bool:
+    """Accept an unchanged command whose placeholder is written as \\<name>.
+
+    The escaped "\\<" is masked as an inline tag, so the visible text of
+    "adb shell screencap \\<filename>" loses its placeholder. The source
+    text keeps it.
+    """
+    tokens = segment.original.split()
+    if tokens[:1] == ["sudo"]:
+        tokens = tokens[1:]
+    # The placeholder ends the command, so no reader words can follow it.
+    if len(tokens) < 2 or tokens[0] not in CLI_PROGRAM_NAMES or not COMMAND_PLACEHOLDER.fullmatch(tokens[-1]):
+        return False
+    middle = tokens[1:-1]
+    return len(middle) <= 3 and all(
+        COMMAND_OPTION.fullmatch(token) or COMMAND_PLACEHOLDER.fullmatch(token)
+        or (re.fullmatch(r"[a-z][a-z0-9-]*", token) and token not in ENGLISH_FUNCTION_WORDS)
+        for token in middle)
+
+
+# An Azure permission such as Microsoft.ServiceBus/namespaces/[queues|topics]/authorizationRules/write.
+AZURE_PERMISSION = re.compile(r"Microsoft\.[A-Za-z]+(?:\.[A-Za-z]+)*(?:/(?:\*|[A-Za-z]+|\[[A-Za-z]+(?:\|[A-Za-z]+)+\]))+")
+
+
+def azure_permission_copy(segment: Segment) -> bool:
+    """Accept an unchanged leaf that is one Azure permission string."""
+    return bool(AZURE_PERMISSION.fullmatch(segment.original.strip()))
+
+
+def cited_url_title_copy(segment: Segment) -> bool:
+    """Accept an unchanged numbered reference whose title only names its source.
+
+    Examples: "[4] [pwntools - pwnlib.fmtstr](https://docs.pwntools.com/...)"
+    and "[30] [0xdf — HTB: Nexus](https://0xdf.gitlab.io/.../htb-nexus.html)".
+    The title must name the site of its own URL ("pwntools", "0xdf"). Other
+    words must be identifiers, book names (see book_name) or at most one
+    uncommon word of the URL path ("Nexus"). Titles that are English still need
+    a translation: "[3] [Azure CLI az sig image-definition command reference]"
+    does not name its site, and "[8] [medium.com - Managing Branches]
+    (https://medium.com/managing-branches)" repeats two words of its slug.
+    """
+    match = REFERENCE_LEAF.fullmatch(segment.original.strip())
+    if not match:
+        return False
+    host = re.match(r"https?://([^/?#]+)", match["url"])
+    if not host:
+        return False
+    host_words = {word.casefold() for word in re.findall(r"[A-Za-z0-9]+", host[1])}
+    path_words = {word.casefold() for word in re.findall(r"[A-Za-z0-9]+", match["url"][host.end():])}
+    cited = path_only = 0
+    for item in NAME_ITEM_SEPARATOR.split(match["label"]):
+        tokens = [token.strip(NAME_TOKEN_EDGE) for token in item.split()]
+        for token in (token for token in tokens if re.search(r"[A-Za-z]", token)):
+            word = token.casefold()
+            if word in ENGLISH_FUNCTION_WORDS:
+                return False
+            if word in host_words:
+                cited += 1
+            elif identifier_token(token) or book_name(token):
+                continue
+            elif word in path_words and word not in COMMON_ENGLISH_WORDS:
+                # One page name from the URL path, such as "Nexus" in
+                # .../htb-nexus.html. Slugs often repeat a whole English
+                # title, so a second path word means the title is prose.
+                path_only += 1
+            else:
+                return False
+    return cited > 0 and path_only <= 1
+
+
+# Names that the English book uses too rarely for book_name to prove them.
+# Each one was reviewed in the leaf where a translation kept it (Main run
+# 47201127921, Cloud run 47197637792). They are not English words, so they
+# stay unchanged in every language.
+REVIEWED_NAMES = frozenset({
+    "Merlin Transformers4Rec",        # NVIDIA Merlin Transformers4Rec (AI-Models-RCE.md)
+    "joblib",                         # Python package (AI-Models-RCE.md)
+    "Bettercap",                      # network tool (pentesting-network/README.md)
+    "Adafruit Feather nRF52840 Express",  # board name, cited from adafruit.com
+    "Vim",                            # editor, cited from vimhelp.org
+    "HackTheBox", "Multimaster", "IppSec",  # machine and author of a cited video
+    "rabbitmqadmin",                  # RabbitMQ CLI, cited from its GitHub repository
+    "cups-browsed", "libcupsfilters", "libppd", "cups-filters",  # CUPS packages
+    "chrony", "chronyc",              # NTP daemon and client
+    "Invoice Ninja",                  # web application (laravel.md)
+    "Microsoft Defender for Storage",  # Azure product
+    "pnpm", "BlazeDS", "ColdFusion", "Mongoose",
+    "Seccon En", "Web Piyosay",       # CTF and challenge name of a cited write-up
+})
+# English words that are also names. They count as names only next to the
+# names that show which product they mean: "npm, Yarn, pnpm" is a list of
+# package managers, but "Yarn" alone may be the English word.
+REVIEWED_NAMES_IN_CONTEXT = {
+    "Yarn": {"npm", "pnpm"},
+    "Flex": {"AMF", "BlazeDS", "ColdFusion"},
+    "Express": {"Node.js", "Mongoose"},
+    "pickle": {"joblib"},
+}
+
+
 def product_name_copy(segment: Segment) -> bool:
     """Accept an unchanged leaf made only of product names and identifiers.
 
@@ -747,6 +871,13 @@ def product_name_copy(segment: Segment) -> bool:
     """
     syntax = TAG_TOKEN if segment.tagged else MARKER
     visible = syntax.sub(" ", segment.masked)
+    leaf_words = {token.strip(NAME_TOKEN_EDGE) for token in re.split(r"[\s,/()+]+", visible)}
+
+    def name(phrase: str) -> bool:
+        context = REVIEWED_NAMES_IN_CONTEXT.get(phrase)
+        return (phrase in REVIEWED_NAMES or bool(context and context & leaf_words)
+                or book_name(phrase))
+
     names = 0
     for item in NAME_ITEM_SEPARATOR.split(visible):
         tokens = [token.strip(NAME_TOKEN_EDGE) for token in item.split()]
@@ -754,7 +885,7 @@ def product_name_copy(segment: Segment) -> bool:
         index = 0
         while index < len(tokens):
             for size in range(min(4, len(tokens) - index), 0, -1):
-                if book_name(" ".join(tokens[index:index + size])):
+                if name(" ".join(tokens[index:index + size])):
                     names += 1
                     index += size
                     break
@@ -1716,7 +1847,11 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                                                    or cited_command_reference(segment)
                                                    or tool_name_list_copy(segment)
                                                    or identifier_name_copy(segment)
-                                                   or product_name_copy(segment)):
+                                                   or product_name_copy(segment)
+                                                   or html_tag_literal_copy(segment)
+                                                   or placeholder_command_copy(segment)
+                                                   or azure_permission_copy(segment)
+                                                   or cited_url_title_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
