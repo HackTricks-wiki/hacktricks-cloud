@@ -779,6 +779,7 @@ class SegmentTranslatorTests(unittest.TestCase):
             "cups-browsed, libcupsfilters, libppd, cups-filters\n",
             "chrony / chronyc (UDP/323)\n",
             "Invoice Ninja ≤v5 (CVE-2024-55555)\n",
+            "Microsoft Defender for Storage (`Malicious file uploaded to storage account`)\n",
             "Microsoft Defender for Storage (`Unusual deletion in a storage account`)\n",
             "JavaScript/TypeScript (npm, Yarn, pnpm)\n",
             "AMF (Flex / BlazeDS / ColdFusion)\n",
