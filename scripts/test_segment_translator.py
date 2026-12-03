@@ -139,6 +139,19 @@ class SegmentTranslatorTests(unittest.TestCase):
                                    for item in plan.segments})
         self.assertIn("{{#ref}}\n../english-target.md\n{{#endref}}", output)
 
+    def test_references_heading_is_reserved_for_footer_localization(self):
+        source = "# Guide\n\n## References\n\n- [1] [A useful reference](https://example.test/a)\n"
+        plan = plan_page(source)
+        self.assertFalse(any(item.original == "References" for item in plan.segments))
+        self.assertTrue(any("A useful reference" in item.original for item in plan.segments))
+
+    def test_callout_kind_is_protected(self):
+        source = "> [!CAUTION]\n> Read the warning.\n"
+        plan = plan_page(source)
+        callout = next(item for item in plan.segments if "CAUTION" in item.original)
+        self.assertNotIn("CAUTION", callout.masked)
+        self.assertEqual(unmask_inline(callout, callout.masked), callout.original)
+
 
 if __name__ == "__main__":
     unittest.main()

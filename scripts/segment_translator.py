@@ -20,6 +20,7 @@ from translation_quality import (
 
 PROTECTED = re.compile(
     r"<sup\b[^>]*>.*?</sup>"
+    r"|\[![A-Za-z]+\]"
     r"|\{\{#[^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
@@ -34,6 +35,7 @@ PROTECTED = re.compile(
 )
 PROTECTED_PLAIN = re.compile(
     r"<sup\b[^>]*>.*?</sup>"
+    r"|\[![A-Za-z]+\]"
     r"|\{\{#[^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
@@ -221,7 +223,8 @@ def plan_page(source: str) -> PagePlan:
             if front and start < front.end():
                 continue
             raw = source[start:end]
-            if raw.lstrip().startswith("## References") or DIRECTIVE_LINE.match(raw):
+            line = source[offsets[token.map[0]]:offsets[token.map[0] + 1]].strip()
+            if line == "## References" or DIRECTIVE_LINE.match(raw):
                 continue
             spans.append((start, end))
             lower_bound = end

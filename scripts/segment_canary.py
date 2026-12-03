@@ -43,9 +43,19 @@ def main() -> None:
             counts["cached_input"] += getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
             counts["requests"] += 1
 
-        translated, stats = translate_page(
-            source, arguments.language, model, client, usage=capture_usage,
-        )
+        try:
+            translated, stats = translate_page(
+                source, arguments.language, model, client, usage=capture_usage,
+            )
+        except Exception as error:
+            result = {
+                "language": arguments.language, "path": str(path), "model": model,
+                "valid": False, "problems": [f"segment translation failed: {error}"],
+                "segment_stats": None, "usage": counts, "sample_diff": [],
+            }
+            results.append(result)
+            print(json.dumps(result), flush=True)
+            continue
         candidate_path = Path(arguments.output).parent / "translated" / arguments.language / path
         candidate_path.parent.mkdir(parents=True, exist_ok=True)
         candidate_path.write_text(translated, encoding="utf-8")
