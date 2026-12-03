@@ -875,6 +875,46 @@ class SegmentTranslatorTests(unittest.TestCase):
                 if source in prose[2:]:
                     self.assertEqual(validate_segment(segment, segment.masked, 'ja')[0], False)
 
+    def test_unchanged_linked_tool_name_list_is_accepted(self):
+        # Korean runs 47042413806 and 47045103582 rejected the CMS scanner list in
+        # network-services-pentesting/pentesting-web/README.md as "English prose
+        # copied", although every retry correctly kept the tool names unchanged.
+        source = (
+            "[**Clusterd**](https://github.com/hatRiot/clusterd)**:** [**JBoss**](jboss.md)**, ColdFusion, WebLogic,** [**Tomcat**](tomcat/index.html)**, Railo, Axis2, Glassfish**\\\n"
+            "[**CMSScan**](https://github.com/ajinabraham/CMSScan): [**WordPress**](wordpress.md), [**Drupal**](drupal/index.html), **Joomla**, **vBulletin** websites for Security issues. (GUI)\\\n"
+            "[**VulnX**](https://github.com/anouarbensaad/vulnx)**:** [**Joomla**](joomla.md)**,** [**Wordpress**](wordpress.md)**,** [**Drupal**](drupal/index.html)**, PrestaShop, Opencart**\\\n"
+            "**CMSMap**: [**(W)ordpress**](wordpress.md)**,** [**(J)oomla**](joomla.md)**,** [**(D)rupal**](drupal/index.html) **or** [**(M)oodle**](moodle.md)\\\n"
+            "[**droopscan**](https://github.com/droope/droopescan)**:** [**Drupal**](drupal/index.html)**,** [**Joomla**](joomla.md)**,** [**Moodle**](moodle.md)**, Silverstripe,** [**Wordpress**](wordpress.md)\n"
+            "\n"
+            "[**PrivescCheck**](https://github.com/itm4n/PrivescCheck)\\\n"
+            "[**PowerSploit-Privesc(PowerUP)**](https://github.com/PowerShellMafia/PowerSploit)\n"
+        )
+        segments = plan_page(source).segments
+        needs_translation = ("websites for Security issues", " **or** ")
+        for segment in segments:
+            with self.subTest(source=segment.original[:60]):
+                copied = validate_segment(segment, segment.masked, 'ko')
+                if any(text in segment.original for text in needs_translation):
+                    self.assertEqual(copied, (False, 'English prose copied'))
+                else:
+                    self.assertEqual(copied, (True, ''))
+        self.assertTrue(any("Clusterd" in segment.original for segment in segments))
+
+    def test_copied_english_words_in_a_linked_list_are_still_rejected(self):
+        for source in (
+            "**Tools:** [Enumeration](a.md), Exploitation, Persistence\n",
+            "[Enumeration](a.md)**, Exploitation, Persistence**\n",
+            "[**Basic**](a.md)**, Information, Usage**\n",
+            "[**Scanner**](a.md): Web Cache, Poisoning\n",
+            "[**Clusterd**](https://github.com/hatRiot/clusterd): websites for Security issues\n",
+            "[Railo](a.md) is used by Tomcat\n",
+            "**Railo**, **Glassfish**, **Opencart**\n",
+        ):
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, 'ko'),
+                                 (False, 'English prose copied'))
+
     def test_soft_break_can_be_replaced_with_space(self):
         source = "The first line\ncontinues on the second line.\n"
         segment = plan_page(source).segments[0]
