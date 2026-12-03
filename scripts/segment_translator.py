@@ -36,6 +36,7 @@ MARKER = re.compile(r"__HTC_SEG_P_[0-9]{4}__")
 SUMMARY_TEXT = re.compile(r"<(?:summary|figcaption)\b[^>]*>(.*?)</(?:summary|figcaption)\s*>", re.I | re.S)
 DIRECTIVE_LINE = re.compile(r"^[ \t]*(?:\{\{#|\{\{/|\{\{#end|\{\{#tab)")
 FRONT_MATTER = re.compile(r"\A---\r?\n.*?\r?\n---(?:\r?\n|\Z)", re.S)
+REF_BLOCK = re.compile(r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}")
 LIST_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?")
 FENCE_LINE = re.compile(r"^[ \t]*(?:```+|~~~+)")
 TABLE_SEPARATOR = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)*[ \t]*\|?[ \t]*$")
@@ -203,6 +204,7 @@ def plan_page(source: str) -> PagePlan:
     """Find inline leaf text with markdown-it maps; leave code and syntax out."""
     offsets = markdown_line_offsets(source)
     front = FRONT_MATTER.match(source)
+    reference_blocks = tuple(match.span() for match in REF_BLOCK.finditer(source))
     spans = []
     lower_bound = 0
     for token in parsed_markdown(source).tokens:
@@ -228,6 +230,9 @@ def plan_page(source: str) -> PagePlan:
         if start < previous_end:
             continue
         raw = source[start:end]
+        if any(start < protected_end and end > protected_start
+               for protected_start, protected_end in reference_blocks):
+            continue
         masked, protected = mask_inline(raw)
         prose = MARKER.sub("", masked).strip()
         if not any(char.isalpha() for char in prose):

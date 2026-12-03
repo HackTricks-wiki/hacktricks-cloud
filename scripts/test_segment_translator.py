@@ -122,6 +122,14 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertTrue(any("This explains" in item.original for item in plan.segments))
         self.assertFalse(any("echo hello" in item.original for item in plan.segments))
 
+    def test_ref_block_is_byte_identical(self):
+        source = "# Guide\n\n{{#ref}}\n../english-target.md\n{{#endref}}\n\nAn explanation follows.\n"
+        plan = plan_page(source)
+        self.assertFalse(any("english-target" in item.original for item in plan.segments))
+        output, _ = plan.assemble({item.ident: item.original.replace("explanation", "Erklärung")
+                                   for item in plan.segments})
+        self.assertIn("{{#ref}}\n../english-target.md\n{{#endref}}", output)
+
 
 if __name__ == "__main__":
     unittest.main()
