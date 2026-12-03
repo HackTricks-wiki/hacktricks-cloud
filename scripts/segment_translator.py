@@ -401,6 +401,8 @@ def command_line_copy(visible: str) -> bool:
 
 # A placeholder argument such as <filename> or \<path/core>.
 COMMAND_PLACEHOLDER = re.compile(r"(?:--?[A-Za-z0-9-]+=)?\\?<[A-Za-z0-9_./-]+>")
+# An optional argument such as [options] or \[options] in a command synopsis.
+COMMAND_OPTIONAL = re.compile(r"\\?\[[A-Za-z0-9_./-]+\\?\]")
 
 
 REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
@@ -774,6 +776,7 @@ def placeholder_command_copy(segment: Segment) -> bool:
     middle = tokens[1:-1]
     return len(middle) <= 3 and all(
         COMMAND_OPTION.fullmatch(token) or COMMAND_PLACEHOLDER.fullmatch(token)
+        or COMMAND_OPTIONAL.fullmatch(token)
         or (re.fullmatch(r"[a-z][a-z0-9-]*", token) and token not in ENGLISH_FUNCTION_WORDS)
         for token in middle)
 
