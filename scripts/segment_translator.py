@@ -842,10 +842,15 @@ RAW_HTML_TAG = re.compile(
 HTML_TABLE_CELL_TEXT = re.compile(r"<(t[dh])\b[^>]*>([^<]*[^\W\d_][^<]*)</\1\s*>", re.I)
 
 
+def _hidden_html_ranges(markup: str) -> list[tuple[int, int]]:
+    """Return ranges readers never see as prose: code-like elements and comments."""
+    return [match.span() for match in re.finditer(
+        r"<!--.*?(?:-->|\Z)|<(pre|code|script|style)\b.*?</\1\s*>", markup, re.I | re.S)]
+
+
 def _html_table_cell_spans(markup: str, base: int) -> list[tuple[int, int]]:
-    """Find reader text in raw HTML table cells outside pre/code/script/style."""
-    hidden = [match.span() for match in re.finditer(
-        r"<(pre|code|script|style)\b.*?</\1\s*>", markup, re.I | re.S)]
+    """Find reader text in raw HTML table cells outside code and comments."""
+    hidden = _hidden_html_ranges(markup)
     spans = []
     for match in HTML_TABLE_CELL_TEXT.finditer(markup):
         if any(left <= match.start() < right for left, right in hidden):
@@ -904,16 +909,15 @@ def _html_block_spans(markup: str, base: int) -> list[tuple[int, int]]:
 # The alt text of a raw HTML <img> is read aloud by screen readers and shown
 # when the image fails, so it is reader text. Only the quoted value becomes a
 # leaf; the tag, its src and the other attributes stay in the page skeleton.
-IMAGE_ALT = re.compile(r"""<img\b[^>]*?\salt=(?:"([^"<>\r\n]*)"|'([^'<>\r\n]*)')""", re.I)
+IMAGE_ALT = re.compile(r"""<img\b[^>]*?\salt\s*=\s*(?:"([^"<>\r\n]*)"|'([^'<>\r\n]*)')""", re.I)
 IMAGE_ALT_CONTEXT = "HTML image alt text: plain text on one line"
 IMAGE_ALT_CHANGED = ("HTML image alt text changed: return only plain text on one line, "
                      "without <, > or the quote character that encloses it")
 
 
 def _html_image_alt_spans(markup: str, base: int) -> list[tuple[int, int, str]]:
-    """Find reader-visible <img alt="..."> values in an html_block, outside code."""
-    code = [match.span() for match in re.finditer(
-        r"<(pre|code|script|style)\b.*?</\1\s*>", markup, re.I | re.S)]
+    """Find reader-visible <img alt="..."> values in an html_block, outside code and comments."""
+    code = _hidden_html_ranges(markup)
     spans = []
     for match in IMAGE_ALT.finditer(markup):
         group = 1 if match[1] is not None else 2

@@ -1321,6 +1321,21 @@ class RawHtmlTableCellTests(unittest.TestCase):
         source = "<pre><code><table><tr><td>Keep this text</td></tr></table></code></pre>\n"
         self.assertEqual(plan_page(source).segments, ())
 
+    def test_commented_out_cells_and_images_are_not_planned(self):
+        source = ('<!-- <table><tr><td>Old row text</td></tr></table>\n<img src="a.png" alt="Old figure"> -->\n'
+                  '<table><tr><td>Current row text</td></tr></table>\n')
+        self.assertEqual([item.original for item in plan_page(source).segments], ["Current row text"])
+
+    def test_image_alt_allows_spaces_around_equals(self):
+        source = '<p><img src="a.png" alt = "Unlink figure" width="400"></p>\n'
+        segments = plan_page(source).segments
+        self.assertEqual([item.original for item in segments], ["Unlink figure"])
+        words = {"Unlink figure": "Figura di unlink"}
+        completions = FakeCompletions(lambda _ident, text, _attempt: words.get(text, text))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(source, "it", "test-model", client)
+        self.assertEqual(output, source.replace("Unlink figure", "Figura di unlink"))
+
     def test_added_markup_in_a_cell_is_rejected(self):
         segment = next(item for item in plan_page(self.SOURCE).segments if item.original == "Description")
         self.assertFalse(validate_segment(segment, "<b>説明</b>", "ja")[0])
