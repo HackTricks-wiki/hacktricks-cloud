@@ -319,14 +319,16 @@ def sidebar_chapters(summary):
             and path.startswith("src/") and path.endswith(".md")]
 
 
-def verify_planned_repairs(branch, source_ref, initial_ref, repair_file):
+def verify_planned_repairs(branch, source_ref, initial_ref, repair_file, rejected=frozenset()):
     """Fail when a chapter planned for repair still fails chapter validation.
 
     Deferred chapters are only reported. They are not translated in this run,
-    so they cannot fail it.
+    so they cannot fail it. Rejected chapters failed translation in this run
+    and kept their old translation; the workflow reports them after
+    publishing the other chapters.
     """
     report = json.loads(repair_file.read_text(encoding="utf-8"))
-    planned = {row["path"] for row in report["pages"] if row["repair"] == "this run"}
+    planned = {row["path"] for row in report["pages"] if row["repair"] == "this run"} - set(rejected)
     if not planned:
         return
     source = markdown_blobs(source_ref)
@@ -336,6 +338,25 @@ def verify_planned_repairs(branch, source_ref, initial_ref, repair_file):
     for path, problems in invalid_current_chapters(branch, scope, existing, state).items():
         raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: {len(planned)} repaired chapters pass chapter validation")
+
+
+def known_rejects(path):
+    """Read the chapters the translator rejected in this run, if any."""
+    return set(file_list(str(path))) if path and Path(path).is_file() else set()
+
+
+def verify_pending_after_rejects(branch, paths, rejected):
+    """Allow only the rejected chapters to stay pending after a batch.
+
+    A rejected chapter keeps its current translation on the branch. A new
+    chapter has no translation yet, so the sidebar cannot link to it.
+    """
+    if remaining := [path for path in paths if path not in rejected]:
+        raise SystemExit(f"{branch}: {len(remaining)} pages still pending; first: {remaining[:10]}")
+    if rejected:
+        summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+        verify_sidebar_files(branch, set(sidebar_chapters(summary)), markdown_blobs(branch).keys())
+        print(f"{branch}: {len(rejected)} rejected pages stay pending; the job reports them after publishing")
 
 
 def verify_full_sidebar_plan(branch, source, english_sidebar_chapters, planned):
@@ -1299,6 +1320,8 @@ def main() -> None:
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--rejected-file", type=Path,
                         help="Append rejected chapter paths and list only the other rendered chapters")
+    parser.add_argument("--known-rejects", type=Path,
+                        help="Chapters the translator rejected in this run, for verify and verify-render")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
@@ -1327,6 +1350,8 @@ def main() -> None:
         parser.error("--repair-history requires --repair-limit")
     if args.repair_file and (args.action not in {"plan", "verify"} or args.only_requested):
         parser.error("--repair-file requires plan or verify without --only-requested")
+    if args.known_rejects and (args.action not in {"verify", "verify-render"} or args.only_requested):
+        parser.error("--known-rejects requires verify or verify-render without --only-requested")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
@@ -1390,6 +1415,8 @@ def main() -> None:
         if args.push_range is not None:
             # Recheck pushed chapters even when a previous attempt recorded their translations.
             changed.update(changed_markdown(args.push_range))
+        # A rejected chapter was not changed by this run, so its page is not rechecked.
+        changed -= known_rejects(args.known_rejects)
         if changed:
             linked = changed.intersection(sidebar_chapters(summary))
             pages = rendered_chapter_paths(sorted(linked), args.toc.parent, args.language)
@@ -1466,14 +1493,14 @@ def main() -> None:
             verify_requested_translations(args.language, args.source_ref, requested)
             return
         paths = pending(args.language, args.source_ref, set(), args.initial_source_ref, push_range=args.push_range)
-        if paths:
-            raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
+        rejected = known_rejects(args.known_rejects)
+        verify_pending_after_rejects(args.language, paths, rejected)
         if args.repair_file:
             # The plan always writes this report in repair mode. Without it,
             # verify cannot tell which repairs must pass, so it fails.
             if not args.repair_file.is_file():
                 raise SystemExit(f"{args.language}: repair report {args.repair_file} is missing; run plan with --repair-limit first")
-            verify_planned_repairs(args.language, args.source_ref, args.initial_source_ref, args.repair_file)
+            verify_planned_repairs(args.language, args.source_ref, args.initial_source_ref, args.repair_file, rejected)
         scope = "the pushed Markdown changes" if args.push_range is not None else args.source_ref
         print(f"{args.language}: no pending translations for {scope}")
 

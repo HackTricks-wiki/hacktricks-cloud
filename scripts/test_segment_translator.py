@@ -532,6 +532,74 @@ class SegmentTranslatorTests(unittest.TestCase):
                 self.assertEqual(validate_segment(segment, segment.masked, "es"),
                                  (False, "English prose copied"))
 
+    # Exact leaves rejected three times as "English prose copied" in Cloud wave
+    # 47132806381: es and pl segment 0164, pt segment 0282, pl segment 0013.
+    # Each copy is the correct translation: a command, an API page title made of
+    # an operation and product names, and a shell variable assignment.
+    WAVE_TECHNICAL_LEAVES = (
+        "- [26] [gh auth token](https://cli.github.com/manual/gh_auth_token)\n",
+        "- [13] [CreateProcessingJob - Amazon SageMaker](https://docs.aws.amazon.com/sagemaker/latest/"
+        "APIReference/API_CreateProcessingJob.html)\n",
+        "- Vars:\n  - REGION=us-east-1\n",
+        "AWS_REGION=eu-west-1\n",
+        # Swahili run 47129810896, aws-dynamodb-post-exploitation segment 0404.
+        "- [15] [CreateBackup - Amazon DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/"
+        "APIReference/API_CreateBackup.html)\n",
+    )
+
+    def test_unchanged_command_api_title_and_assignment_are_accepted(self):
+        for source in self.WAVE_TECHNICAL_LEAVES:
+            for segment in plan_page(source).segments:
+                if segment.original.strip() == "Vars:":
+                    continue
+                for language in ("es", "pl", "pt", "sw"):
+                    with self.subTest(source=segment.original[:50], language=language):
+                        self.assertEqual(validate_segment(segment, segment.masked, language), (True, ""))
+
+    def test_prose_around_commands_api_titles_and_assignments_is_still_rejected(self):
+        api = "https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_CreateProcessingJob.html"
+        dynamodb = "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_CreateBackup.html"
+        for source in (
+            # The title must be the command that the manual page URL spells out.
+            "- [26] [gh is great for automation](https://cli.github.com/manual/gh_auth_token)\n",
+            "- [26] [gh auth token explained](https://cli.github.com/manual/gh_auth_token)\n",
+            "- [26] [Using gh auth token](https://cli.github.com/manual/gh_auth_token)\n",
+            "- [26] [gh auth token](https://example.test/blog/how-to-use-the-cli)\n",
+            # The operation must be the one the API page names, with at most two project names.
+            f"- [13] [How CreateProcessingJob works - Amazon SageMaker]({api})\n",
+            f"- [13] [CreateProcessingJob - Amazon SageMaker Developer Guide]({api})\n",
+            f"- [13] [Processing jobs - Amazon SageMaker]({api})\n",
+            "- [13] [CreateProcessingJob - Amazon SageMaker](https://example.test/processing-jobs-guide)\n",
+            # Joined words must spell a whole host or owner/repository part.
+            f"- [15] [CreateBackup - Amazon Backup]({dynamodb})\n",
+            f"- [15] [CreateBackup - DynamoDB Amazon]({dynamodb})\n",
+            f"- [15] [CreateBackup - Amazon DynamoDB Guide]({dynamodb})\n",
+            f"- [15] [Backups - Amazon DynamoDB]({dynamodb})\n",
+            # English prose next to an assignment is still English prose.
+            "- Set REGION=us-east-1 before you run the script\n",
+            "- REGION=us-east-1 selects the region for every call\n",
+        ):
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+
+    def test_space_inside_a_leading_bold_tag_does_not_move_the_list_content_column(self):
+        # Hindi wave 47132806381 rejected aws-codebuild-untrusted-pr-webhook-bypass.md: the model
+        # wrote "<b0> <c1>EVENT</c1> ...", the space moved before "**", and "1.  **" un-nested
+        # the sub-list below the item.
+        source = ("1. **`EVENT` filters allow untrusted triggers**\n"
+                  "   - Common risky events: `PUSH`.\n")
+        plan = plan_page(source)
+        item = next(segment for segment in plan.segments if "untrusted" in segment.original)
+        candidate = "<b0> <c1>EVENT</c1> फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं</b0>"
+        repaired = restore_tag_boundary_spaces(item, normalize_edge_whitespace(item, candidate))
+        self.assertEqual(repaired, "<b0><c1>EVENT</c1> फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं</b0>")
+        self.assertEqual(unmask_inline(item, repaired), "**`EVENT` फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं**")
+        # A space the source leaf has at its edge is kept.
+        trailing = "<b0><c1>EVENT</c1> फ़िल्टर</b0> "
+        self.assertEqual(restore_tag_boundary_spaces(item, trailing), "<b0><c1>EVENT</c1> फ़िल्टर</b0>")
+
     QUOTED_SPANISH_TITLE = ("- [**HackOn CTF 2024 “La casa de papel” challenge**]"
                             "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
                             "<sup>[[3]](#references)</sup>\n")

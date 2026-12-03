@@ -16,6 +16,7 @@ from requests.exceptions import RequestException
 import concurrent.futures
 import threading
 import re
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 from urllib.request import Request, urlopen
@@ -1791,7 +1792,13 @@ def translation_reject_record(language, path, error, prior_rejects=()):
 
 
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *,
-                             fallback_model=None, drafts=None, memory=None):
+                             fallback_model=None, drafts=None, memory=None, keep_going=False):
+    """Translate pages into dest_folder.
+
+    By default one failed page fails the whole batch. With keep_going, the
+    failed pages are removed from dest_folder and returned, so the caller can
+    publish the pages that passed validation.
+    """
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
         _get_encoding_for_model(model)
@@ -1826,11 +1833,17 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
                 path = futures[future]
                 if drafts and path in drafts:
                     save_translation_draft(path, Path(dest_folder, path), drafts[path], branch)
+    if failures and keep_going:
+        # A failed page must never reach the commit, even when it left a partial file.
+        for path, _ in failures:
+            Path(dest_folder, path).unlink(missing_ok=True)
+        return sorted(path for path, _ in failures)
     if failures:
         details = '; '.join(f'{path}: {exc}' for path, exc in failures)
         raise RuntimeError(
             f'{len(failures)} pages failed translation; no pages from this batch were published. {details}'
         ) from failures[0][1]
+    return []
 
 
 if __name__ == "__main__":
@@ -1855,6 +1868,10 @@ if __name__ == "__main__":
     parser.add_argument('--navigation-only', action='store_true', help='Update the sidebar for existing chapter links.')
     parser.add_argument('--chapters-only', action='store_true', help='Update only the selected chapters and translation checkpoint.')
     parser.add_argument('--defer-push', action='store_true', help='Keep chapter-only commits local until rendered validation.')
+    parser.add_argument(
+        '--rejected-file', type=Path,
+        help='Publish the pages that pass validation, append the rejected pages to this file, and exit with status 3.',
+    )
     parser.add_argument('--repair-markup-only', action='store_true', help='Repair existing chapters without calling the model.')
     parser.add_argument('--draft-dir', type=Path, help='Keep validated chapter drafts here for retries of the same source.')
     parser.add_argument('--keep-removed', action='store_true', help='Keep obsolete files until the final batch.')
@@ -1932,6 +1949,8 @@ if __name__ == "__main__":
         parser.error("--defer-push requires --chapters-only")
     if args.repair_markup_only and (not args.chapters_only or args.draft_dir):
         parser.error("--repair-markup-only requires --chapters-only and cannot use cached drafts")
+    if args.rejected_file and (not args.record_source or args.navigation_only or args.chapters_only):
+        parser.error("--rejected-file requires --record-source and a full translation batch")
     if args.draft_dir and (not args.record_source or args.navigation_only):
         parser.error("--draft-dir requires --record-source and chapter translation")
 
@@ -1949,6 +1968,7 @@ if __name__ == "__main__":
             }
             print(f"Pruned {memory.prune_to_keys(live_keys)} stale translation memory rows", flush=True)
 
+    rejected_pages = []
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
@@ -1972,9 +1992,10 @@ if __name__ == "__main__":
                 lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
             )
             try:
-                translate_selected_files(
+                rejected_pages = translate_selected_files(
                     args.language, pages, dest_folder, model, client, args.threads, args.branch,
                     fallback_model=fallback_model, drafts=drafts, memory=memory,
+                    keep_going=args.rejected_file is not None,
                 )
             finally:
                 if memory is not None and memory_file and (pages or os.environ.get("TRANSLATION_MEMORY_PRUNE") == "1"):
@@ -2001,6 +2022,10 @@ if __name__ == "__main__":
                 with open(target, "w", encoding="utf-8", newline="") as output:
                     output.write(translated)
 
+        if rejected_pages:
+            # Rejected pages keep their current translation and their recorded
+            # English source, so the next run still finds them pending.
+            translate_files = [path for path in translate_files if path not in rejected_pages]
         if not (args.navigation_only or args.chapters_only):
             copy_files(source_folder, dest_folder)
             copy_dirs(source_folder, dest_folder, ["theme/", "src/images/"])
@@ -2012,3 +2037,11 @@ if __name__ == "__main__":
             assumed_baseline=assumed_baseline, navigation_only=args.navigation_only, chapters_only=args.chapters_only,
             defer_push=args.defer_push, chapter_assets=chapter_assets,
         )
+    if rejected_pages:
+        existing = args.rejected_file.read_text(encoding="utf-8").splitlines() if args.rejected_file.is_file() else []
+        args.rejected_file.write_text(
+            "".join(f"{path}\n" for path in dict.fromkeys([*existing, *rejected_pages])), encoding="utf-8",
+        )
+        print(f"Published the validated pages; {len(rejected_pages)} rejected pages stay pending: "
+              f"{', '.join(rejected_pages)}", file=sys.stderr)
+        sys.exit(3)
