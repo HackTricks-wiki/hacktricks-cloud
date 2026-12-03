@@ -2241,19 +2241,23 @@ def copied_reader_labels(source, localized, language):
     return dict(counts)
 
 
+HEADING_PATH_LITERAL = re.compile(r"[~.]?(?:/[\w.*{}:-]+)+/?")
+
+
 def copied_heading_count(source, localized, language):
     """Count untranslated headings even when sections have moved or been lost."""
     if language not in LANGUAGE_CODES:
         return 0
 
     def headings(text):
+        # A heading such as "### /examples" names a URL path. The page must
+        # keep it unchanged, so it is not the English word "Examples". Only a
+        # whole path counts: "(Examples)" is still English.
         inventory = markdown_inventory(text)
-        # A heading that starts with a path, flag or other symbol, such as
-        # "/examples", names a literal and stays unchanged in every language.
         return Counter(
             (level, " ".join(re.findall(r"[^\W\d_]+", label.casefold())))
             for level, label in zip(inventory.heading_levels, inventory.heading_labels)
-            if re.match(r"[^\W_]", label)
+            if not HEADING_PATH_LITERAL.fullmatch(label.strip())
         )
 
     original = headings(source)
