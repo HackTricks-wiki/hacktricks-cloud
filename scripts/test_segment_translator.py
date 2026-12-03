@@ -16,6 +16,7 @@ class FakeCompletions:
         self.reject_schema = reject_schema
         self.break_first_batch = break_first_batch
         self.calls = []
+        self.requests = []
 
     def create(self, **kwargs):
         if self.reject_schema and "response_format" in kwargs:
@@ -23,6 +24,7 @@ class FakeCompletions:
             raise ValueError("response_format json_schema unsupported")
         rows = json.loads(kwargs["messages"][-1]["content"])["segments"]
         self.calls.append([row["id"] for row in rows])
+        self.requests.append(kwargs)
         if self.break_first_batch and len(self.calls) == 1:
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="not JSON"))])
         output = {"segments": [{"id": row["id"], "text": self.transform(row["id"], row["text"], len(self.calls))}
@@ -234,6 +236,17 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(candidate, "1\\. Adım: Docker soketini kontrol edin")
         from segment_translator import validate_segment
         self.assertTrue(validate_segment(segment, candidate, "tr")[0])
+
+    def test_cjk_retry_receives_validation_feedback(self):
+        completions = FakeCompletions(
+            lambda _ident, text, attempt: text if attempt == 1 else text.replace("Hello wonderful world", "你好，精彩世界")
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello wonderful world\n", "zh", "gpt-6-luna", client)
+        self.assertIn("你好", output)
+        self.assertEqual(stats["retried"], 1)
+        self.assertEqual(completions.requests[0]["reasoning_effort"], "low")
+        self.assertIn("previous translation failed", completions.requests[1]["messages"][1]["content"])
 
 
 if __name__ == "__main__":
