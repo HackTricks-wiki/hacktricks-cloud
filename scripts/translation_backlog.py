@@ -15,7 +15,7 @@ import subprocess
 import sys
 from collections import Counter
 from errno import ENAMETOOLONG
-from html import unescape
+from html import escape, unescape
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,7 +24,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
-    LANGUAGE_CODES, MARKDOWN, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
+    LANGUAGE_CODES, MARKDOWN, chapter_headings, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, malformed_tab_directive, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main,
@@ -589,7 +589,90 @@ def rendered_chapter_image_keys(markup, page, language):
     return keys
 
 
-def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
+RENDERED_HEADING = re.compile(r"<(?P<tag>h[1-6])\b[^>]*>.*?</(?P=tag)\s*>", re.I | re.S)
+
+
+def rendered_heading_locations(markup):
+    """Map each heading's level and ordinal to its insertion point and IDs."""
+    main = re.search(r"<main\b[^>]*>(.*?)</main\s*>", markup, re.I | re.S)
+    if main is None:
+        raise ValueError("Rendered chapter has no main content")
+    counts = Counter()
+    locations = {}
+    identifiers = {}
+    for heading in RENDERED_HEADING.finditer(main[1]):
+        level = heading["tag"].lower()
+        counts[level] += 1
+        key = level, counts[level]
+        locations[key] = main.start(1) + heading.start() + heading[0].index(">") + 1
+        parsed = ChapterHTML()
+        parsed.feed(heading[0])
+        parsed.close()
+        for _, kind, ident in parsed.targets:
+            if kind in {"id", "name", "translation alias"} and ident:
+                identifiers[ident] = key
+    return locations, identifiers, main.start(1)
+
+
+def repair_missing_published_bookmarks(before, after, source):
+    """Carry published IDs into the Markdown and this run's rendered page."""
+    missing = rendered_chapter_bookmarks(before) - rendered_chapter_bookmarks(after)
+    if not missing:
+        return source, after
+    _, old_ids, _ = rendered_heading_locations(before)
+    rendered_positions, _, main_start = rendered_heading_locations(after)
+    counts = Counter()
+    source_positions = {}
+    for heading in chapter_headings(source):
+        counts[heading.level] += 1
+        if heading.alias_offset is not None:
+            source_positions[(heading.level, counts[heading.level])] = (heading.line, heading.alias_offset)
+    rendered_counts = Counter(level for level, _ in rendered_positions)
+    source_insertions = {}
+    rendered_insertions = {}
+    for ident in sorted(missing):
+        key = old_ids.get(ident)
+        # Includes can add rendered headings that are absent from this file's
+        # Markdown; their ordinals cannot safely identify a source heading.
+        if (key not in source_positions or key not in rendered_positions
+                or rendered_counts[key[0]] != counts[key[0]]):
+            key = None
+        source_insertions.setdefault(key, []).append(ident)
+        rendered_insertions.setdefault(key, []).append(ident)
+
+    lines = source.splitlines(keepends=True)
+    for key, ids in source_insertions.items():
+        if key is None:
+            continue
+        line_number, offset = source_positions[key]
+        line = lines[line_number]
+        aliases = "".join(
+            f'<span class="translation-source-anchor" id="{escape(ident, quote=True)}"></span>'
+            for ident in ids
+        )
+        lines[line_number] = line[:offset] + aliases + line[offset:]
+    repaired_source = "".join(lines)
+    if None in source_insertions:
+        aliases = "".join(
+            f'<span class="translation-source-anchor" id="{escape(ident, quote=True)}"></span>\n'
+            for ident in source_insertions[None]
+        )
+        repaired_source = aliases + "\n" + repaired_source
+    repaired_after = after
+    for key, ids in sorted(rendered_insertions.items(), key=lambda item: rendered_positions.get(item[0], main_start), reverse=True):
+        offset = rendered_positions.get(key, main_start)
+        aliases = "".join(
+            f'<span class="translation-source-anchor" id="{escape(ident, quote=True)}"></span>'
+            for ident in ids
+        )
+        repaired_after = repaired_after[:offset] + aliases + repaired_after[offset:]
+    remaining = rendered_chapter_bookmarks(before) - rendered_chapter_bookmarks(repaired_after)
+    if remaining:
+        raise ValueError(f"Could not restore published bookmarks: {', '.join(sorted(remaining))}")
+    return repaired_source, repaired_after
+
+
+def check_published_chapter_bookmarks(book_dir, pages, bucket, language, source_by_page=None):
     """Check bookmarks, same-page links and new image references before upload."""
     checked_images = set()
     with TemporaryDirectory() as directory:
@@ -603,11 +686,19 @@ def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
                 raise SystemExit(f"{key}: could not read the published chapter: {result.stderr.strip()}")
             before = None if result.returncode else published.read_text(encoding="utf-8")
             after = (book_dir / page).read_text(encoding="utf-8")
+            source_path = None
+            repaired_source = None
             try:
                 if before is not None:
                     missing = rendered_chapter_bookmarks(before) - rendered_chapter_bookmarks(after)
                     if missing:
-                        raise RejectedPublishedChapter(f"{key}: rendered chapter removed published bookmarks: {', '.join(sorted(missing))}")
+                        chapter = source_by_page.get(page) if source_by_page else None
+                        if chapter is None:
+                            raise RejectedPublishedChapter(f"{key}: source Markdown is required to restore published bookmarks")
+                        source_path = Path(chapter)
+                        repaired_source, after = repair_missing_published_bookmarks(
+                            before, after, source_path.read_text(encoding="utf-8"),
+                        )
                 existing = broken_chapter_fragments(before) if before is not None else Counter()
                 introduced = broken_chapter_fragments(after) - existing
                 old_images = rendered_chapter_image_keys(before, page, language) if before is not None else set()
@@ -628,6 +719,10 @@ def check_published_chapter_bookmarks(book_dir, pages, bucket, language):
                 if not size.isdecimal() or int(size) == 0:
                     raise RejectedPublishedChapter(f"{key}: published image {image!r} has no content")
                 checked_images.add(image)
+            if repaired_source is not None:
+                source_path.write_text(repaired_source, encoding="utf-8")
+                (book_dir / page).write_text(after, encoding="utf-8")
+                print(f"{key}: restored {len(missing)} published bookmarks in Markdown and rendered HTML", file=sys.stderr)
 
 
 class RejectedPublishedChapter(SystemExit):
@@ -636,15 +731,15 @@ class RejectedPublishedChapter(SystemExit):
 
 def publishable_chapter_paths(book_dir, chapters, pages, bucket, language, rejected_file=None):
     """Keep valid retry pages publishable when another page fails its guard."""
-    if rejected_file is None:
-        check_published_chapter_bookmarks(book_dir, pages, bucket, language)
-        return pages
     source_by_page = {chapter_html_path(chapter): chapter for chapter in chapters}
+    if rejected_file is None:
+        check_published_chapter_bookmarks(book_dir, pages, bucket, language, source_by_page)
+        return pages
     accepted = []
     rejected = []
     for page in pages:
         try:
-            check_published_chapter_bookmarks(book_dir, [page], bucket, language)
+            check_published_chapter_bookmarks(book_dir, [page], bucket, language, source_by_page)
         except RejectedPublishedChapter as exc:
             print(exc, file=sys.stderr)
             rejected.append(source_by_page[page])

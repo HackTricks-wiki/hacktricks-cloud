@@ -1279,9 +1279,11 @@ class TranslationBacklogTests(unittest.TestCase):
         localized = '## <span class="translation-source-anchor" id="references"></span>참고 자료\n'
         self.assertEqual(backlog.preserve_source_heading_anchors(source, localized), localized)
 
-    def test_scoped_publish_requires_existing_chapter_bookmarks(self):
+    def test_scoped_publish_restores_missing_bookmarks_in_source_and_rendered_page(self):
         page = Path("guide.html")
         (self.root / page).write_text('<main><h2 id="beispiel">Beispiel</h2></main>')
+        source = self.root / "src" / "guide.md"
+        source.write_text("## Beispiel\n", encoding="utf-8")
 
         def get_object(args, **_kwargs):
             self.assertEqual(args[2:7], ["get-object", "--bucket", "fixture", "--key", "de/guide.html"])
@@ -1289,18 +1291,23 @@ class TranslationBacklogTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, "", "")
 
         with patch.object(backlog.subprocess, "run", side_effect=get_object):
-            with self.assertRaisesRegex(SystemExit, "removed published bookmarks: example"):
-                backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
-            (self.root / page).write_text(
-                '<main><h2 id="beispiel"><span class="translation-source-anchor" id="example"></span>Beispiel</h2></main>',
-            )
-            backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de")
+            mapping = {page: "src/guide.md"}
+            backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de", mapping)
+            rendered = (self.root / page).read_text()
+            markdown = source.read_text()
+            self.assertIn('id="example"', rendered)
+            self.assertIn('id="example"', markdown)
+            backlog.check_published_chapter_bookmarks(self.root, [page], "fixture", "de", mapping)
+            self.assertEqual((self.root / page).read_text(), rendered)
+            self.assertEqual(source.read_text(), markdown)
 
-    def test_scoped_publish_keeps_valid_pages_when_one_loses_a_bookmark(self):
+    def test_scoped_publish_repairs_one_page_and_keeps_other_pages(self):
         invalid = Path("invalid.html")
         valid = Path("valid.html")
         (self.root / invalid).write_text('<main><h2 id="neu">Neu</h2></main>')
         (self.root / valid).write_text('<main><h2 id="valid">Valid</h2></main>')
+        (self.root / "src" / "invalid.md").write_text("## Neu\n")
+        (self.root / "src" / "valid.md").write_text("## Valid\n")
         report = self.root / "rejected.txt"
 
         def get_object(args, **_kwargs):
@@ -1314,8 +1321,29 @@ class TranslationBacklogTests(unittest.TestCase):
                 self.root, ["src/invalid.md", "src/valid.md"], [invalid, valid],
                 "fixture", "de", report,
             )
-        self.assertEqual(accepted, [valid])
-        self.assertEqual(report.read_text(), "src/invalid.md\n")
+        self.assertEqual(accepted, [invalid, valid])
+        self.assertFalse(report.exists())
+        self.assertIn('id="old"', (self.root / "src" / "invalid.md").read_text())
+
+    def test_missing_bookmark_without_matching_heading_falls_back_to_chapter_top(self):
+        before = '<main><h2 id="old">Old</h2></main>'
+        after = '<main><h1 id="neu">Neu</h1></main>'
+        source, rendered = backlog.repair_missing_published_bookmarks(before, after, "# Neu\n")
+        self.assertIn('id="old"', source.splitlines()[0])
+        self.assertIn('id="old"', rendered)
+        self.assertEqual(backlog.repair_missing_published_bookmarks(before, rendered, source), (source, rendered))
+
+    def test_included_heading_disables_ordinal_alignment(self):
+        before = '<main><h2 id="old">Old</h2></main>'
+        after = '<main><h2 id="banner">Included banner</h2><h2 id="neu">Neu</h2></main>'
+        source, rendered = backlog.repair_missing_published_bookmarks(before, after, "## Neu\n")
+        self.assertTrue(source.startswith('<span class="translation-source-anchor" id="old"></span>'))
+        self.assertIn('<main><span class="translation-source-anchor" id="old"></span><h2 id="banner">', rendered)
+
+    def test_current_heading_id_does_not_accumulate_an_alias(self):
+        before = '<main><h2 id="same">Old</h2></main>'
+        after = '<main><h2 id="same">New</h2></main>'
+        self.assertEqual(backlog.repair_missing_published_bookmarks(before, after, "## New\n"), ("## New\n", after))
 
     def test_scoped_publish_rejects_new_broken_same_page_links(self):
         page = Path("guide.html")
