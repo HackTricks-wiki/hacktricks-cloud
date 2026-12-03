@@ -596,6 +596,37 @@ class TranslationBacklogTests(unittest.TestCase):
         path.write_text(f'<html lang="fr"><main><h1>Guide</h1>{example * 2}</main></html>', encoding="utf-8")
         self.assertEqual(backlog.rendered_chapter_paths([chapter], book, "fr"), [Path("guide.html")])
 
+    def test_retry_render_isolates_a_chapter_with_changed_code(self):
+        book = self.root / "book"
+        book.mkdir()
+        fence = "```bash\naws sts get-caller-identity\n```\n"
+        code = '<pre><code class="language-bash">aws sts get-caller-identity\n</code></pre>'
+        for name, rendered in (("old", code), ("new", code.replace("caller", "user"))):
+            Path(f"src/{name}.md").write_text(f"# {name.title()}\n\n{fence}", encoding="utf-8")
+            (book / f"{name}.html").write_text(
+                f'<html lang="af"><main><h1>{name.title()}</h1>{rendered}</main></html>', encoding="utf-8")
+        chapters = ["src/new.md", "src/old.md"]
+        with self.assertRaisesRegex(SystemExit, "new.html: 1 fenced code examples are missing or changed"):
+            backlog.rendered_chapter_paths(chapters, book, "af")
+        rejected = []
+        with patch("sys.stderr", new_callable=io.StringIO) as errors:
+            self.assertEqual(backlog.rendered_chapter_paths(chapters, book, "af", rejected), [Path("old.html")])
+        self.assertEqual(rejected, ["src/new.md"])
+        self.assertIn("new.html: 1 fenced code examples are missing or changed", errors.getvalue())
+
+        report = self.root / "rejected.txt"
+        report.write_text("src/earlier.md\n", encoding="utf-8")
+        argv = ["backlog", "list-rendered-chapters", "--language", "af", "--source-ref", "master",
+                "--extra-env", "REQUESTED_FILES", "--book-dir", str(book), "--rejected-file", str(report)]
+        for _ in range(2):  # The SEO and publish steps both list the requested pages.
+            with (patch.dict(os.environ, {"REQUESTED_FILES": "src/old.md,src/new.md"}),
+                  patch.object(sys, "argv", argv),
+                  patch("sys.stdout", new_callable=io.StringIO) as output,
+                  patch("sys.stderr", new_callable=io.StringIO)):
+                backlog.main()
+            self.assertEqual(output.getvalue(), "old.html\n")
+        self.assertEqual(report.read_text(encoding="utf-8"), "src/earlier.md\nsrc/new.md\n")
+
     def test_requested_render_requires_local_images_and_their_built_files(self):
         book = self.root / "book"
         (book / "guides").mkdir(parents=True)
