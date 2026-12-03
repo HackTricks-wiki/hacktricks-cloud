@@ -864,6 +864,27 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if (before and re.fullmatch(CJK_CHARACTER, before) and before.isalpha()
                 and after and (after == "<" or unicodedata.category(after).startswith("P"))):
             masked = masked[:match.start()] + " " + masked[match.start():]
+    # A standalone bold math symbol such as **+** needs the source's word
+    # boundaries to remain visible when CJK prose moves next to it.
+    for kind, opener, closer, _bang in segment.tag_pairs:
+        if kind != "b":
+            continue
+        opening, closing = f"__HTC_SEG_P_{opener:04d}__", f"__HTC_SEG_P_{closer:04d}__"
+        left, right = original_mask.find(opening), original_mask.find(closing)
+        if left < 0 or right < 0:
+            continue
+        symbol = original_mask[left + len(opening):right].strip()
+        if not symbol or not all(unicodedata.category(char).startswith("S") for char in symbol):
+            continue
+        open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
+        if left > 0 and original_mask[left - 1].isspace():
+            for occurrence in reversed(list(re.finditer(re.escape(open_tag), masked))):
+                if occurrence.start() > 0 and not masked[occurrence.start() - 1].isspace():
+                    masked = masked[:occurrence.start()] + " " + masked[occurrence.start():]
+        if original_mask[right + len(closing):right + len(closing) + 1].isspace():
+            for occurrence in reversed(list(re.finditer(re.escape(close_tag), masked))):
+                if occurrence.end() < len(masked) and not masked[occurrence.end()].isspace():
+                    masked = masked[:occurrence.end()] + " " + masked[occurrence.end():]
     return masked
 
 
@@ -919,6 +940,18 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             missing = [tag for tag in expected if tag not in observed]
             if missing:
                 missing_guidance = f" Missing source tags: {', '.join(missing)}. Include each exactly once."
+                phrases = []
+                for kind, opener, _closer, _bang in segments[0].tag_pairs:
+                    open_tag, close_tag = f"<{kind}{opener}>", f"</{kind}{opener}>"
+                    if open_tag not in missing and close_tag not in missing:
+                        continue
+                    phrase = re.search(re.escape(open_tag) + r"(.*?)" + re.escape(close_tag),
+                                       segments[0].masked, re.S)
+                    if phrase:
+                        phrases.append(f"{open_tag}{phrase[1][:80]}{close_tag}")
+                if phrases:
+                    missing_guidance += (" Put each missing pair around the translated equivalent of "
+                                         "its source phrase: " + ", ".join(phrases) + ".")
             punctuation_pairs = [f"<{kind}{opener}>... </{kind}{opener}>"
                                  for kind, opener, closer, _bang in segments[0].tag_pairs
                                  if kind == "b" and closer < len(segments[0].protected)
@@ -1025,13 +1058,15 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 if not valid:
                     attempts.append((reason, candidate[:500]))
             if not valid:
-                for _attempt in range(2):
+                for _attempt, effort in enumerate(("low", "medium", "high")):
+                    if _attempt == 2 and reason != "protected Markdown changed":
+                        break
                     retried += 1
                     try:
                         candidate = request_segments(
                             client, model, language, [segment], usage=usage,
                             feedback=reason, previous=candidate,
-                            effort=("low", "medium")[_attempt],
+                            effort=effort,
                         )[segment.ident]
                         candidate = normalize_edge_whitespace(segment, candidate)
                         candidate = restore_tag_boundary_spaces(segment, candidate)

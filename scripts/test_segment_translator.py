@@ -251,6 +251,19 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("</c10>)", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ko"), (True, ""))
 
+    def test_bold_plus_keeps_source_spaces_next_to_chinese_prose(self):
+        source = ("So the offensive minimum is `packetMirroringUser` on the policy **+** "
+                  "`subnetworks.mirror`/`networks.mirror` (`packetMirroringAdmin`) on the "
+                  "mirrored target **+** LB perms for the collector ILB. ")
+        segment = plan_page(source).segments[0]
+        candidate = ("因此，攻击所需的最低权限是：对策略具有 <c0>packetMirroringUser</c0> 权限，"
+                     "<b1>+</b1>对被镜像目标具有 <c3>subnetworks.mirror</c3>/<c4>networks.mirror</c4>"
+                     "（<c5>packetMirroringAdmin</c5>）权限，<b6>+</b6>用于收集器 ILB 的负载均衡器权限。 ")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("， <b1>+</b1> 对", repaired)
+        self.assertIn("， <b6>+</b6> 用", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "zh"), (True, ""))
+
     def test_link_prose_retry_explains_outside_label_requirement(self):
         source = "You can check an [**exploit using this technique here**](https://example.test/ctf)."
         segment = plan_page(source).segments[0]
@@ -274,6 +287,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         system = " ".join(message["content"] for message in completions.requests[0]["messages"]
                           if message["role"] == "system")
         self.assertIn("Missing source tags: <b2>, </b2>", system)
+        self.assertIn("<b2>blind page CSS</b2>", system)
         self.assertIn("bold tags that wrap only punctuation", system)
 
     def test_target_grammar_may_reorder_link_and_code_in_same_block(self):
@@ -651,6 +665,19 @@ class SegmentTranslatorTests(unittest.TestCase):
             [request["reasoning_effort"] for request in completions.requests],
             ["none", "low", "medium"],
         )
+
+    def test_high_effort_recovers_missing_bold_pair(self):
+        source = "The **other** detection catches missing telemetry."
+        def transform(_ident, _text, attempt):
+            return ("La <b0>otra</b0> detección detecta la falta de telemetría."
+                    if attempt == 4 else "La otra detección detecta la falta de telemetría.")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "es", "gpt-6-luna", client)
+        self.assertIn("**otra**", output)
+        self.assertEqual(stats["retried"], 3)
+        self.assertEqual([request["reasoning_effort"] for request in completions.requests],
+                         ["none", "low", "medium", "high"])
 
     def test_one_leaf_diagnostic_keeps_other_leaves_exact(self):
         source = "# Hello\n\nWorld is here.\n"
