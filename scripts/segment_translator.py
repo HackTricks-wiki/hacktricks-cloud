@@ -13,6 +13,7 @@ import gzip
 import os
 import re
 import string
+import subprocess
 import threading
 import tempfile
 import unicodedata
@@ -625,6 +626,149 @@ def identifier_name_copy(segment: Segment) -> bool:
                   and all(piece in path_words for piece in token.split("-"))):
             return False
     return identifiers > 0
+
+
+# Proper names that the English source writes capitalized inside sentences,
+# such as "Key Vault", "Service Bus" or "Grafana". A model keeps them
+# unchanged in every language, so a leaf made only of such names and
+# identifiers is a correct copy. Headings, link labels, bold labels, tables
+# and code are skipped, because Title Case there does not mark a name.
+SOURCE_PROSE_SKIP = re.compile(
+    r"`[^`\n]*`|!?\[[^\]\n]*\]\([^)\n]*\)|\*\*[^*\n]+\*\*|__[^_\n]+__|<[^>\n]+>|https?://\S+|\{\{[^}\n]*\}\}"
+)
+SOURCE_PROSE_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[.+#-][A-Za-z0-9]+)*[+#]*|[^\sA-Za-z]")
+SOURCE_NAME_MAX_WORDS = 4
+_source_names: frozenset[tuple[str, ...]] | None = None
+
+
+def source_prose_tokens(text: str) -> list[list[str]]:
+    """Return the word and punctuation tokens of each prose line of a page."""
+    lines, fence = [], False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or not stripped or stripped.startswith(("#", "|", ">")) or line.startswith(("    ", "\t")):
+            continue
+        lines.append(SOURCE_PROSE_TOKEN.findall(SOURCE_PROSE_SKIP.sub(" , ", stripped)))
+    return lines
+
+
+def source_name_spans(pages, *, min_count: int = 3, min_pages: int = 2) -> frozenset[tuple[str, ...]]:
+    """Find capitalized word runs that the English pages use as proper names.
+
+    A run counts when it starts right after a lower-case word, so a sentence
+    start or a Title Case heading never counts. A run of up to four words
+    qualifies when it appears at least min_count times on at least min_pages
+    pages, and its lower-case form ("key vault") appears in prose at most
+    half as often. "Key Vault" and "Grafana" qualify; "Privilege Escalation"
+    does not, because the book mostly writes "privilege escalation".
+    """
+    capitalized, page_sets = Counter(), {}
+    tokenized = [source_prose_tokens(text) for text in pages]
+    for number, lines in enumerate(tokenized):
+        for tokens in lines:
+            index = 1
+            while index < len(tokens):
+                if not (tokens[index][0].isupper() and re.fullmatch(r"[a-z]+", tokens[index - 1])):
+                    index += 1
+                    continue
+                end = index
+                while end < len(tokens) and tokens[end][0].isupper() and end - index < 6:
+                    end += 1
+                run = tokens[index:end]
+                for start in range(len(run)):
+                    for stop in range(start + 1, min(len(run), start + SOURCE_NAME_MAX_WORDS) + 1):
+                        span = tuple(run[start:stop])
+                        capitalized[span] += 1
+                        page_sets.setdefault(span, set()).add(number)
+                index = end
+    candidates = {span for span, count in capitalized.items()
+                  if count >= min_count and len(page_sets[span]) >= min_pages}
+    lowered = {tuple(word.lower() for word in span) for span in candidates}
+    lower_counts = Counter()
+    for lines in tokenized:
+        for tokens in lines:
+            for start in range(len(tokens)):
+                for stop in range(start + 1, min(len(tokens), start + SOURCE_NAME_MAX_WORDS) + 1):
+                    window = tuple(tokens[start:stop])
+                    if not re.fullmatch(r"[a-z]+", window[-1]):
+                        break
+                    if window in lowered:
+                        lower_counts[window] += 1
+    return frozenset(span for span in candidates
+                     if 2 * lower_counts[tuple(word.lower() for word in span)] <= capitalized[span])
+
+
+def source_names() -> frozenset[tuple[str, ...]]:
+    """Load the proper names of the English pages at SOURCE_REF once.
+
+    The pages come from git, never from the working tree, which may be a
+    language branch. Without SOURCE_REF there are no names, so every
+    unchanged leaf with words still needs a translation.
+    """
+    global _source_names
+    if _source_names is None:
+        ref = os.environ.get("SOURCE_REF", "").strip()
+        pages = []
+        if ref:
+            try:
+                listed = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", ref, "--", "src"],
+                                        check=True, capture_output=True).stdout.decode().split("\0")
+                names = [name for name in listed if name.endswith(".md")]
+                batch = subprocess.run(["git", "cat-file", "--batch"], check=True, capture_output=True,
+                                       input="".join(f"{ref}:{name}\n" for name in names).encode()).stdout
+                cursor = 0
+                while cursor < len(batch):
+                    header_end = batch.index(b"\n", cursor)
+                    size = int(batch[cursor:header_end].split()[2])
+                    pages.append(batch[header_end + 1:header_end + 1 + size].decode("utf-8", "replace"))
+                    cursor = header_end + 1 + size + 1
+            except (subprocess.CalledProcessError, OSError, ValueError, IndexError):
+                pages = []
+        _source_names = source_name_spans(pages)
+    return _source_names
+
+
+NAME_ITEM_SEPARATOR = re.compile(r"\s*(?:[,;:/()\[\]{}|…—–=<>\"“”+&]|\s-\s|\.(?:\s|$))\s*")
+
+
+def source_name_copy(segment: Segment, names: frozenset[tuple[str, ...]] | None = None) -> bool:
+    """Accept an unchanged leaf made only of source proper names and identifiers.
+
+    Examples: "Cosmos DB, PostgreSQL/MySQL, Key Vault, Event Hubs, Service Bus,
+    Redis", "BeyondCorp / Chrome Enterprise Premium" and "Prometheus,
+    Alertmanager, Grafana". The leaf is split into items at punctuation.
+    Inside an item every word must be part of a name from source_names()
+    (exact case, longest first) or shaped like an identifier. A lower-case
+    word, an English function word or a capitalized word that the source
+    does not use as a name rejects the whole leaf, so "See [az vm ...]" and
+    "Strip or normalize text" still need a translation.
+    """
+    names = source_names() if names is None else names
+    if not names:
+        return False
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    visible = re.sub(r"https?://\S+", " , ", syntax.sub(" , ", segment.masked))
+    named = False
+    for item in NAME_ITEM_SEPARATOR.split(visible):
+        words = [word.strip(NAME_TOKEN_EDGE) for word in item.split()]
+        words = [word for word in words if len(re.findall(r"[A-Za-z]", word)) >= 2]
+        index = 0
+        while index < len(words):
+            for size in range(min(SOURCE_NAME_MAX_WORDS, len(words) - index), 0, -1):
+                if tuple(words[index:index + size]) in names:
+                    index += size
+                    named = True
+                    break
+            else:
+                word = words[index]
+                if word.casefold() in ENGLISH_FUNCTION_WORDS or not identifier_token(word):
+                    return False
+                index += 1
+    return named
+
 
 @dataclass(frozen=True)
 class PagePlan:
@@ -1570,7 +1714,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                                                    or source_file_reference(segment)
                                                    or cited_command_reference(segment)
                                                    or tool_name_list_copy(segment)
-                                                   or identifier_name_copy(segment)):
+                                                   or identifier_name_copy(segment)
+                                                   or source_name_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
