@@ -1015,16 +1015,20 @@ def load_repair_history(path):
     """Read the repair history that the workflow keeps between runs.
 
     It counts how often each invalid chapter was planned for repair, and
-    caches validation results by English and localized blob. A missing or
-    unreadable file starts a new history, and a change to the chapter checks
-    clears the cached results.
+    caches validation results by English and localized blob. A missing file
+    starts a new history, and a change to the chapter checks clears the
+    cached results. An unreadable history stops the plan: starting over would
+    select the same failing repairs again.
     """
+    path = Path(path)
+    if not path.exists():
+        return {"attempts": {}, "checked": {}}
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Cannot read the repair history {path}: {error}") from error
     if not isinstance(data, dict) or data.get("schema") != 1:
-        data = {}
+        raise SystemExit(f"Unsupported repair history format in {path}")
     attempts = {
         page: count for page, count in (data.get("attempts") or {}).items()
         if isinstance(page, str) and isinstance(count, int) and count > 0

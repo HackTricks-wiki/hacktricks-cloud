@@ -296,6 +296,12 @@ class TranslationBacklogTests(unittest.TestCase):
         with patch.object(backlog, "validation_checker_id", return_value="changed"):
             self.assertEqual(backlog.load_repair_history(history_file)["checked"], {})
         self.assertEqual(backlog.load_repair_history(self.root / "missing.json"), {"attempts": {}, "checked": {}})
+        # A damaged history stops the plan instead of starting the rotation over.
+        for text in ("{not json", '{"schema": 2}', "[]"):
+            damaged = self.root / "damaged.json"
+            damaged.write_text(text, encoding="utf-8")
+            with self.subTest(text=text), self.assertRaisesRegex(SystemExit, "repair history"):
+                backlog.load_repair_history(damaged)
 
         # A repaired chapter leaves the history.
         (self.root / "src" / "page0.md").write_text(dropped_bold.replace("hou nie", "hou **nie**"), encoding="utf-8")
