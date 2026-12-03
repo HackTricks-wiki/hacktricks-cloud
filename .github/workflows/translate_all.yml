@@ -184,6 +184,7 @@ jobs:
           python scripts/check_summary.py
       - name: Run read-only segment canary
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
+        shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           CANARY_FILES: ${{ inputs.files }}
