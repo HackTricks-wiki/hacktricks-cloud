@@ -1166,6 +1166,18 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
         self.assertEqual(markdown_problems(source, localized), [])
 
+    def test_url_path_headings_stay_unchanged(self):
+        # Tomcat chapter: "### /examples" is the path of the example apps. Every
+        # locale keeps it, so it must not count as an untranslated heading.
+        source = "# Tomcat\n\n### /examples\n\nText.\n\n### /manager/html\n\n### Examples\n"
+        localized = source.replace("Text.", "Texto.").replace("### Examples", "### Ejemplos")
+        self.assertEqual(copied_heading_count(source, localized, "es"), 0)
+        self.assertEqual(copied_heading_count(source, localized.replace("Ejemplos", "Examples"), "es"), 1)
+        # Only a whole path is a literal. English after a symbol still counts.
+        for heading in ("(Examples)", '"Examples"', "→ Examples", "🔥 Examples"):
+            copied = f"# Tomcat\n\n### {heading}\n\nTexto.\n"
+            self.assertEqual(copied_heading_count(copied, copied, "es"), 1, heading)
+
     def test_source_heading_check_ignores_protected_examples(self):
         source = (
             "# Valid heading\r\n\r\n###\u00a0Reading room\r\n\r\n"
