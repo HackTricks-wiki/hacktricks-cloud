@@ -673,6 +673,29 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if tag.startswith("</") and tag.endswith(">"):
             stem = tag[:-1]
             masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", tag, masked)
+    original_mask, _ = mask_inline(segment.original)
+    for kind, opener, closer, _bang in segment.tag_pairs:
+        if kind != "b" or closer >= len(segment.protected):
+            continue
+        open_marker = f"__HTC_SEG_P_{opener:04d}__"
+        close_marker = f"__HTC_SEG_P_{closer:04d}__"
+        left, right = original_mask.find(open_marker), original_mask.find(close_marker)
+        if left < 0 or right < 0:
+            continue
+        source_inside = original_mask[left + len(open_marker):right].strip()
+        if not source_inside or not all(unicodedata.category(char).startswith("P") for char in source_inside):
+            continue
+        open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
+        pattern = re.compile(re.escape(open_tag) + r"([^<>]+)" + re.escape(close_tag))
+        def keep_punctuation_only(match):
+            content = match[1]
+            suffix = len(content)
+            while suffix > 0 and unicodedata.category(content[suffix - 1]).startswith("P"):
+                suffix -= 1
+            if suffix == len(content) or suffix == 0:
+                return match[0]
+            return content[:suffix] + open_tag + content[suffix:] + close_tag
+        masked = pattern.sub(keep_punctuation_only, masked)
     # Whitespace immediately inside emphasis delimiters prevents CommonMark
     # from recognizing the emphasis. Move it outside the same paired tag.
     while True:
@@ -681,7 +704,6 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if shifted == masked:
             break
         masked = shifted
-    original_mask, _ = mask_inline(segment.original)
     for kind, opener, closer, _bang in segment.tag_pairs:
         if kind not in {"b", "i", "s"}:
             continue

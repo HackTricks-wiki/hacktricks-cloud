@@ -173,6 +173,20 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("は <i0>", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
 
+    def test_punctuation_only_bold_does_not_expand_to_translated_phrase(self):
+        source = (
+            "Use **@import** with **blind page CSS** "
+            "[**blind-css-exfiltration**](https://example.test/tool)**.**"
+        )
+        segment = plan_page(source).segments[0]
+        candidate = (
+            "<b0>@import</b0> と <b2>ブラインドページの CSS</b2> に "
+            "<a4><b5>blind-css-exfiltration</b5></a4><b8>で送信できます。</b8>"
+        )
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("で送信できます <b8>。</b8>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]
