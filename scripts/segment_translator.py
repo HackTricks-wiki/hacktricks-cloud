@@ -118,6 +118,29 @@ class Segment:
         return tuple(TAG_TOKEN.findall(self.masked) if self.tagged else MARKER.findall(self.masked))
 
 
+TECHNICAL_LITERAL_ATOM = re.compile(
+    r"[A-Za-z][A-Za-z0-9_.]*(?:(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+)"
+    r"(?:;[A-Za-z][A-Za-z0-9_.]*(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+)*"
+    r"|[A-Za-z_][A-Za-z0-9_-]*\((?:\"[^\"\n]*\"|'[^'\n]*')?\)"
+    r"|[A-Za-z0-9_.-]+/[A-Za-z0-9_.+:-]+"
+    r"|[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+"
+    r"|[A-Za-z_]*[0-9][A-Za-z0-9_]*"
+    r"|[A-Z]{2,}[A-Za-z0-9_]*"
+    r"|[A-Za-z]+_[A-Za-z0-9_]+"
+    r"|[a-z]+[A-Z][A-Za-z0-9]*"
+    r"|ls\b"
+    r"|[0-9]+"
+)
+
+
+def technical_literal_copy(segment: Segment) -> bool:
+    """Exempt an unchanged leaf only when its visible text has no reader words."""
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    visible = syntax.sub(" ", segment.masked)
+    remainder = TECHNICAL_LITERAL_ATOM.sub(" ", visible)
+    return bool(re.search(r"[A-Za-z]", visible) and not re.search(r"[A-Za-z]", remainder))
+
+
 @dataclass(frozen=True)
 class PagePlan:
     source: str
@@ -708,6 +731,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
+    if original.strip() == translated.strip() and technical_literal_copy(segment):
+        return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
     technical_reference_title = bool(reference and len(reference[1].split()) == 1)
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
