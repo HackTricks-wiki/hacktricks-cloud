@@ -221,6 +221,17 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("<x0/> <c1>", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
 
+    def test_link_prose_retry_explains_outside_label_requirement(self):
+        source = "You can check an [**exploit using this technique here**](https://example.test/ctf)."
+        segment = plan_page(source).segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "ja", [segment],
+                         feedback="emptied prose in Markdown paragraphs", previous="<a0>translated</a0>")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("Keep some translated prose outside", system)
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]
