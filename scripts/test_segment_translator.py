@@ -157,6 +157,7 @@ class SegmentTranslatorTests(unittest.TestCase):
     def test_code_identifier_with_only_product_name_is_not_prose(self):
         source = "`v1.compute.routers.insert` (Cloud Router / NAT)\n"
         self.assertEqual(plan_page(source).segments, ())
+        self.assertEqual(len(plan_page("Read `v1.compute.routers.insert` before continuing.\n").segments), 1)
 
     def test_directive_sharing_inline_block_does_not_hide_prose(self):
         source = (
