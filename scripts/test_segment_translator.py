@@ -39,6 +39,26 @@ class FakeCompletions:
 
 
 class SegmentTranslatorTests(unittest.TestCase):
+    def test_stripped_identity_preserves_nested_emphasis_and_adjacent_code(self):
+        for source in (
+            'The attacker says: *"You do not have to *create* it, just **restate** it."*\n',
+            'JS accepts **backticks** **` `` `** .\n',
+        ):
+            plan = plan_page(source)
+            translated = {}
+            for segment in plan.segments:
+                candidate = normalize_edge_whitespace(segment, segment.masked.strip())
+                candidate = restore_tag_boundary_spaces(segment, candidate)
+                candidate = escape_new_block_marker(segment, candidate)
+                translated[segment.ident] = unmask_inline(segment, candidate)
+            self.assertEqual(plan.assemble(translated)[0], source)
+
+    def test_moved_emphasis_on_identical_visible_text_is_rejected(self):
+        source = '*"You do not have to *create* it, just **restate** it."*'
+        broken = '*"You do not have to* create *it, just **restate** it."*'
+        self.assertIn('changed Markdown emphasis, strikethrough, or hard line breaks',
+                      markdown_problems(source, broken, allow_inline_reorder=True))
+
     def test_plan_preserves_markdown_outside_inline_leaf_text(self):
         source = (
             "---\ntitle: English title\n---\n\n"

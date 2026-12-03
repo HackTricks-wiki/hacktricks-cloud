@@ -501,7 +501,19 @@ def tag_inline(raw: str) -> tuple[str, tuple[str, ...], tuple[tuple[str, int, in
         found = [ident for ident, _start, _end in markers if protected[ident] == symbol]
         if not found or len(found) != allowed[symbol] or len(found) % 2:
             continue
-        for opener, closer in zip(found[::2], found[1::2]):
+        markup_tokens = [child for child in children if child.markup == symbol and child.type in {
+            "strong_open", "strong_close", "em_open", "em_close", "s_open", "s_close",
+        }]
+        stack = []
+        matched = []
+        for ident, token in zip(found, markup_tokens):
+            if token.type.endswith("_open"):
+                stack.append(ident)
+            elif stack:
+                matched.append((stack.pop(), ident))
+        if stack or len(matched) * 2 != len(found):
+            continue
+        for opener, closer in matched:
             replacements[opener] = f"<{kind}{opener}>"
             replacements[closer] = f"</{kind}{opener}>"
             pairs.append((kind, opener, closer, -1))
@@ -942,8 +954,10 @@ def escape_new_block_marker(segment: Segment, masked: str) -> str:
 
 def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     """Use the source leaf's edge spacing, not the model's extra spacing."""
-    leading = re.match(r"\A\s*", segment.original)[0]
-    trailing = re.search(r"\s*\Z", segment.original)[0]
+    # Protected newline tags already carry their source whitespace. Only
+    # restore whitespace still visible at the edges of the masked leaf.
+    leading = re.match(r"\A\s*", segment.masked)[0]
+    trailing = re.search(r"\s*\Z", segment.masked)[0]
     terminal = re.search(r"<x([0-9]+)/>\Z", segment.masked.rstrip()) if segment.tagged else None
     if (terminal and int(terminal[1]) < len(segment.protected)
             and segment.protected[int(terminal[1])].endswith("\n")):
@@ -995,7 +1009,8 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             return ident < len(segment.protected) and segment.protected[ident].startswith("`")
         return False
     for left, right in reversed(list(zip(tokens, tokens[1:]))):
-        if left.end() == right.start() and is_code_token(left) and is_code_token(right):
+        if (left.end() == right.start() and is_code_token(left) and is_code_token(right)
+                and left[0] + right[0] not in segment.masked):
             masked = masked[:right.start()] + " " + masked[right.start():]
     if not segment.tag_pairs:
         return masked

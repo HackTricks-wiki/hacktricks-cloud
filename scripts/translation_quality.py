@@ -1761,6 +1761,41 @@ def inline_formatting_mismatches(original, localized):
     }
 
 
+def shifted_emphasis_on_identical_text(source, translated):
+    """Catch emphasis moved onto different words when visible text is unchanged."""
+    if source == translated or len(source) != len(translated) or not any(
+        marker in source for marker in ("*", "_", "~")
+    ):
+        return False
+    def spans(text):
+        blocks = []
+        for token in parsed_markdown(text).tokens:
+            if token.type != "inline":
+                continue
+            plain = []
+            active = []
+            ranges = []
+            offset = 0
+            for child in token.children or ():
+                if child.type in {"text", "code_inline", "html_inline"}:
+                    plain.append(child.content)
+                    offset += len(child.content)
+                elif child.type in {"softbreak", "hardbreak"}:
+                    plain.append("\n")
+                    offset += 1
+                elif child.type in {"em_open", "strong_open", "s_open"}:
+                    active.append((child.type, offset))
+                elif child.type in {"em_close", "strong_close", "s_close"} and active:
+                    opened, start = active.pop()
+                    ranges.append((opened, start, offset))
+            blocks.append(("".join(plain), Counter(ranges)))
+        return blocks
+
+    before, after = spans(source), spans(translated)
+    return any(old_text == new_text and old_ranges != new_ranges
+               for (old_text, old_ranges), (new_text, new_ranges) in zip(before, after))
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -1818,7 +1853,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False, allow_i
     if (old_targets == new_targets and original.literals == localized.literals
             and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder)):
         problems.append("moved Markdown links, images, or inline code")
-    if inline_formatting_mismatches(original, localized):
+    if inline_formatting_mismatches(original, localized) or shifted_emphasis_on_identical_text(source, translated):
         problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append(VISIBLE_BOLD_DELIMITERS)
