@@ -1156,11 +1156,33 @@ def plan_page(source: str) -> PagePlan:
     return PagePlan(source, tuple(segments))
 
 
+# Administration programs whose names are not English words. Their
+# subcommands ("netsh interface portproxy") are command syntax that every
+# translation keeps, so they are not a copied English phrase.
+ADMIN_COMMAND = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:netsh|wmic|schtasks|certutil|bitsadmin|vssadmin|icacls|wevtutil|bcdedit"
+    r"|dsquery|nltest|klist|setspn|cmdkey|systemctl|journalctl|launchctl|iptables|nft|ufw|sysctl)"
+    r"((?:[ \t]+[a-z][a-z0-9-]*){1,4})(?![A-Za-z0-9-])",
+    re.I,
+)
+
+
+def admin_command_phrase(match: re.Match) -> str:
+    """Mask the program and its subcommands up to the first common English word."""
+    end = match.start(1)
+    for word in re.finditer(r"[A-Za-z][A-Za-z0-9-]*", match[1]):
+        if word[0].casefold() in COMMON_ENGLISH_WORDS or word[0].casefold() in ENGLISH_FUNCTION_WORDS:
+            break
+        end = match.start(1) + word.end()
+    return " § " + match.string[end:match.end()]
+
+
 def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
     """Find lowercase English word runs separated only by ordinary spaces."""
     text = (TAG_TOKEN if tagged else MARKER).sub(" § ", masked)
     text = re.sub(r"https?://\S+", " § ", text)
     text = CLI_COMMAND.sub(" § ", text)
+    text = ADMIN_COMMAND.sub(admin_command_phrase, text)
     text = TECHNICAL_TOKEN.sub(" § ", text)
     words = list(re.finditer(r"(?<![A-Za-z])[a-z]+(?![A-Za-z])", text))
     runs = []

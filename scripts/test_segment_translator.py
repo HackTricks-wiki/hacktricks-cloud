@@ -1445,6 +1445,18 @@ class WaveRejectShapeTests(unittest.TestCase):
                            ("Notes on the ROPgadget tool", "https://github.com/JonathanSalwan/ROPgadget")):
             self.assertFalse(url_identifier_title(title, url), title)
 
+    def test_admin_command_name_in_a_citation_is_not_a_copied_phrase(self):
+        source = ("[24] [Microsoft netsh interface portproxy command](https://learn.microsoft.com/en-us/"
+                  "windows-server/administration/windows-commands/netsh-interface)\n")
+        segment = plan_page(source).segments[0]
+        label = re.search(r"<a([0-9]+)>", segment.masked)[1]
+        translated = re.sub(r"<a[0-9]+>.*</a[0-9]+>", f"<a{label}>Microsoft команда netsh interface portproxy</a{label}>",
+                            segment.masked)
+        self.assertEqual(validate_segment(segment, translated, "sr"), (True, ""))
+        self.assertFalse(validate_segment(segment, segment.masked, "sr")[0])
+        prose = plan_page("Use netsh to open the firewall port for the service now and check it again\n").segments[0]
+        self.assertFalse(validate_segment(prose, "Користите netsh to open the firewall port for the service", "sr")[0])
+
     def test_bold_absolute_path_may_stay_unchanged(self):
         segment = plan_page("**/etc/postfix/transport**\n").segments[0]
         self.assertTrue(technical_literal_copy(segment))
