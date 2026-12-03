@@ -991,6 +991,15 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if left < 0 or right < 0:
             continue
         source_inside = original_mask[left + len(open_marker):right].strip()
+        if source_inside and any(char.isalpha() for char in source_inside):
+            # A model can move a translated noun outside its source bold pair
+            # and leave only its period inside, which CommonMark does not parse
+            # as emphasis. Pull that adjacent noun into the original pair.
+            open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"
+            pattern = re.compile(r"(?P<word>[^\W\d_]+)[ \t]+" + re.escape(open_tag)
+                                 + r"(?P<punct>[.!?。！？]+)" + re.escape(close_tag))
+            masked = pattern.sub(lambda match: open_tag + match["word"] + match["punct"] + close_tag,
+                                 masked)
         if not source_inside or not all(unicodedata.category(char).startswith("P") for char in source_inside):
             continue
         open_tag, close_tag = f"<b{opener}>", f"</b{opener}>"

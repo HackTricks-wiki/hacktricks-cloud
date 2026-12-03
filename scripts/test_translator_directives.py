@@ -71,6 +71,18 @@ Gebruik die API.
 
 
 class PreserveReferenceMarkupTests(unittest.TestCase):
+    def test_reference_prose_after_url_remains_translatable(self):
+        source = ('## References\n\n- [2] [chmod man page]'
+                  '(https://keith.github.io/xcode-man-pages/chmod.1.html) '
+                  '(directory search/execute bit)\n')
+        localized = ('## References\n\n- [2] [chmod kılavuzu]'
+                     '(https://keith.github.io/xcode-man-pages/chmod.1.html) '
+                     '(dizin arama/çalıştırma biti)\n')
+        self.assertTrue(protected_markup_is_intact(source, localized))
+        self.assertEqual(preserve_reference_markup(source, localized), localized)
+        protected = ''.join(source[start:end] for start, end in protected_markup_spans(source))
+        self.assertNotIn('directory search', protected)
+
     def test_restores_cross_chapter_citation_destination(self):
         citation = '<sup>[[8]](../../aws-privilege-escalation/aws-eks-privesc/README.md#references)</sup>'
         source = 'The public endpoint can be widened.' + citation

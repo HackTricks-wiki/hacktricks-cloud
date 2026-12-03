@@ -60,7 +60,7 @@ LINKED_CITATION_RE = re.compile(
 )
 REFERENCES_HEADING_RE = re.compile(r"^## References[ \t]*(?=\r?$)", re.MULTILINE)
 REFERENCE_LINE_RE = re.compile(
-    r"^- \[(\d+)\] \[([^\]\r\n]+)\]\(([^\r\n]+)\)([ \t]*)(?=\r?$)", re.MULTILINE
+    r"^- \[(\d+)\] \[([^\]\r\n]+)\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)([^\r\n]*)(?=\r?$)", re.MULTILINE
 )
 PROTECTED_MARKUP_RE = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
@@ -305,7 +305,10 @@ def protected_markup_spans(text):
             # Keep the numbering and destination while leaving the title translatable.
             reference = REFERENCE_LINE_RE.fullmatch(match[0])
             start, end = reference.span(2)
-            spans.extend(((match.start(), match.start() + start), (match.start() + end, match.end())))
+            # A prose note after the URL remains translatable; protect only
+            # the reference number and actual link destination.
+            spans.extend(((match.start(), match.start() + start),
+                          (match.start() + end, match.start() + reference.end(3) + 1)))
         else:
             spans.append(match.span())
     return spans

@@ -193,6 +193,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn("**。**", rendered)
         self.assertEqual(markdown_problems(segment.original, rendered), [])
 
+    def test_translated_noun_is_restored_inside_its_bold_pair(self):
+        source = 'Use an **embed** **tag.**'
+        segment = plan_page(source).segments[0]
+        candidate = 'Використайте <b0>embed</b0> тег <b2>.</b2>'
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn('<b2>тег.</b2>', repaired)
+        self.assertEqual(validate_segment(segment, repaired, 'uk'), (True, ''))
+        self.assertEqual(markdown_problems(source, render_translated_segment(segment, repaired)), [])
+
     def test_fragment_boundary_space_is_removed_only_for_ja_and_zh(self):
         source = "One. Two."
         plan = PagePlan(source, (Segment("0000", 0, 5, "One. ", "One. ", ()),
