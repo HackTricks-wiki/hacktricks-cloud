@@ -12,9 +12,9 @@ from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names,
+    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
 )
-from translation_quality import copied_prose, markdown_problems, reader_text
+from translation_quality import copied_prose, copied_reader_labels, markdown_problems, reader_text
 from translator import check_page_structure
 
 
@@ -1126,6 +1126,59 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("</b0>的说明", repaired)
         self.assertIn("</b2>。", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+
+class RawHtmlImageAltTests(unittest.TestCase):
+    # Main run 47107159177 rejected Hindi heap-memory-functions/unlink.md:
+    # copied_reader_labels found the English alt below, which plan_page never
+    # sent to the model because it is part of a raw HTML block.
+    SOURCE = (
+        "Intro text for the page.\n\n"
+        '<figure><img src="../../../images/image (3) (1) (1) (1) (1) (1).png" alt="glibc unlink pointer-update diagram">'
+        "<figcaption>Small-bin unlink pointer updates.</figcaption></figure>\n\n"
+        "The attacker controls the pointers.\n"
+    )
+    HINDI = {
+        "Intro text for the page.": "पृष्ठ का परिचय पाठ।",
+        "glibc unlink pointer-update diagram": "glibc unlink पॉइंटर-अपडेट आरेख",
+        "Small-bin unlink pointer updates.": "स्मॉल-बिन unlink पॉइंटर अपडेट।",
+        "The attacker controls the pointers.": "हमलावर पॉइंटर को नियंत्रित करता है।",
+    }
+
+    def test_alt_is_a_leaf_and_src_stays_in_the_skeleton(self):
+        plan = plan_page(self.SOURCE)
+        alt = [segment for segment in plan.segments if segment.original == "glibc unlink pointer-update diagram"]
+        self.assertEqual(len(alt), 1)
+        self.assertEqual(alt[0].attribute_quote, '"')
+        self.assertIn('<img src="../../../images/image (3) (1) (1) (1) (1) (1).png" alt="', plan.skeleton())
+
+    def test_alt_is_translated_and_src_is_preserved_byte_for_byte(self):
+        completions = FakeCompletions(lambda _ident, text, _attempt: self.HINDI[text])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "hi", "test-model", client)
+        self.assertIn('<figure><img src="../../../images/image (3) (1) (1) (1) (1) (1).png" '
+                      'alt="glibc unlink पॉइंटर-अपडेट आरेख"><figcaption>', output)
+        self.assertEqual(copied_reader_labels(self.SOURCE, output, "hi"), {})
+        self.assertEqual(copied_reader_labels(self.SOURCE, self.SOURCE, "hi"), {"image_alternative_text": 1})
+
+    def test_alt_translation_cannot_break_the_tag(self):
+        segment = next(segment for segment in plan_page(self.SOURCE).segments if segment.attribute_quote)
+        for candidate in ('glibc "unlink" आरेख', "glibc <b>unlink</b> आरेख", "glibc unlink\nआरेख"):
+            with self.subTest(candidate=candidate):
+                self.assertEqual(validate_segment(segment, candidate, "hi")[1], IMAGE_ALT_CHANGED)
+        single = plan_page("<p><img src='a b.png' alt='A \"quoted\" pointer diagram'></p>\n").segments
+        self.assertEqual([(item.original, item.attribute_quote) for item in single],
+                         [('A "quoted" pointer diagram', "'")])
+        self.assertEqual(validate_segment(single[0], "उद्धृत 'पॉइंटर' आरेख", "hi")[1], IMAGE_ALT_CHANGED)
+        self.assertEqual(validate_segment(single[0], 'एक "उद्धृत" पॉइंटर आरेख', "hi"), (True, ""))
+
+    def test_empty_url_and_code_alt_values_are_not_leaves(self):
+        source = (
+            '<figure><img src="a.png" alt=""><figcaption>Caption text here.</figcaption></figure>\n\n'
+            '<figure><img src="b.png" alt="https://example.com/diagram.png"></figure>\n\n'
+            '<pre><code>&lt;x&gt; <img src="c.png" alt="inside code block"></code></pre>\n'
+        )
+        self.assertEqual([segment.original for segment in plan_page(source).segments], ["Caption text here."])
 
 
 if __name__ == "__main__":
