@@ -79,6 +79,7 @@ TECHNICAL_TOKEN = re.compile(
     r"|[A-Z]{2,}[A-Za-z0-9]*"
     r"|(?:Azure|Microsoft|Google|Graph|Editor|Admin|Entra|OAuth))(?![A-Za-z0-9])"
 )
+NON_LATIN_TARGETS = frozenset({"el", "hi", "ja", "ko", "sr", "uk", "zh"})
 LIST_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?")
 FENCE_LINE = re.compile(r"^[ \t]*(?:```+|~~~+)")
 TABLE_SEPARATOR = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)*[ \t]*\|?[ \t]*$")
@@ -588,6 +589,37 @@ def plan_page(source: str) -> PagePlan:
     return PagePlan(source, tuple(segments))
 
 
+def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
+    """Find lowercase English word runs separated only by ordinary spaces."""
+    text = (TAG_TOKEN if tagged else MARKER).sub(" § ", masked)
+    text = re.sub(r"https?://\S+", " § ", text)
+    text = TECHNICAL_TOKEN.sub(" § ", text)
+    words = list(re.finditer(r"(?<![A-Za-z])[a-z]+(?![A-Za-z])", text))
+    runs = []
+    current = []
+    previous_end = -1
+    for word in words:
+        gap = text[previous_end:word.start()] if previous_end >= 0 else ""
+        if current and not re.fullmatch(r"[ \t]+", gap):
+            runs.append(tuple(current))
+            current = []
+        current.append(word[0])
+        previous_end = word.end()
+    if current:
+        runs.append(tuple(current))
+    return runs
+
+
+def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bool:
+    minimum = 3 if language in NON_LATIN_TARGETS else 5
+    source = plain_english_runs(segment.masked, segment.tagged)
+    candidate = plain_english_runs(masked, segment.tagged)
+    ngrams = {run[index:index + minimum] for run in source
+              for index in range(len(run) - minimum + 1)}
+    return any(run[index:index + minimum] in ngrams for run in candidate
+               for index in range(len(run) - minimum + 1))
+
+
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -605,6 +637,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
+    if copied_plain_english_run(segment, masked, language):
+        return False, "English phrase copied"
     linguistic = re.sub(r"https?://\S+", " ", translated)
     linguistic = TECHNICAL_TOKEN.sub(" ", linguistic)
     if english_segments(original) and wrong_language(linguistic, language):
@@ -657,6 +691,12 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             open_tag = f"<{kind}{opener}>"
             masked = re.sub(r"(</(?:b|i|s|a|img|c)[0-9]+>)(" + re.escape(open_tag) + r")",
                             r"\1 \2", masked)
+        if opener < len(segment.protected) and segment.protected[opener] == "_":
+            open_tag = f"<{kind}{opener}>"
+            for opening in reversed(list(re.finditer(re.escape(open_tag), masked))):
+                before = masked[opening.start() - 1:opening.start()]
+                if before and before.isalnum():
+                    masked = masked[:opening.start()] + " " + masked[opening.start():]
         close_marker = f"__HTC_SEG_P_{closer:04d}__"
         close_position = original_mask.find(close_marker)
         close_tag = f"</{kind}{opener}>"

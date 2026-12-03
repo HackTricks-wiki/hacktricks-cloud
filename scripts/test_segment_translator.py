@@ -165,6 +165,14 @@ class SegmentTranslatorTests(unittest.TestCase):
                 translated = unmask_inline(segment, repaired)
                 self.assertEqual(markdown_problems(segment.original, translated), [])
 
+    def test_underscore_emphasis_after_japanese_letter_gets_word_boundary(self):
+        source = "Thymeleaf also offers _expression preprocessing_, using `__...__` in templates."
+        segment = plan_page(source).segments[0]
+        candidate = "Thymeleafは<i0>式の前処理</i0>を提供し、<c2>__...__</c2>を使います。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("は <i0>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]
@@ -221,7 +229,24 @@ class SegmentTranslatorTests(unittest.TestCase):
         source = "This permission allows the attacker to read every secret in the vault and pivot."
         segment = plan_page(source).segments[0]
         candidate = "此权限 allows the attacker to read every secret in the vault and pivot."
-        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "wrong language"))
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
+
+    def test_short_copied_english_clause_in_chinese_is_rejected(self):
+        source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
+        segment = plan_page(source).segments[0]
+        candidate = "此权限允许攻击者 read every secret stored in the vault，然后转向租户中的其他订阅。"
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
+
+    def test_technical_english_words_in_chinese_are_allowed(self):
+        source = "Read every secret stored in the vault."
+        segment = plan_page(source).segments[0]
+        self.assertEqual(validate_segment(segment, "存储在 vault 中的每个 secret 都可读取。", "zh"), (True, ""))
+
+    def test_short_shared_phrase_in_spanish_is_allowed(self):
+        source = "The attacker can use the vault to read every secret stored in the account."
+        segment = plan_page(source).segments[0]
+        candidate = "El atacante puede usar the vault para leer cada secret guardado en la cuenta."
+        self.assertEqual(validate_segment(segment, candidate, "es"), (True, ""))
 
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
