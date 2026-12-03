@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import tempfile
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -529,7 +530,7 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
 
 
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
-    """Keep source spaces around formatting tags when CJK prose omits them."""
+    """Insert only spaces needed to keep emphasis delimiters structural."""
     if not segment.tagged or not segment.tag_pairs:
         return masked
     original_mask, _ = mask_inline(segment.original)
@@ -540,18 +541,27 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         open_position = original_mask.find(open_marker)
         if open_position > 0 and original_mask[open_position - 1] in " \t":
             open_tag = f"<{kind}{opener}>"
-            masked = re.sub(r"(?<=\S)" + re.escape(open_tag), " " + open_tag, masked)
+            masked = re.sub(r"(?<=>)" + re.escape(open_tag), " " + open_tag, masked)
         close_marker = f"__HTC_SEG_P_{closer:04d}__"
         close_position = original_mask.find(close_marker)
         if close_position < 0 or not original_mask[close_position + len(close_marker):].startswith((" ", "\t")):
             continue
         close_tag = f"</{kind}{opener}>"
-        masked = re.sub(re.escape(close_tag) + r"(?=\S)", close_tag + " ", masked)
-    # CommonMark cannot close some emphasis spans directly before CJK prose,
-    # especially after punctuation or inline code. A separating space keeps
-    # the delimiters structural when the source had no such boundary.
-    masked = re.sub(r"(</(?:b|i|s)[0-9]+>)(?=" + CJK_CHARACTER + r")", r"\1 ", masked)
-    masked = re.sub(r"(?<=" + CJK_CHARACTER + r")(<(?:b|i|s)[0-9]+>)", r" \1", masked)
+        masked = re.sub(re.escape(close_tag) + r"(?=<)", close_tag + " ", masked)
+    # CommonMark cannot close emphasis after punctuation or code directly
+    # before a CJK letter. Letter-to-letter CJK boundaries already render.
+    for match in reversed(list(re.finditer(r"</(?:b|i|s)[0-9]+>", masked))):
+        before = masked[match.start() - 1:match.start()]
+        after = masked[match.end():match.end() + 1]
+        if (after and re.fullmatch(CJK_CHARACTER, after) and after.isalpha()
+                and before and (before == ">" or unicodedata.category(before).startswith("P"))):
+            masked = masked[:match.end()] + " " + masked[match.end():]
+    for match in reversed(list(re.finditer(r"<(?:b|i|s)[0-9]+>", masked))):
+        before = masked[match.start() - 1:match.start()]
+        after = masked[match.end():match.end() + 1]
+        if (before and re.fullmatch(CJK_CHARACTER, before) and before.isalpha()
+                and after and (after == "<" or unicodedata.category(after).startswith("P"))):
+            masked = masked[:match.start()] + " " + masked[match.start():]
     return masked
 
 

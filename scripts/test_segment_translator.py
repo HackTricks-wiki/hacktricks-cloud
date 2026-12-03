@@ -341,7 +341,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         candidate = candidate.replace(" to users.", "が漏えいします。")
         repaired = restore_tag_boundary_spaces(segment, candidate)
         self.assertIn("</b0> <b2>", repaired)
-        self.assertIn("</b2> が", repaired)
+        self.assertIn("</b2>が", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
     def test_cjk_after_bold_code_or_parenthesis_keeps_emphasis_rendered(self):
@@ -356,6 +356,16 @@ class SegmentTranslatorTests(unittest.TestCase):
                 repaired = restore_tag_boundary_spaces(segment, candidate)
                 localized = unmask_inline(segment, repaired)
                 self.assertEqual(markdown_problems(segment.original, localized), [])
+
+    def test_cjk_letter_boundaries_and_punctuation_keep_native_spacing(self):
+        source = "**Important** text and **[guide](docs/a.md)**.\n"
+        segment = plan_page(source).segments[0]
+        candidate = segment.masked.replace("Important", "重要").replace(" text and ", "的说明；阅读")
+        candidate = candidate.replace("guide", "文档").replace(".", "。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0>的说明", repaired)
+        self.assertIn("</b2>。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
 
 if __name__ == "__main__":
