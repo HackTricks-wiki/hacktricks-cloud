@@ -859,6 +859,21 @@ class SegmentTranslatorTests(unittest.TestCase):
                       "(pregunta qué tan sensible es la acción en GCP que trata esos datos).")
         self.assertEqual(validate_segment(continuation[0], translated, "es"), (True, ""))
 
+    def test_reference_entry_title_must_stay_inside_its_link(self):
+        # ES run 47077073187 moved "documentation" before the link, which only the
+        # finished-page check caught; the segment retry must catch it instead.
+        source = (
+            "## References\n\n"
+            "- [2] [GNU ld `-z pack-relative-relocs` / `DT_RELR` documentation](https://sourceware.org/binutils/docs/ld.html)\n"
+        )
+        segment = next(item for item in plan_page(source).segments if "GNU" in item.original)
+        moved = segment.masked.replace(" documentation</a2>", "</a2>").replace("<a2>", "Documentación de <a2>")
+        kept = segment.masked.replace(" documentation</a2>", "</a2>").replace("<a2>", "<a2>Documentación de ")
+        valid, reason = validate_segment(segment, moved, "es")
+        self.assertFalse(valid)
+        self.assertIn("inside the link brackets", reason)
+        self.assertEqual(validate_segment(segment, kept, "es"), (True, ""))
+
     def test_source_spaces_between_formatting_tags_are_kept(self):
         segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
         candidate = segment.masked.replace("Potential impact:", "想定される影響：")

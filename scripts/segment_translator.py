@@ -930,6 +930,19 @@ def normalize_fragment_boundaries(plan: PagePlan, translated: dict[str, str], la
                 translated[right.ident] = beginning
 
 
+# A "- [N] [title](URL)" references entry. The page check requires the whole
+# title to stay inside the link, so word order changes that move text before
+# or between the brackets ("[2] Documentación de [GNU ld](...)") must be fixed
+# by a targeted segment retry instead of failing the finished page.
+REFERENCE_SEGMENT = re.compile(
+    r"\[(\d+)\] \[([^\]\r\n]+)\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)([^\r\n]*)"
+)
+REFERENCE_SHAPE_CHANGED = (
+    "reference entry changed: keep it as [N] [translated title](URL) with the whole title "
+    "inside the link brackets and nothing before the link"
+)
+
+
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -949,6 +962,11 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                 return False, "bold phrase reduced to punctuation"
     if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
+    if source_reference := REFERENCE_SEGMENT.fullmatch(segment.original.strip()):
+        translated_reference = REFERENCE_SEGMENT.fullmatch(candidate.strip())
+        if (not translated_reference
+                or translated_reference.group(1, 3) != source_reference.group(1, 3)):
+            return False, REFERENCE_SHAPE_CHANGED
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
