@@ -576,7 +576,10 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 except (ValueError, KeyError) as error:
                     valid, reason = False, str(error)
                 if not valid:
-                    raise RuntimeError(f"Segment {segment.ident} failed after targeted retries: {reason}")
+                    raise RuntimeError(
+                        f"Segment {segment.ident} failed after targeted retries: {reason}; "
+                        f"source={segment.original[:240]!r}; response={candidate[:240] if candidate else None!r}"
+                    )
                 degraded += 1
                 translated[segment.ident] = unmask_inline(plain_segment, candidate)
             else:

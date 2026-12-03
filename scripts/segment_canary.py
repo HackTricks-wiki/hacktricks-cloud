@@ -15,6 +15,14 @@ from translation_quality import copied_prose, copied_sentence, english_segments,
 from translator import check_page_structure, select_openai_model
 
 
+def estimated_luna_usd(counts):
+    uncached = counts["input"] - counts["cached_input"]
+    return round(
+        (uncached * 0.10 + counts["cached_input"] * 0.01 + counts["output"] * 0.50) / 1_000_000,
+        6,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--language", required=True, help="Language branch code")
@@ -54,6 +62,8 @@ def main() -> None:
                 "valid": False, "problems": [f"segment translation failed: {error}"],
                 "segment_stats": None, "usage": counts, "sample_diff": [],
             }
+            if model == "gpt-6-luna":
+                result["estimated_usd"] = estimated_luna_usd(counts)
             results.append(result)
             print(json.dumps(result), flush=True)
             continue
@@ -76,11 +86,7 @@ def main() -> None:
             "usage": counts, "sample_diff": diff[:100], "candidate_path": str(candidate_path.relative_to(Path(arguments.output).parent)),
         }
         if model == "gpt-6-luna":
-            uncached = counts["input"] - counts["cached_input"]
-            result["estimated_usd"] = round(
-                (uncached * 0.10 + counts["cached_input"] * 0.01 + counts["output"] * 0.50) / 1_000_000,
-                6,
-            )
+            result["estimated_usd"] = estimated_luna_usd(counts)
         results.append(result)
         print(json.dumps({key: value for key, value in result.items() if key != "sample_diff"}), flush=True)
     Path(arguments.output).write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
