@@ -1804,21 +1804,40 @@ def inline_positions_changed(original, localized, *, allow_inline_reorder=False,
         # their block, kind, literal, and link destination stay unchanged.
         return Counter(original.inline_positions) != Counter(localized.inline_positions)
     if allow_code_reorder:
-        # Final chapters can come from whole-page model output, where a label
-        # can move to another link without changing the link counts. Only
-        # inline code may change order, and only inside its own block (German
-        # may write "`mmap()` auf `/dev/vpu`" for "`/dev/vpu` with `mmap()`").
-        # Links, images, and footnotes keep their source order. Code inside
-        # one link label may change order too ("Apple XNU `ptrace`
-        # implementation in `mach_process.c`" becomes "在 `mach_process.c`
-        # 中的 `ptrace` 实现"): its entries directly follow their own link, so
-        # sorting each consecutive run never moves code to another link.
+        # Final chapters are assembled from segment translations, which
+        # restore every link, image and code span by its source ID, so each
+        # label keeps its own destination. Target grammar may then change
+        # their order inside one block: Korean writes "[Phith0n]가 작성한
+        # [Docker PHP LFI Summary]" for "[Docker PHP LFI Summary], written by
+        # [Phith0n]", and German may write "`mmap()` auf `/dev/vpu`" for
+        # "`/dev/vpu` with `mmap()`". Code inside a link label moves with its
+        # link ("Apple XNU `ptrace` implementation in `mach_process.c`"
+        # becomes "在 `mach_process.c` 中的 `ptrace` 实现"). Nothing may move to
+        # another block. Footnote references and links that share a
+        # destination with another link in the block keep their source
+        # order, because only their labels tell them apart.
         def anchored(positions):
-            entries = [entry for entry in positions if entry[1] != "inline code"]
-            ordered = []
-            for linked, run in groupby(entries, key=lambda entry: (entry[0], entry[1] == "linked inline code")):
-                ordered.extend(sorted(run) if linked[1] else run)
-            return ordered
+            units = []
+            for entry in positions:
+                if entry[1] == "inline code":
+                    continue
+                if entry[1] == "linked inline code" and units and units[-1][0][0] == entry[0]:
+                    units[-1][1].append(entry)
+                else:
+                    units.append((entry, []))
+            blocks = []
+            for block, run in groupby(((head, tuple(sorted(code))) for head, code in units),
+                                      key=lambda unit: unit[0][0]):
+                run = list(run)
+                shared = Counter(head[1:] for head, _ in run)
+
+                def movable(unit):
+                    head = unit[0]
+                    return head[1] in {"link", "image"} and shared[head[1:]] == 1
+
+                blocks.append((block, sorted(unit for unit in run if movable(unit)),
+                               [unit for unit in run if not movable(unit)]))
+            return blocks
 
         return (Counter(original.inline_positions) != Counter(localized.inline_positions)
                 or anchored(original.inline_positions) != anchored(localized.inline_positions))
