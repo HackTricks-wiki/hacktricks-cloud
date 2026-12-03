@@ -824,6 +824,41 @@ class SegmentTranslatorTests(unittest.TestCase):
                         "<attacker_ip>", "<sup>[[2]](#references)</sup>"):
             self.assertIn(literal, protected)
 
+    def test_long_leaf_splits_at_hard_breaks_without_dangling_words(self):
+        source = (
+            "First of all, wee need to distinguish between a Search and a Lookup.\\\n"
+            "A **search** will use an URL like `ldap://localhost:389/o=JNDITutorial` to find the "
+            "JNDITutorial object from an LDAP server and **retreive its attributes**.\\\n"
+            "A **lookup** is meant for **naming services** as we want to get **whatever is bound to a name**.\n"
+        )
+        segments = plan_page(source).segments
+        self.assertGreater(len(segments), 1)
+        for segment in segments:
+            # A leaf may end at a hard break, but never carry a fragment of the next line.
+            for match in re.finditer(r"<x([0-9]+)/>", segment.masked):
+                if segment.protected[int(match[1])].startswith("\\"):
+                    tail = segment.masked[match.end():]
+                    self.assertTrue(tail.strip() == "" or len(tail) > 40, segment.masked)
+
+    def test_hard_break_split_keeps_continuation_indent_out_of_next_leaf(self):
+        source = (
+            "- **Check Integrations**\n"
+            "  - It's highly probably that **integrations with other clouds or SaaS** are being used.\n"
+            "    - For **integrations of the cloud you are auditing** with other platform you should notify "
+            "**who has access to (ab)use that integration** and you should ask **how sensitive** is the "
+            "action being performed.\\\n"
+            "      For example, who can write in an AWS bucket where GCP is getting data from "
+            "(ask how sensitive is the action in GCP treating that data).\n"
+        )
+        segments = plan_page(source).segments
+        continuation = [segment for segment in segments if "For example" in segment.original]
+        self.assertEqual(len(continuation), 1)
+        # Four leading spaces would turn the standalone leaf into an indented code block.
+        self.assertFalse(continuation[0].original.startswith("    "), continuation[0].original)
+        translated = ("Por ejemplo, quién puede escribir en un bucket de AWS del que GCP obtiene datos "
+                      "(pregunta qué tan sensible es la acción en GCP que trata esos datos).")
+        self.assertEqual(validate_segment(continuation[0], translated, "es"), (True, ""))
+
     def test_source_spaces_between_formatting_tags_are_kept(self):
         segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
         candidate = segment.masked.replace("Potential impact:", "想定される影響：")
