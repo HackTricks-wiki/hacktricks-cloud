@@ -1668,11 +1668,33 @@ class EmphasizedWindowsPathTests(unittest.TestCase):
 
     def test_emphasis_delimiters_stay_outside_the_path_atoms(self):
         segment = plan_page(self.SOURCE).segments[0]
-        self.assertEqual(segment.masked, "For example, for the path <i0><x1/> <x2/> <x3/></i0> Windows will try to execute:")
-        self.assertEqual(segment.protected[1:4], ("C:\\Program", "Files\\Some", "Folder\\Service.exe"))
+        self.assertEqual(segment.masked, "For example, for the path <i0><x1/></i0> Windows will try to execute:")
+        self.assertEqual(segment.protected[1], "C:\\Program Files\\Some Folder\\Service.exe")
+
+    def test_path_parts_may_end_with_an_underscore(self):
+        # Underscores are valid at the end of file and directory names. Only
+        # an italic opener before the path moves the final "_" out of the atom.
+        cases = (
+            ("Check C:\\Users\\some_user_\\config_ for leftovers.", "Check <x0/> for leftovers.",
+             "C:\\Users\\some_user_\\config_"),
+            ("The share \\\\DC01\\backup_\\data_ is readable.", "The share <x0/> is readable.",
+             "\\\\DC01\\backup_\\data_"),
+            ("Read C:\\temp\\__init__\\x for the module.", "Read <x0/> for the module.", "C:\\temp\\__init__\\x"),
+            ("Open _C:\\Users\\some_user_\\config_ now.", "Open <i0><x1/></i0> now.", "C:\\Users\\some_user_\\config"),
+            ("Copy to _\\\\DC01\\share_ then.", "Copy to <i0><x1/></i0> then.", "\\\\DC01\\share"),
+        )
+        for source, masked, atom in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertEqual(segment.masked, masked)
+                self.assertIn(atom, segment.protected)
+
+    def test_italic_words_after_a_path_stay_translatable(self):
+        segment = plan_page("See _C:\\Windows is the folder_ here.\n").segments[0]
+        self.assertEqual(segment.masked, "See <i0><x1/> is the folder</i0> here.")
 
     def test_korean_particle_after_the_italic_path_keeps_the_emphasis(self):
-        korean = "예를 들어 경로 <i0><x1/> <x2/> <x3/></i0>의 경우 Windows는 다음을 실행하려고 합니다:"
+        korean = "예를 들어 경로 <i0><x1/></i0>의 경우 Windows는 다음을 실행하려고 합니다:"
         completions = FakeCompletions(lambda _ident, _text, _attempt: korean)
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, _stats = translate_page(self.SOURCE, "ko", "test-model", client)

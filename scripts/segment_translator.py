@@ -44,11 +44,24 @@ INLINE_HTML_PATTERN = (
 # C:\Windows\System32, ...\WindowsUpdate\AU, DOMAIN\user or \\DC01\share is one
 # atom. Masking each backslash escape alone would split it into fragments
 # such as "OFTWARE<x1/>olicies" that the model cannot read or keep intact.
-# A path never starts or ends with "_", so _C:\Program Files\x.exe_ keeps its
-# emphasis delimiters outside the atom and the italics still render.
-_WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9$%{}-]"
-WINDOWS_PATH_PATTERN = (rf"(?:\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
-                        rf"|(?<![A-Za-z0-9$%.:\\-])[A-Za-z0-9$%.:-][A-Za-z0-9_$%.:-]*(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
+# Path parts may start or end with "_" (some_user_, __init__). A path never
+# starts with "_", and when "_" directly precedes the path it opens italics
+# (_C:\Program Files\x.exe_), so the last part then leaves its trailing "_"
+# outside the atom and the italics still render.
+_WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9_$%{}-]"
+_WINDOWS_PATH_LAST_IN_ITALICS = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9$%{}-]"
+_WINDOWS_DRIVE_OR_ROOT = r"[A-Za-z0-9$%.:-][A-Za-z0-9_$%.:-]*"
+# An italic path with spaces (_C:\Program Files\Some Folder\Service.exe_) is
+# one atom only when its last part follows a backslash and the closing "_"
+# comes right after it, so "_C:\Windows is the folder_" is not a path.
+_WINDOWS_SPACED_WORD = r"[^\s_\\][^\s\\]*"
+WINDOWS_PATH_PATTERN = (
+    rf"(?:(?<=_){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART}|[ ]{_WINDOWS_SPACED_WORD})*"
+    rf"\\{_WINDOWS_PATH_LAST_IN_ITALICS}(?=_(?![A-Za-z0-9]))"
+    rf"|(?<=_)\\\\(?:{_WINDOWS_PATH_PART}\\)*{_WINDOWS_PATH_LAST_IN_ITALICS}"
+    rf"|(?<!_)\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
+    rf"|(?<=_){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART})*\\{_WINDOWS_PATH_LAST_IN_ITALICS}"
+    rf"|(?<![A-Za-z0-9_$%.:\\-]){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
 PROTECTED = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
