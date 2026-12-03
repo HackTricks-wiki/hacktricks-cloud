@@ -28,6 +28,7 @@ def main() -> None:
         parser.error("Select between one and five source pages per canary")
     model = select_openai_model(arguments.model)
     client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+    Path(arguments.output).parent.mkdir(parents=True, exist_ok=True)
     results = []
     for path in paths:
         absolute = (root / path).resolve()

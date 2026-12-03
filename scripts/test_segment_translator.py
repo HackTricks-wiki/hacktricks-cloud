@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from segment_translator import (
-    mask_inline, plan_page, translate_page, unmask_inline,
+    mask_inline, plan_page, tag_inline, translate_page, unmask_inline,
 )
 from translation_quality import markdown_problems
 
@@ -151,6 +151,29 @@ class SegmentTranslatorTests(unittest.TestCase):
         callout = next(item for item in plan.segments if "CAUTION" in item.original)
         self.assertNotIn("CAUTION", callout.masked)
         self.assertEqual(unmask_inline(callout, callout.masked), callout.original)
+
+    def test_paired_tags_cover_formatting_links_and_images(self):
+        source = "snake_case **bold** *italic* ~~strike~~ [the link](https://one.test) ![alt](img.png)"
+        tagged, _protected, _pairs = tag_inline(source)
+        self.assertIn("snake_case", tagged)
+        for kind in ("b", "i", "s", "a", "img"):
+            self.assertRegex(tagged, fr"<{kind}[0-9]+>.*?</{kind}[0-9]+>")
+        segment = plan_page(source).segments[0]
+        self.assertTrue(segment.tagged)
+        self.assertEqual(unmask_inline(segment, segment.masked), source)
+
+    def test_malformed_paired_tag_nesting_is_rejected(self):
+        segment = plan_page("**bold and *italic* text**").segments[0]
+        assert segment.tagged
+        malformed = segment.masked.replace("</i1>", "TEMP", 1).replace("</b0>", "</i1>", 1).replace("TEMP", "</b0>", 1)
+        with self.assertRaises(ValueError):
+            unmask_inline(segment, malformed)
+
+    def test_single_token_technical_reference_title_may_remain_exact(self):
+        source = "- [8] [gcp-workstations-containerEscapeScript](https://example.test/script)\n"
+        segment = plan_page(source).segments[0]
+        from segment_translator import validate_segment
+        self.assertTrue(validate_segment(segment, segment.masked, "tr")[0])
 
 
 if __name__ == "__main__":
