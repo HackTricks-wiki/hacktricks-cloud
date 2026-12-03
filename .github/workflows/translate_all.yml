@@ -192,6 +192,7 @@ jobs:
           set -euo pipefail
           python scripts/segment_canary.py \
             --language "$CANARY_LANGUAGE" --files "$CANARY_FILES" \
+            --model gpt-6-luna \
             --output "$RUNNER_TEMP/segment-canary.json"
       - uses: actions/upload-artifact@v7
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
