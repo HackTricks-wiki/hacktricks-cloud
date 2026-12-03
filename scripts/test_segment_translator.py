@@ -68,6 +68,19 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn(problem, markdown_problems(source, good, allow_inline_reorder=True))
         self.assertNotIn(problem, markdown_problems('**a** y *b*', '*b* y **a**', allow_inline_reorder=True))
 
+    def test_html_code_contents_are_not_exposed_to_the_model(self):
+        source = '<summary><strong><code>spawn</code> exploitation</strong></summary>\n'
+        plan = plan_page(source)
+        self.assertTrue(plan.segments)
+        self.assertTrue(all('spawn' not in segment.masked for segment in plan.segments))
+        self.assertTrue(any('exploitation' in segment.masked for segment in plan.segments))
+        self.assertEqual(plan.assemble({segment.ident: segment.original.replace('exploitation', 'explotación')
+                                        for segment in plan.segments})[0],
+                         '<summary><strong><code>spawn</code> explotación</strong></summary>\n')
+        fenced = '```html\n<code>spawn</code> exploitation\n```\n'
+        self.assertFalse(plan_page(fenced).segments)
+        self.assertEqual(plan_page(fenced).assemble({})[0], fenced)
+
     def test_plan_preserves_markdown_outside_inline_leaf_text(self):
         source = (
             "---\ntitle: English title\n---\n\n"
