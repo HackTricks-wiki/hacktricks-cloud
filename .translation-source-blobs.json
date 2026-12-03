@@ -662,7 +662,7 @@
     "src/pentesting-cloud/aws-security/aws-services/aws-drs-mgn-enum.md": "1e984f3d2e3706d06735baabd4656ca778990eec",
     "src/pentesting-cloud/aws-security/aws-services/aws-dynamodb-enum.md": "296267364b33f2f8167f2eb9416fa67bb5c6405a",
     "src/pentesting-cloud/aws-security/aws-services/aws-ec2-ebs-elb-ssm-vpc-and-vpn-enum/README.md": "31751f047c2457e94cbd298e6e497eb29e4a46ee",
-    "src/pentesting-cloud/aws-security/aws-services/aws-ec2-ebs-elb-ssm-vpc-and-vpn-enum/aws-nitro-enum.md": "b2a18ea5fb4e27ccb221a54ec63307f27d2c9c37",
+    "src/pentesting-cloud/aws-security/aws-services/aws-ec2-ebs-elb-ssm-vpc-and-vpn-enum/aws-nitro-enum.md": "97d10e06b170bd0cc092262cf6f6571b40bef352",
     "src/pentesting-cloud/aws-security/aws-services/aws-ec2-ebs-elb-ssm-vpc-and-vpn-enum/aws-vpc-and-networking-basic-information.md": "e43089ae388700eb8d74ca9c833d0657f7e35b09",
     "src/pentesting-cloud/aws-security/aws-services/aws-ec2-image-builder-enum.md": "a60acd458f312b29495cd5db376f64930d226ebc",
     "src/pentesting-cloud/aws-security/aws-services/aws-ecr-enum.md": "5cefce74b5e51b2f249bf9aef64cfe10cee31d05",
