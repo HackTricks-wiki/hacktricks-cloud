@@ -63,7 +63,7 @@ PROTECTED_PLAIN = re.compile(
 )
 MARKER = re.compile(r"__HTC_SEG_P_[0-9]{4}__")
 TAG_TOKEN = re.compile(r"<c[0-9]+>[^<]*</c[0-9]+>|</?(?:b|i|s|a|img)[0-9]+>|<(?:x|soft)[0-9]+/>")
-CODE_TAG = re.compile(r"<c(?P<ident>[0-9]+)>[^<]*</c(?P=ident)>")
+CODE_TAG = re.compile(r"<c(?P<ident>[0-9]+)>(?P<content>[^<]*)</c(?P=ident)>")
 CJK_CHARACTER = r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
 SUMMARY_TEXT = re.compile(r"<(?:summary|figcaption)\b[^>]*>(.*?)</(?:summary|figcaption)\s*>", re.I | re.S)
 DIRECTIVE_LINE = re.compile(r"^[ \t]*(?:\{\{#|\{\{/|\{\{#end|\{\{#tab)")
@@ -735,6 +735,16 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if tag.startswith("</") and tag.endswith(">"):
             stem = tag[:-1]
             masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", tag, masked)
+    expected_code = {int(match["ident"]) for match in CODE_TAG.finditer(segment.masked)}
+    source_plain = PROTECTED.sub(" ", segment.original)
+    def remove_unexpected_code(match):
+        if int(match["ident"]) in expected_code:
+            return match[0]
+        literal = match["content"]
+        if literal and re.search(r"(?<!\w)" + re.escape(literal) + r"(?!\w)", source_plain):
+            return literal
+        return match[0]
+    masked = CODE_TAG.sub(remove_unexpected_code, masked)
     for ident, value in enumerate(segment.protected[:-1]):
         if not re.fullmatch(r"\[![A-Za-z]+\]", value):
             continue

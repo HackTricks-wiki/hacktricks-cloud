@@ -221,6 +221,23 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("<x0/> <c1>", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
 
+    def test_unexpected_code_tag_around_source_plain_word_is_removed(self):
+        source = ("> [!NOTE]\n> The `get` permissions `compute.projects.get`, "
+                  "`compute.instanceSettings.get`, `compute.instances.get`, "
+                  "`compute.instanceTemplates.get`, and `compute.machineImages.get` "
+                  "return metadata without any list permission.")
+        segment = plan_page(source).segments[0]
+        candidate = ("<x0/><x1/><c2>get</c2> 权限 <c3>compute.projects.get</c3>、"
+                     "<c4>compute.instanceSettings.get</c4>、<c5>compute.instances.get</c5>、"
+                     "<c6>compute.instanceTemplates.get</c6> 和 <c7>compute.machineImages.get</c7> "
+                     "无需任何 <c0>list</c0> 权限即可返回元数据。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("list 权限", repaired)
+        self.assertNotIn("<c0>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "zh"), (True, ""))
+        invalid = candidate.replace("<c0>list</c0>", "<c0>invented</c0>")
+        self.assertEqual(validate_segment(segment, restore_tag_boundary_spaces(segment, invalid), "zh")[0], False)
+
     def test_link_prose_retry_explains_outside_label_requirement(self):
         source = "You can check an [**exploit using this technique here**](https://example.test/ctf)."
         segment = plan_page(source).segments[0]
