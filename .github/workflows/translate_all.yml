@@ -573,6 +573,8 @@ jobs:
           CACHE_TRANSLATION_DRAFTS: ${{ steps.translation-drafts.outcome == 'success' }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
+          # Current chapters that fail today's checks are repaired a few per run.
+          TRANSLATION_REPAIR_LIMIT: ${{ vars.TRANSLATION_REPAIR_LIMIT || '25' }}
         run: |
           set -euo pipefail
           if [[ "$RETRY_ONLY" == true && "$PUBLISH_REVIEWED" != true ]]; then
@@ -601,6 +603,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             verify_options=(--push-range "$PUSH_BEFORE" "$PUSH_AFTER")
             plan_options+=("${verify_options[@]}")
+          fi
+          if [[ ! "$TRANSLATION_REPAIR_LIMIT" =~ ^[0-9]+$ ]]; then
+            echo "Invalid repair limit: $TRANSLATION_REPAIR_LIMIT" >&2
+            exit 1
+          fi
+          if [[ "$TRANSLATION_REPAIR_LIMIT" != 0 ]]; then
+            # The plan writes the validation backlog; verify rechecks the chapters it repaired.
+            plan_options+=(--repair-limit "$TRANSLATION_REPAIR_LIMIT" --repair-file "$RUNNER_TEMP/validation-backlog.json")
+            verify_options+=(--repair-file "$RUNNER_TEMP/validation-backlog.json")
           fi
           if [[ "$RETRY_ONLY" == true ]]; then
             plan_options=(--only-requested --extra-env INPUT_FILES)
@@ -805,6 +816,15 @@ jobs:
         with:
           name: translation-rejects-${{ matrix.branch }}
           path: /tmp/translation-rejects.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload validation backlog
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-backlog-${{ matrix.branch }}
+          path: ${{ runner.temp }}/validation-backlog.json
           if-no-files-found: ignore
           retention-days: 30
 

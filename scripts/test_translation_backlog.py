@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from html import escape
 from pathlib import Path
 from unittest.mock import patch
@@ -173,6 +174,109 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "record source blobs")
         self.assertEqual(backlog.pending("af", "master", set()), [])
         self.assertEqual(backlog.pending("af", "master", {"src/old.md"}), ["src/old.md"])
+
+    def record_current_afrikaans_pages(self, pages):
+        """Commit Afrikaans pages and record the current English source of every page."""
+        self.git("checkout", "af")
+        for path, text in pages.items():
+            (self.root / path).write_text(text, encoding="utf-8")
+        (self.root / "src" / "new.md").write_text("Nuwe bladsy\n")
+        (self.root / "src" / "old.md").write_text("Afrikaans v2\n")
+        (self.root / backlog.SUMMARY_PATH).write_text("# Summary\n\n# Welkom!\n\n- [Oor die skrywer](old.md)\n")
+        batch = self.root / "batch.txt"
+        batch.write_text("".join(f"{path}\n" for path in ["src/new.md", "src/old.md", backlog.SUMMARY_PATH, *pages]))
+        with patch.object(sys, "argv", ["translation_backlog.py", "mark", "--language", "af", "--file-list", str(batch)]):
+            backlog.main()
+        self.git("add", "src", ".translation-source-blobs.json")
+        self.git("commit", "-m", "translate and record")
+
+    def test_plan_repairs_a_limited_number_of_current_chapters_that_fail_validation(self):
+        # Earlier runs published translations that today's chapter checks reject,
+        # for example with dropped bold text. Their English source did not change,
+        # so the normal plan never translated them again.
+        english = "# Request logs\n\nThe service **does not** keep request logs after the instance stops.\n"
+        valid = "# Versoeklogboeke\n\nDie diens hou **nie** versoeklogboeke nadat die instansie stop nie.\n"
+        dropped_bold = valid.replace("**", "")
+        for name in ("first", "second"):
+            (self.root / "src" / f"{name}.md").write_text(english, encoding="utf-8")
+        self.git("add", "src")
+        self.git("commit", "-m", "add pages with bold text")
+        self.record_current_afrikaans_pages({"src/first.md": dropped_bold, "src/second.md": dropped_bold})
+
+        self.assertEqual(backlog.pending("af", "master", set()), [])
+        repairs = {}
+        self.assertEqual(backlog.pending("af", "master", set(), repair_limit=1, repairs=repairs), ["src/first.md"])
+        self.assertEqual(list(repairs["selected"]), ["src/first.md"])
+        self.assertEqual(repairs["deferred"], {"src/second.md": [backlog.CHANGED_INLINE_FORMATTING]})
+
+        report = self.root / "validation-backlog.json"
+        output = self.root / "pending.txt"
+        summary = self.root / "summary.md"
+        plan = ["backlog", "plan", "--language", "af", "--output", str(output),
+                "--repair-limit", "1", "--repair-file", str(report)]
+        stdout = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), patch.object(sys, "argv", plan), \
+                redirect_stdout(stdout):
+            backlog.main()
+        self.assertEqual(output.read_text(), "src/first.md\n")
+        self.assertIn("::warning::af: 2 current translated pages fail chapter validation; "
+                      "1 are planned for repair in this run and 1 wait for a later run", stdout.getvalue())
+        self.assertIn("validation-backlog artifact", summary.read_text())
+        rows = json.loads(report.read_text())
+        self.assertEqual((rows["selected"], rows["deferred"]), (1, 1))
+        self.assertEqual([(row["path"], row["repair"]) for row in rows["pages"]],
+                         [("src/first.md", "this run"), ("src/second.md", "deferred")])
+
+        # A planned repair that still fails validation fails the job.
+        verify = ["backlog", "verify", "--language", "af", "--repair-file", str(report)]
+        with patch.object(sys, "argv", verify):
+            with self.assertRaisesRegex(SystemExit, "src/first.md failed chapter validation: changed Markdown emphasis"):
+                backlog.main()
+        # Once it passes, the deferred chapter does not fail the job.
+        (self.root / "src" / "first.md").write_text(valid, encoding="utf-8")
+        self.git("commit", "-am", "repair the first page")
+        with patch.object(sys, "argv", verify):
+            backlog.main()
+        # The next run plans the deferred chapter.
+        self.assertEqual(backlog.pending("af", "master", set(), repair_limit=1), ["src/second.md"])
+
+    def test_push_plan_repairs_invalid_chapters_outside_the_pushed_range(self):
+        english = "# Request logs\n\nThe service **does not** keep request logs after the instance stops.\n"
+        (self.root / "src" / "first.md").write_text(english, encoding="utf-8")
+        self.git("add", "src")
+        self.git("commit", "-m", "add a page with bold text")
+        self.record_current_afrikaans_pages({"src/first.md": "# Versoeklogboeke\n\nDie diens hou nie versoeklogboeke nadat die instansie stop nie.\n"})
+        self.git("checkout", "master")
+        before = self.git("rev-parse", "HEAD")
+        (self.root / "src" / "new.md").write_text("A newer English page\n")
+        self.git("commit", "-am", "push an unrelated change")
+        after = self.git("rev-parse", "HEAD")
+        self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after)), ["src/new.md"])
+        self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after), repair_limit=5),
+                         ["src/first.md", "src/new.md"])
+
+    def test_repairs_wrong_language_text_before_structure_and_emphasis(self):
+        invalid = {
+            "src/a.md": [backlog.CHANGED_INLINE_FORMATTING],
+            "src/b.md": ["changed Markdown code blocks or mdBook directives"],
+            "src/c.md": [backlog.CHANGED_INLINE_FORMATTING, backlog.UNTRANSLATED_READER_TEXT],
+            "src/d.md": [backlog.VISIBLE_BOLD_DELIMITERS],
+            "src/e.md": [backlog.CHANGED_INLINE_FORMATTING, "changed link targets"],
+        }
+        selected, deferred = backlog.select_repairs(invalid, {"src/b.md"}, 2)
+        self.assertEqual(list(selected), ["src/c.md", "src/e.md"])
+        self.assertEqual(list(deferred), ["src/a.md", "src/d.md"])
+
+    def test_repair_options_are_limited_to_the_full_plan(self):
+        for argv in (
+            ["plan", "--language", "af", "--output", "out.txt", "--repair-limit", "1"],
+            ["verify", "--language", "af", "--repair-limit", "1", "--repair-file", "r.json"],
+            ["plan", "--language", "af", "--output", "out.txt", "--only-requested", "--repair-file", "r.json"],
+            ["plan", "--language", "af", "--output", "out.txt", "--repair-limit", "-1", "--repair-file", "r.json"],
+        ):
+            with self.subTest(argv=argv), patch.object(sys, "argv", ["backlog", *argv]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                backlog.main()
 
     def test_publish_revision_detects_a_remote_update_after_build(self):
         remote = self.root / "remote.git"

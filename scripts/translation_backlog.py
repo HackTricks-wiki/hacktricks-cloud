@@ -23,7 +23,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 from translation_matrix import MENU_LABELS, MENU_LANGUAGE_TAGS
 from translation_quality import (
-    CHANGED_HTML_CODE, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES,
+    CHANGED_HTML_CODE, CHANGED_INLINE_FORMATTING, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES, VISIBLE_BOLD_DELIMITERS,
     LANGUAGE_CODES, MARKDOWN, chapter_headings, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_html_table_cells, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
@@ -316,6 +316,25 @@ def sidebar_chapters(summary):
     return [path for _, label, suffix in summary_parts(summary)
             if label is not None and (path := summary_chapter_path(suffix)) is not None
             and path.startswith("src/") and path.endswith(".md")]
+
+
+def verify_planned_repairs(branch, source_ref, initial_ref, repair_file):
+    """Fail when a chapter planned for repair still fails chapter validation.
+
+    Deferred chapters are only reported. They are not translated in this run,
+    so they cannot fail it.
+    """
+    report = json.loads(repair_file.read_text(encoding="utf-8"))
+    planned = {row["path"] for row in report["pages"] if row["repair"] == "this run"}
+    if not planned:
+        return
+    source = markdown_blobs(source_ref)
+    existing = markdown_blobs(branch)
+    state = load_state(branch, existing.keys(), initial_ref)
+    scope = {path: blob for path, blob in source.items() if path in planned}
+    for path, problems in invalid_current_chapters(branch, scope, existing, state).items():
+        raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
+    print(f"{branch}: {len(planned)} repaired chapters pass chapter validation")
 
 
 def verify_full_sidebar_plan(branch, source, english_sidebar_chapters, planned):
@@ -979,13 +998,84 @@ def planned_paths(source, state, findings, extras=()):
     return sorted(paths, key=lambda path: (path == SUMMARY_PATH, path))
 
 
+UNTRANSLATED_READER_TEXT = "untranslated or wrong-language reader text"
+EMPHASIS_PROBLEMS = frozenset({CHANGED_INLINE_FORMATTING, VISIBLE_BOLD_DELIMITERS})
+
+
+def invalid_current_chapters(branch, source, existing, state):
+    """Return {path: problems} for current translations that fail chapter validation.
+
+    A chapter is current when the branch recorded the English blob that is in
+    the source today, so the normal plan never translates it again. Earlier
+    runs published some of these chapters before today's checks existed, and
+    those defects stayed published. Checking them here lets the plan repair
+    them.
+    """
+    language = branch.rsplit("/", 1)[-1]
+    current = sorted(
+        path for path, blob in source.items()
+        if path != SUMMARY_PATH and path in existing and state.get(path) == blob
+    )
+    texts = read_blobs(blob for path in current for blob in (source[path], existing[path]))
+    invalid = {}
+    for path in current:
+        problems = chapter_validation_problems(texts[source[path]], texts[existing[path]], language)
+        if problems:
+            invalid[path] = problems
+    return invalid
+
+
+def repair_priority(item):
+    """Repair wrong-language text first and dropped emphasis last."""
+    path, problems = item
+    if UNTRANSLATED_READER_TEXT in problems:
+        return 0, path
+    return (2 if set(problems) <= EMPHASIS_PROBLEMS else 1), path
+
+
+def select_repairs(invalid, planned, limit):
+    """Split invalid current chapters into this run's repairs and a deferred backlog."""
+    candidates = sorted(
+        ((path, problems) for path, problems in invalid.items() if path not in planned), key=repair_priority,
+    )
+    return dict(candidates[:limit]), dict(candidates[limit:])
+
+
+def write_repair_report(path, language, selected, deferred):
+    rows = [{"path": page, "problems": problems, "repair": "this run"} for page, problems in selected.items()]
+    rows += [{"path": page, "problems": problems, "repair": "deferred"} for page, problems in deferred.items()]
+    Path(path).write_text(
+        json.dumps({"language": language, "selected": len(selected), "deferred": len(deferred), "pages": rows},
+                   ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+
+
+def report_repair_backlog(language, selected, deferred):
+    """Print the backlog so a green job does not hide pages that still fail validation."""
+    message = (f"{language}: {len(selected) + len(deferred)} current translated pages fail chapter validation; "
+               f"{len(selected)} are planned for repair in this run and {len(deferred)} wait for a later run")
+    print(f"::warning::{message}" if deferred else message)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and (selected or deferred):
+        with open(summary, "a", encoding="utf-8") as report:
+            report.write(f"- {message}. The validation-backlog artifact lists each page.\n")
+
+
 def changed_markdown(push_range):
     before, after = map(markdown_blobs, push_range)
     return {path for path, blob in after.items() if before.get(path) != blob}
 
 
 def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
-            requested=frozenset(), push_range=None) -> list[str]:
+            requested=frozenset(), push_range=None, repair_limit=0, repairs=None) -> list[str]:
+    """Return the chapters to translate.
+
+    With repair_limit, the plan also adds up to that many current chapters
+    that fail chapter validation, from the whole book even for a push. The
+    caller can pass a dict as repairs to receive the selected and deferred
+    chapters with their problems.
+    """
     all_source = markdown_blobs(source_ref)
     validate_retry_paths(all_source, requested)
     source = all_source
@@ -1006,10 +1096,17 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
         for path in (linked & all_source.keys()) - existing.keys():
             source[path] = all_source[path]
     state = load_state(branch, existing.keys(), initial_ref)
-    if not source:
-        return []
-    findings = audit(branch, source, existing, english_history(source_ref), include_partial=True)
-    return planned_paths(source, state, findings, extras | requested)
+    planned = []
+    if source:
+        findings = audit(branch, source, existing, english_history(source_ref), include_partial=True)
+        planned = planned_paths(source, state, findings, extras | requested)
+    if repair_limit:
+        invalid = invalid_current_chapters(branch, all_source, existing, state)
+        selected, deferred = select_repairs(invalid, set(planned), repair_limit)
+        if repairs is not None:
+            repairs.update(selected=selected, deferred=deferred)
+        planned = sorted({*planned, *selected}, key=lambda path: (path == SUMMARY_PATH, path))
+    return planned
 
 
 def reusable_chapter_labels(summary, source_files, branch):
@@ -1135,6 +1232,10 @@ def main() -> None:
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
+    parser.add_argument("--repair-limit", type=int, default=0,
+                        help="With plan, also repair up to this many current chapters that fail chapter validation")
+    parser.add_argument("--repair-file", type=Path,
+                        help="JSON report of invalid current chapters: plan writes it, verify rechecks its planned repairs")
     parser.add_argument("--detailed", action="store_true",
                         help="Include mixed-prose and Markdown differences in the read-only audit")
     args = parser.parse_args()
@@ -1146,6 +1247,12 @@ def main() -> None:
         parser.error("--only-requested requires plan, verify, check-retry-paths, or restore-anchors")
     if args.push_range is not None and (args.action not in {"plan", "verify", "verify-render"} or args.only_requested):
         parser.error("--push-range requires plan, verify, or verify-render without --only-requested")
+    if args.repair_limit < 0:
+        parser.error("--repair-limit cannot be negative")
+    if args.repair_limit and (args.action != "plan" or args.only_requested or not args.repair_file):
+        parser.error("--repair-limit requires plan with --repair-file and without --only-requested")
+    if args.repair_file and (args.action not in {"plan", "verify"} or args.only_requested):
+        parser.error("--repair-file requires plan or verify without --only-requested")
     requested = retry_paths(os.environ.get(args.extra_env, "")) if args.extra_env else set()
 
     if args.action == "audit":
@@ -1254,8 +1361,14 @@ def main() -> None:
             paths = explicit
         else:
             extras = retry_paths(Path(args.extras).read_text(encoding="utf-8")) if args.extras else set()
+            repairs = {}
             paths = pending(args.language, args.source_ref, extras, args.initial_source_ref,
-                            requested=requested, push_range=args.push_range)
+                            requested=requested, push_range=args.push_range,
+                            repair_limit=args.repair_limit, repairs=repairs)
+            if args.repair_limit:
+                selected, deferred = repairs["selected"], repairs["deferred"]
+                write_repair_report(args.repair_file, args.language, selected, deferred)
+                report_repair_backlog(args.language, selected, deferred)
             source = markdown_blobs(args.source_ref)
             summary = git("show", f"{args.source_ref}:{SUMMARY_PATH}").decode("utf-8")
             linked = set(sidebar_chapters(summary))
@@ -1278,6 +1391,8 @@ def main() -> None:
         paths = pending(args.language, args.source_ref, set(), args.initial_source_ref, push_range=args.push_range)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
+        if args.repair_file and args.repair_file.is_file():
+            verify_planned_repairs(args.language, args.source_ref, args.initial_source_ref, args.repair_file)
         scope = "the pushed Markdown changes" if args.push_range is not None else args.source_ref
         print(f"{args.language}: no pending translations for {scope}")
 
