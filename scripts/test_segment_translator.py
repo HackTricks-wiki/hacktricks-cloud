@@ -689,6 +689,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         candidate = "此权限允许攻击者 read every secret stored in the vault，然后转向租户中的其他订阅。"
         self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
 
+    def test_spelled_out_letters_are_a_literal_sample(self):
+        source = ('Strip spaces so that tricks like "k i l l" or "p1rat3d" are detected as banned words.\n')
+        segment = plan_page(source).segments[0]
+        candidate = "Αφαιρέστε τα κενά ώστε να εντοπίζονται τεχνάσματα όπως «k i l l» ή «p1rat3d» ως απαγορευμένες λέξεις."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (True, ""))
+        # A copied clause next to the spelled-out sample is still English prose.
+        candidate = "Αφαιρέστε τα κενά ώστε «k i l l» ή «p1rat3d» are detected as banned words."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+
     def test_technical_english_words_in_chinese_are_allowed(self):
         source = "Read every secret stored in the vault."
         segment = plan_page(source).segments[0]

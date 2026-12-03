@@ -1388,8 +1388,11 @@ def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bo
                 candidate_masked = label.sub(r"\1 § \3", candidate_masked)
     source = plain_english_runs(source_masked, segment.tagged)
     candidate = plain_english_runs(candidate_masked, segment.tagged)
+    # Letters spelled out with spaces, such as the filter-evasion example
+    # "k i l l", are a literal sample rather than English prose.
     ngrams = {run[index:index + minimum] for run in source
-              for index in range(len(run) - minimum + 1)}
+              for index in range(len(run) - minimum + 1)
+              if any(len(word) > 1 for word in run[index:index + minimum])}
     return any(run[index:index + minimum] in ngrams for run in candidate
                for index in range(len(run) - minimum + 1))
 
