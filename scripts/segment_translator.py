@@ -128,6 +128,8 @@ class Segment:
     context: str = ""
     context_group: tuple[int, int] | None = None
     bare_space_split: bool = False
+    # Quote character of the HTML attribute this leaf is the value of, or "".
+    attribute_quote: str = ""
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -868,11 +870,38 @@ def _html_block_spans(markup: str, base: int) -> list[tuple[int, int]]:
     return spans
 
 
+# The alt text of a raw HTML <img> is read aloud by screen readers and shown
+# when the image fails, so it is reader text. Only the quoted value becomes a
+# leaf; the tag, its src and the other attributes stay in the page skeleton.
+IMAGE_ALT = re.compile(r"""<img\b[^>]*?\salt=(?:"([^"<>\r\n]*)"|'([^'<>\r\n]*)')""", re.I)
+IMAGE_ALT_CONTEXT = "HTML image alt text: plain text on one line"
+IMAGE_ALT_CHANGED = ("HTML image alt text changed: return only plain text on one line, "
+                     "without <, > or the quote character that encloses it")
+
+
+def _html_image_alt_spans(markup: str, base: int) -> list[tuple[int, int, str]]:
+    """Find reader-visible <img alt="..."> values in an html_block, outside code."""
+    code = [match.span() for match in re.finditer(
+        r"<(pre|code|script|style)\b.*?</\1\s*>", markup, re.I | re.S)]
+    spans = []
+    for match in IMAGE_ALT.finditer(markup):
+        group = 1 if match[1] is not None else 2
+        value = match[group]
+        if (not re.search(r"[^\W\d_]", value)
+                or re.fullmatch(r"\s*https?://\S+\s*", value, re.I)
+                or any(left <= match.start() < right for left, right in code)):
+            continue
+        quote = '"' if group == 1 else "'"
+        spans.append((base + match.start(group), base + match.end(group), quote))
+    return spans
+
+
 def plan_page(source: str) -> PagePlan:
     """Find inline leaf text with markdown-it maps; leave code and syntax out."""
     offsets = markdown_line_offsets(source)
     front = FRONT_MATTER.match(source)
     spans = []
+    attribute_quotes: dict[int, str] = {}
     lower_bound = 0
     for token in parsed_markdown(source).tokens:
         if token.type == "inline":
@@ -891,8 +920,12 @@ def plan_page(source: str) -> PagePlan:
         elif token.type == "html_block" and token.map:
             start, end = offsets[token.map[0]], offsets[token.map[1]]
             spans.extend(_html_block_spans(source[start:end], start))
+            for alt_start, alt_end, quote in _html_image_alt_spans(source[start:end], start):
+                attribute_quotes[alt_start] = quote
+                spans.append((alt_start, alt_end))
     spans = [part for start, end in sorted(spans)
-             for part in split_long_leaf(source[start:end], start)]
+             for part in ([(start, end, IMAGE_ALT_CONTEXT, None, False)] if start in attribute_quotes
+                          else split_long_leaf(source[start:end], start))]
     segments = []
     previous_end = 0
     for start, end, context, context_group, bare_space_split in spans:
@@ -936,6 +969,8 @@ def plan_page(source: str) -> PagePlan:
             legacy_masked, legacy_protected = mask_inline(raw)
             segment = Segment(ident, start, end, raw, legacy_masked, legacy_protected,
                               context=context, context_group=context_group, bare_space_split=bare_space_split)
+        if start in attribute_quotes:
+            segment = replace(segment, attribute_quote=attribute_quotes[start])
         segments.append(segment)
         previous_end = end
     return PagePlan(source, tuple(segments))
@@ -1094,6 +1129,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
+    if segment.attribute_quote and (segment.attribute_quote in candidate or re.search(r"[<>\r\n]", candidate)):
+        return False, IMAGE_ALT_CHANGED
     if segment.tag_pairs:
         original_mask, _ = mask_inline(segment.original)
         for kind, opener, closer, _bang in segment.tag_pairs:
