@@ -360,7 +360,8 @@ def source_file_reference(segment: Segment) -> bool:
     names after its "API_" style prefix. At most two other words may remain,
     and each must be a capitalized project name: a part of the host or of the
     first two path parts (the owner and repository), such as "jenkins",
-    "amazon" or "sagemaker". Article slugs later in the URL do not count,
+    "amazon" or "sagemaker", or both words joined, such as "amazondynamodb".
+    Article slugs later in the URL do not count,
     because they repeat the words of English titles that need translation.
     """
     match = REFERENCE_LEAF.fullmatch(segment.original.strip())
@@ -379,7 +380,10 @@ def source_file_reference(segment: Segment) -> bool:
         label = label.replace(name, " ")
     project = {piece.casefold() for text in (host, *parts[:2]) for piece in re.split(r"[.:_-]+", text) if piece}
     words = re.findall(r"[A-Za-z]+", technical_literal_remainder(label))
-    return len(words) <= 2 and all(word[0].isupper() and word.casefold() in project for word in words)
+    if len(words) > 2 or not all(word[0].isupper() for word in words):
+        return False
+    # AWS joins a product name into one path part: "Amazon DynamoDB" is "amazondynamodb".
+    return all(word.casefold() in project for word in words) or "".join(words).casefold() in project
 
 
 def cited_command_reference(segment: Segment) -> bool:
