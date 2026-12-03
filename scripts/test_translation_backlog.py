@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -1570,6 +1571,29 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("rm", "src/old.md")
         self.git("commit", "-m", "remove translation")
         self.assertIn("src/old.md", backlog.pending("af", self.baseline, set()))
+
+
+class SourceRawCodeBlockTests(unittest.TestCase):
+    # Inline tags a raw <pre> code block may use for formatting.
+    FORMATTING_TAGS = frozenset("a b br code em i kbd mark pre s samp span strong sub sup u".split())
+
+    def test_raw_html_code_blocks_have_no_unescaped_placeholders(self):
+        """mdbook-tabs reads <name> inside raw <pre> as a tag and breaks later code fences.
+
+        aws-sts-persistence used <mfa-device-name> inside <pre><code>; mdBook 0.5.3
+        then dropped three later fences, and every translation of the page failed.
+        Use a normal Markdown fence, or write the placeholder as &lt;name&gt;.
+        """
+        problems = []
+        for path in sorted((Path(__file__).resolve().parents[1] / "src").rglob("*.md")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for block in re.finditer(r"<pre\b[^>]*>(.*?)</pre\s*>", text, re.S | re.I):
+                tags = {tag for tag in re.findall(r"</?([A-Za-z][\w-]*)", block[1])
+                        if tag.lower() not in self.FORMATTING_TAGS}
+                if tags:
+                    line = text.count("\n", 0, block.start()) + 1
+                    problems.append(f"{path.name}:{line}: {sorted(tags)}")
+        self.assertEqual(problems, [])
 
 
 if __name__ == "__main__":
