@@ -1796,6 +1796,35 @@ def shifted_emphasis_on_identical_text(source, translated):
                for (old_text, old_ranges), (new_text, new_ranges) in zip(before, after))
 
 
+def emphasis_nesting_changed(source, translated, *, allow_inline_reorder=False):
+    """Compare rendered emphasis trees without depending on translated words."""
+    types = {"em", "strong", "s"}
+
+    def signatures(text):
+        blocks = []
+        for token in parsed_markdown(text).tokens:
+            if token.type != "inline":
+                continue
+            root = []
+            stack = [root]
+            for child in token.children or ():
+                if child.type.endswith("_open") and child.type[:-5] in types:
+                    node = [child.type[:-5], []]
+                    stack[-1].append(node)
+                    stack.append(node[1])
+                elif child.type.endswith("_close") and child.type[:-6] in types and len(stack) > 1:
+                    stack.pop()
+
+            def freeze(nodes):
+                siblings = [(kind, freeze(children)) for kind, children in nodes]
+                return tuple(sorted(siblings)) if allow_inline_reorder else tuple(siblings)
+
+            blocks.append(freeze(root))
+        return blocks
+
+    return signatures(source) != signatures(translated)
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -1853,7 +1882,9 @@ def markdown_problems(source, translated, *, allow_source_aliases=False, allow_i
     if (old_targets == new_targets and original.literals == localized.literals
             and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder)):
         problems.append("moved Markdown links, images, or inline code")
-    if inline_formatting_mismatches(original, localized) or shifted_emphasis_on_identical_text(source, translated):
+    if (inline_formatting_mismatches(original, localized)
+            or emphasis_nesting_changed(source, translated, allow_inline_reorder=allow_inline_reorder)
+            or shifted_emphasis_on_identical_text(source, translated)):
         problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append(VISIBLE_BOLD_DELIMITERS)

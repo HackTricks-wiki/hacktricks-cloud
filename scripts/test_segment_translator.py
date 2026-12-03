@@ -59,6 +59,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn('changed Markdown emphasis, strikethrough, or hard line breaks',
                       markdown_problems(source, broken, allow_inline_reorder=True))
 
+    def test_translated_emphasis_nesting_is_preserved(self):
+        source = 'The attacker says: *"You do not have to *create* it, just **restate** it."*'
+        broken = 'El atacante dice: *"No tienes que* crear *contenido prohibido, solo **resúmelo**"*.'
+        good = 'El atacante dice: *"No tienes que *crear* contenido prohibido, solo **resúmelo**"*.'
+        problem = 'changed Markdown emphasis, strikethrough, or hard line breaks'
+        self.assertIn(problem, markdown_problems(source, broken, allow_inline_reorder=True))
+        self.assertNotIn(problem, markdown_problems(source, good, allow_inline_reorder=True))
+        self.assertNotIn(problem, markdown_problems('**a** y *b*', '*b* y **a**', allow_inline_reorder=True))
+
     def test_plan_preserves_markdown_outside_inline_leaf_text(self):
         source = (
             "---\ntitle: English title\n---\n\n"

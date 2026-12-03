@@ -17,16 +17,20 @@ from segment_translator import (
 from translation_quality import parsed_markdown
 
 
-def pseudo_translate(segment):
+def pseudo_translate(segment, *, shorten=False):
     """Change visible letters while leaving protected tags and whitespace in place."""
     syntax = TAG_TOKEN if segment.tagged else MARKER
     pieces = []
     cursor = 0
+    def transform(text):
+        if shorten:
+            return re.sub(r"[A-Za-z]+", lambda match: "译" * (len(match[0]) // 2 + 1), text)
+        return re.sub(r"[A-Za-z]", "译", text)
     for token in syntax.finditer(segment.masked):
-        pieces.append(re.sub(r"[A-Za-z]", "译", segment.masked[cursor:token.start()]))
+        pieces.append(transform(segment.masked[cursor:token.start()]))
         pieces.append(token[0])
         cursor = token.end()
-    pieces.append(re.sub(r"[A-Za-z]", "译", segment.masked[cursor:]))
+    pieces.append(transform(segment.masked[cursor:]))
     return "".join(pieces)
 
 
@@ -58,7 +62,7 @@ class TranslationRoundtripCorpusTests(unittest.TestCase):
                 try:
                     plan = plan_page(source)
                     replacements = {}
-                    pseudo_replacements = {}
+                    pseudo_replacements = [dict(), dict()]
                     for segment in plan.segments:
                         candidate = normalize_edge_whitespace(segment, segment.masked.strip())
                         candidate = restore_tag_boundary_spaces(segment, candidate)
@@ -67,20 +71,22 @@ class TranslationRoundtripCorpusTests(unittest.TestCase):
                         if not valid and "English" not in reason:
                             failures.append((root.name, path, segment.ident, reason))
                         replacements[segment.ident] = unmask_inline(segment, candidate)
-                        pseudo = pseudo_translate(segment).strip()
-                        pseudo = normalize_edge_whitespace(segment, pseudo)
-                        pseudo = restore_tag_boundary_spaces(segment, pseudo)
-                        pseudo = escape_new_block_marker(segment, pseudo)
-                        valid, reason = validate_segment(segment, pseudo, "zh")
-                        if not valid:
-                            failures.append((root.name, path, segment.ident, "pseudo: " + reason))
-                        pseudo_replacements[segment.ident] = unmask_inline(segment, pseudo)
+                        for shortened, replacement in zip((False, True), pseudo_replacements):
+                            pseudo = pseudo_translate(segment, shorten=shortened).strip()
+                            pseudo = normalize_edge_whitespace(segment, pseudo)
+                            pseudo = restore_tag_boundary_spaces(segment, pseudo)
+                            pseudo = escape_new_block_marker(segment, pseudo)
+                            valid, reason = validate_segment(segment, pseudo, "zh")
+                            if not valid:
+                                failures.append((root.name, path, segment.ident, "pseudo-short" if shortened else "pseudo", reason))
+                            replacement[segment.ident] = unmask_inline(segment, pseudo)
                     segment_count += len(plan.segments)
                     if plan.assemble(replacements)[0] != source:
                         failures.append((root.name, path, "page", "identity roundtrip changed source"))
-                    pseudo_page = plan.assemble(pseudo_replacements)[0]
-                    if markdown_structure(pseudo_page) != markdown_structure(source):
-                        failures.append((root.name, path, "page", "pseudo Markdown structure changed"))
+                    for shortened, replacement in zip((False, True), pseudo_replacements):
+                        pseudo_page = plan.assemble(replacement)[0]
+                        if markdown_structure(pseudo_page) != markdown_structure(source):
+                            failures.append((root.name, path, "page", "pseudo-short" if shortened else "pseudo", "Markdown structure changed"))
                 except Exception as error:
                     failures.append((root.name, path, "page", repr(error)))
         self.assertFalse(failures, f"pages={page_count} segments={segment_count} failures={len(failures)}: {failures[:20]}")
