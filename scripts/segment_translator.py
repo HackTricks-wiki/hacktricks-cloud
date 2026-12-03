@@ -882,9 +882,46 @@ def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
     return runs
 
 
+# Typographic quotes around plain words only. ASCII quotes usually hold code or values.
+QUOTED_NAME = re.compile(r"[“«„]([^\W\d_]+(?:[ '’-][^\W\d_]+)+)[”»“]")
+
+
+def foreign_quoted_names(text: str) -> list[str]:
+    """Find quoted names in the English source that are clearly in another language.
+
+    Sources quote the original title of a talk, film, or challenge, such as
+    “La casa de papel”. Translators keep that title, so its words are not
+    copied English. A quoted span counts only when it has no English function
+    words and language identification puts it far from English.
+    """
+    names = []
+    for match in QUOTED_NAME.finditer(text):
+        name = match[1]
+        words = re.findall(r"[^\W\d_]+", name.casefold())
+        # Shorter names cannot form a copied run alone, and are too short to identify.
+        if (len(words) < 3 or not ENGLISH_FUNCTION_WORDS.isdisjoint(words)
+                or COMMON_ENGLISH_WORDS.issuperset(words)):
+            continue
+        ranks = dict(language_identifier().rank(" ".join(words)))
+        english = ranks.pop("en", 0.0)
+        other = max(ranks.values(), default=0.0)
+        if other > 0 and other >= 0.99 * (other + english):
+            names.append(name)
+    return names
+
+
 def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bool:
     minimum = 3 if language in NON_LATIN_TARGETS else 5
     source_masked, candidate_masked = segment.masked, masked
+    labels = [match[1] for kind, opener, _closer, _bang in segment.tag_pairs if kind == "a"
+              for match in re.finditer(rf"<a{opener}>(.*?)</a{opener}>", segment.masked, re.S)
+              ] if segment.tagged else []
+    for name in {name for label in labels for name in foreign_quoted_names(label)}:
+        # A quoted foreign title inside a link label, such as a cited challenge
+        # name, is kept by translators. Remove it only as whole words, in both texts.
+        kept = re.compile(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])")
+        source_masked = kept.sub(" § ", source_masked)
+        candidate_masked = kept.sub(" § ", candidate_masked)
     if segment.tagged:
         for kind, opener, _closer, _bang in segment.tag_pairs:
             if kind != "a":
