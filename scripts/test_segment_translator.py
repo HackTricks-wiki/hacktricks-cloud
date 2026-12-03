@@ -149,6 +149,16 @@ class SegmentTranslatorTests(unittest.TestCase):
         source = "`{{ request }}` - com.hubspot.content.hubl.context.TemplateContextRequest@23548206\n"
         self.assertEqual(plan_page(source).segments, ())
 
+    def test_bare_url_link_with_parenthesized_path_is_not_prose(self):
+        url = "https://example.test/Server-Side-Template-Injection-(SSTI)-in-ASP.NET-Razor/"
+        source = f"[{url}](<{url}>)\n"
+        self.assertEqual(plan_page(source).segments, ())
+        sentence = "Try " + source
+        segment = plan_page(sentence).segments[0]
+        self.assertIn("<a0><x1/></a0>", segment.masked)
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+        self.assertEqual(plan_page(sentence).assemble({})[0], sentence)
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)

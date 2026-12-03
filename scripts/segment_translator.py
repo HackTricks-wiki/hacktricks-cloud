@@ -33,10 +33,11 @@ PROTECTED = re.compile(
     r"|\{\{[/#][^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
-    r"|\]\((?:\\.|[^)])*\)"
+    r"|\]\(<[^>\r\n]+>\)"
+    r"|\]\((?:\\.|[^()\\]|\([^()\r\n]*\))*\)"
     r"|\]\[[^\]\r\n]*\]"
     r"|<[^>]+>"
-    r"|https?://[^\s<>)\](]+"
+    r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\*\*|__|~~|\*|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\[|\]|!",
@@ -50,10 +51,11 @@ PROTECTED_PLAIN = re.compile(
     r"|\{\{[/#][^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
-    r"|\]\((?:\\.|[^)])*\)"
+    r"|\]\(<[^>\r\n]+>\)"
+    r"|\]\((?:\\.|[^()\\]|\([^()\r\n]*\))*\)"
     r"|\]\[[^\]\r\n]*\]"
     r"|<[^>]+>"
-    r"|https?://[^\s<>)\](]+"
+    r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\[|\]|!",
@@ -504,6 +506,10 @@ def plan_page(source: str) -> PagePlan:
             continue
         raw = source[start:end]
         if TECHNICAL_REFERENCE.fullmatch(raw.strip()):
+            continue
+        bare_link = re.fullmatch(r"\[(https?://[^\]\r\n]+)\]\((?:<([^\r\n]+)>|([^\r\n]+))\)", raw.strip())
+        if bare_link and bare_link[1] == (bare_link[2] or bare_link[3]):
+            # A bare URL repeated as its own link label contains no prose.
             continue
         if (not re.search(r"\s", raw.strip()) and re.fullmatch(r"[A-Za-z0-9._:/-]+", raw.strip())
                 and any(character in raw for character in "/._:")):
