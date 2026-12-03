@@ -698,6 +698,34 @@ class SegmentTranslatorTests(unittest.TestCase):
         candidate = "Αφαιρέστε τα κενά ώστε «k i l l» ή «p1rat3d» are detected as banned words."
         self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
 
+    def test_product_names_from_the_english_book_may_stay_unchanged(self):
+        import segment_translator
+        book = segment_translator.name_corpus_prose("\n".join([
+            "Data sits in Cosmos DB and secrets in Key Vault, sent by Event Hubs or Service Bus.",
+            "We read Cosmos DB, then Key Vault, then Event Hubs, then Service Bus.",
+            "Attackers abuse Cosmos DB with Key Vault while Event Hubs and Service Bus wait.",
+            "Images live in Azure Container Registry so the Azure portal and Azure tenant agree.",
+            "Pull from Azure Container Registry, check Azure Container Registry and Azure AD.",
+            "We cover Windows Local Privilege Escalation and Client Side Template Injection here.",
+            "See Windows Local Privilege Escalation or Client Side Template Injection again.",
+            "Read Windows Local Privilege Escalation and Client Side Template Injection now.",
+            "privilege escalation is common; privilege escalation paths and privilege escalation bugs.",
+            "template injection works; template injection and template injection again.",
+            "the client sends it, the client reads it and every client trusts the client.",
+            "Enable GKE audit logging in GKE and audit logging for GKE projects in GKE.",
+            "```\nKey Vault Key Vault Key Vault code is ignored\n```",
+        ]))
+        statistics = segment_translator.phrase_statistics(book)
+        with patch.object(segment_translator, "_name_statistics", statistics):
+            for source in ("Cosmos DB, Key Vault, Event Hubs, Service Bus\n",
+                           "Azure Container Registry\n"):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "fr"), (True, ""), source)
+            for source in ("Windows Local Privilege Escalation\n", "Client Side Template Injection\n",
+                           "GKE audit logging\n"):
+                segment = plan_page(source).segments[0]
+                self.assertFalse(validate_segment(segment, segment.masked, "fr")[0], source)
+
     def test_technical_english_words_in_chinese_are_allowed(self):
         source = "Read every secret stored in the vault."
         segment = plan_page(source).segments[0]

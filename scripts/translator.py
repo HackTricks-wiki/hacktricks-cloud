@@ -1921,6 +1921,10 @@ if __name__ == "__main__":
         os.chdir(source_folder)
     
     branch = args.branch
+    # The validator reads product names from the English book at the source commit.
+    os.environ.setdefault("HT_NAME_CORPUS_REF", subprocess.check_output(
+        ["git", "rev-parse", "--verify", f"{args.source_ref}^{{commit}}"], text=True).strip())
+    os.environ.setdefault("HT_NAME_CORPUS_REPO", os.getcwd())
     state = None
     assumed_baseline = None
     if args.record_source:

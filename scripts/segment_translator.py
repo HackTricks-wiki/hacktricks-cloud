@@ -13,6 +13,7 @@ import gzip
 import os
 import re
 import string
+import subprocess
 import threading
 import tempfile
 import unicodedata
@@ -625,6 +626,144 @@ def identifier_name_copy(segment: Segment) -> bool:
                   and all(piece in path_words for piece in token.split("-"))):
             return False
     return identifiers > 0
+
+# Product names such as "Key Vault", "Service Bus" or "BeyondCorp" are made of
+# dictionary words, so their shape cannot show that they are names. The English
+# book can: authors capitalize a name in the middle of a sentence and almost never
+# write it in lower case, while "privilege escalation" is mostly lower case.
+NAME_CORPUS_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1", re.S | re.M)
+NAME_CORPUS_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*[A-Za-z0-9+]|[A-Za-z0-9]")
+NAME_JOINERS = frozenset({"for", "of", "on"})
+NAME_ITEM_SEPARATOR = re.compile(r"\s*(?:[,;:/()…&|]|\s[–—-]+>?\s|\[[0-9]+\])\s*")
+_name_statistics_lock = threading.Lock()
+_name_statistics: tuple[Counter, Counter] | None = None
+
+
+def name_corpus_prose(markdown: str) -> str:
+    """Keep the reader prose of an English page: no code, URLs, HTML or link targets."""
+    text = NAME_CORPUS_FENCE.sub("\n", markdown)
+    text = re.sub(r"`[^`\n]*`", " | ", text)
+    text = re.sub(r"\]\([^)\n]*\)", "] ", text)
+    text = re.sub(r"https?://\S+", " | ", text)
+    text = re.sub(r"<[^>\n]*>", " | ", text)
+    text = re.sub(r"\{\{#[^}]*\}\}", " | ", text)
+    return re.sub(r"[*_\[\]#>]", " ", text)
+
+
+def phrase_statistics(prose: str) -> tuple[Counter, Counter]:
+    """Count capitalized phrases after a lower-case word, and lower-case phrases.
+
+    Phrases have one to four words; a capitalized phrase may contain "for",
+    "of" or "on" ("Defender for Cloud").
+    """
+    capitalized, lower = Counter(), Counter()
+    for line in prose.splitlines():
+        for sentence in re.split(r"(?<=[.!?:;|])\s+|[|()\"“”]", line):
+            words = NAME_CORPUS_WORD.findall(sentence)
+            for start in range(len(words)):
+                for end in range(start + 1, min(start + 4, len(words)) + 1):
+                    phrase = words[start:end]
+                    if all(word.islower() for word in phrase):
+                        lower[" ".join(phrase)] += 1
+                    elif (start and words[start - 1].islower() and phrase[0][0].isupper()
+                          and phrase[-1][0].isupper()
+                          and all(word[0].isupper() or word[0].isdigit() or word in NAME_JOINERS
+                                  for word in phrase)):
+                        capitalized[" ".join(phrase)] += 1
+    return capitalized, lower
+
+
+def english_book_prose() -> str:
+    """Read the English pages at HT_NAME_CORPUS_REF, or nothing when it is unset.
+
+    translator.py sets the variable to the source commit, so the counts come from
+    the English book even while a language branch is checked out.
+    """
+    ref = os.environ.get("HT_NAME_CORPUS_REF", "")
+    if not ref:
+        return ""
+    repository = os.environ.get("HT_NAME_CORPUS_REPO") or "."
+    try:
+        names = subprocess.run(["git", "-C", repository, "ls-tree", "-r", "-z", "--name-only", ref, "--", "src"],
+                               check=True, capture_output=True).stdout.decode().split("\0")
+        request = "".join(f"{ref}:{name}\n" for name in names if name.endswith(".md"))
+        output = subprocess.run(["git", "-C", repository, "cat-file", "--batch"], input=request.encode(),
+                                check=True, capture_output=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"::warning::Product-name statistics are unavailable: {error}", flush=True)
+        return ""
+    pages, cursor = [], 0
+    while cursor < len(output):
+        header_end = output.index(b"\n", cursor)
+        header = output[cursor:header_end].split()
+        if len(header) != 3:
+            break
+        size = int(header[2])
+        pages.append(name_corpus_prose(output[header_end + 1:header_end + 1 + size].decode("utf-8", "replace")))
+        cursor = header_end + 1 + size + 1
+    return "\n".join(pages)
+
+
+def name_statistics() -> tuple[Counter, Counter]:
+    global _name_statistics
+    with _name_statistics_lock:
+        if _name_statistics is None:
+            _name_statistics = phrase_statistics(english_book_prose())
+        return _name_statistics
+
+
+def book_name(phrase: str) -> bool:
+    """Return whether the English book uses a phrase as a proper name.
+
+    The phrase must be capitalized after a lower-case word at least three times
+    and written in lower case at most once for every eight of those. A longer
+    name is a description when a part of it is common lower-case prose
+    ("Windows Local Privilege Escalation" has "privilege escalation"), unless
+    its first word is a name by itself ("Azure Container Registry").
+    """
+    capitalized, lower = name_statistics()
+    words = phrase.split()
+    hits = capitalized[phrase]
+    if phrase.casefold() in ENGLISH_FUNCTION_WORDS or hits < 3 or 8 * lower[phrase.lower()] > hits:
+        return False
+    if len(words) > 1 and words[0].isalpha() and not words[0].isupper() and book_name(words[0]):
+        return True
+    folded = phrase.lower().split()
+    return not any(3 * lower[" ".join(folded[start:end])] > hits
+                   for start in range(len(folded)) for end in range(start + 2, len(folded) + 1)
+                   if (start, end) != (0, len(folded)))
+
+
+def product_name_copy(segment: Segment) -> bool:
+    """Accept an unchanged leaf made only of product names and identifiers.
+
+    Examples: "BeyondCorp / Chrome Enterprise Premium", "Prometheus,
+    Alertmanager, Grafana" and "[8] [CreateDeployment - Amazon API Gateway](...)".
+    The visible text is split at separators such as ",", "/", "(", " - " and
+    "&". Each item must be covered from left to right by book names (see
+    book_name), of up to four words, or by identifier tokens (see
+    identifier_token), and at least one book name must occur. One plain word
+    such as "Privilege Escalation" or "overview" is enough to need a translation.
+    """
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    visible = syntax.sub(" ", segment.masked)
+    names = 0
+    for item in NAME_ITEM_SEPARATOR.split(visible):
+        tokens = [token.strip(NAME_TOKEN_EDGE) for token in item.split()]
+        tokens = [token for token in tokens if re.search(r"[A-Za-z]", token)]
+        index = 0
+        while index < len(tokens):
+            for size in range(min(4, len(tokens) - index), 0, -1):
+                if book_name(" ".join(tokens[index:index + size])):
+                    names += 1
+                    index += size
+                    break
+            else:
+                if not identifier_token(tokens[index]):
+                    return False
+                index += 1
+    return names > 0
+
 
 @dataclass(frozen=True)
 class PagePlan:
@@ -1570,7 +1709,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                                                    or source_file_reference(segment)
                                                    or cited_command_reference(segment)
                                                    or tool_name_list_copy(segment)
-                                                   or identifier_name_copy(segment)):
+                                                   or identifier_name_copy(segment)
+                                                   or product_name_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
