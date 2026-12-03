@@ -1907,12 +1907,23 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn(moved, translator.chapter_validation_problems(two_links, swapped_labels, "de"))
 
 
+# The main book CI copies these shared tests to a temporary folder and runs
+# them from its checkout, so check that book's workflow there. This
+# repository's CI finds its own workflow next to this file. Resolve it now,
+# because some tests change the working directory.
+TRANSLATE_WORKFLOW = next((
+    path for path in (Path.cwd() / ".github" / "workflows" / "translate_all.yml",
+                      Path(__file__).resolve().parents[1] / ".github" / "workflows" / "translate_all.yml")
+    if path.is_file()
+), None)
+
+
 class PartialBatchWorkflowTests(unittest.TestCase):
     """The workflow publishes validated pages and stays red for rejected ones."""
 
     def setUp(self):
-        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/translate_all.yml"
-        self.text = workflow.read_text(encoding="utf-8")
+        self.assertIsNotNone(TRANSLATE_WORKFLOW, "translate_all.yml not found in the checkout or next to the tests")
+        self.text = TRANSLATE_WORKFLOW.read_text(encoding="utf-8")
 
     def step(self, name):
         start = self.text.index(f"      - name: {name}\n")
