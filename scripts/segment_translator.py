@@ -673,6 +673,15 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if tag.startswith("</") and tag.endswith(">"):
             stem = tag[:-1]
             masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", tag, masked)
+    for ident, value in enumerate(segment.protected[:-1]):
+        if not re.fullmatch(r"\[![A-Za-z]+\]", value):
+            continue
+        if not segment.protected[ident + 1].startswith(("\n>", "\r\n>")):
+            continue
+        tags = f"<x{ident}/><x{ident + 1}/>"
+        duplicate = re.escape(value) + r"\r?\n[ \t]*>[ \t]*"
+        masked = re.sub(duplicate + re.escape(tags), tags, masked)
+        masked = re.sub(re.escape(tags) + duplicate, tags, masked)
     original_mask, _ = mask_inline(segment.original)
     for kind, opener, closer, _bang in segment.tag_pairs:
         if kind != "b" or closer >= len(segment.protected):
@@ -782,6 +791,7 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "When a row has context, it is the full source sentence shared by neighboring rows. "
             "Translate only that row's text fragment; the translated fragments will be concatenated "
             "in order. Use context to preserve natural grammar and meaning across the sentence. "
+            "Never copy a code literal, tag, or phrase from context unless it also appears in the row's text. "
             "Keep technical names natural. Preserve every paired <b1>, <i1>, <s1>, <a1>, <img1> "
             "tag with its matching close tag and every self-closing <x1/> tag exactly once. "
             "A <c1>literal</c1> tag shows protected inline code: keep its numbered pair once; its content "
@@ -884,7 +894,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 candidate = escape_new_block_marker(segment, candidate)
                 valid, reason = validate_segment(segment, candidate, language)
                 if not valid:
-                    attempts.append((reason, candidate[:160]))
+                    attempts.append((reason, candidate[:500]))
             if not valid:
                 for _attempt in range(2):
                     retried += 1
@@ -899,7 +909,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
-                            attempts.append((reason, candidate[:160]))
+                            attempts.append((reason, candidate[:500]))
                     except (ValueError, KeyError):
                         valid = False
                     if valid:
@@ -918,7 +928,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
-                            attempts.append((reason, candidate[:160]))
+                            attempts.append((reason, candidate[:500]))
                     except (ValueError, KeyError):
                         valid = False
             if not valid and model == "gpt-6-luna":

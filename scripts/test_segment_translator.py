@@ -187,6 +187,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("で送信できます <b8>。</b8>", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
 
+    def test_duplicate_callout_marker_from_context_is_removed(self):
+        source = "> [!CAUTION]\n> **Read the warning.**\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<x0/><x1/>", segment.masked)
+        candidate = "<x0/><x1/>[!CAUTION]\n> <b2>警告を読んでください。</b2>"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertNotIn("<x1/>[!CAUTION]", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]
