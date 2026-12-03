@@ -61,6 +61,12 @@ def main() -> None:
             "valid": not problems, "problems": problems, "segment_stats": stats,
             "usage": counts, "sample_diff": diff[:100],
         }
+        if model == "gpt-6-luna":
+            uncached = counts["input"] - counts["cached_input"]
+            result["estimated_usd"] = round(
+                (uncached * 0.10 + counts["cached_input"] * 0.01 + counts["output"] * 0.50) / 1_000_000,
+                6,
+            )
         results.append(result)
         print(json.dumps({key: value for key, value in result.items() if key != "sample_diff"}), flush=True)
     Path(arguments.output).write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
