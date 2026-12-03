@@ -835,6 +835,29 @@ class SegmentTranslatorTests(unittest.TestCase):
         from segment_translator import validate_segment
         self.assertTrue(validate_segment(segment, segment.masked, "tr")[0])
 
+    def test_cited_challenge_name_may_remain_exact_but_english_titles_may_not(self):
+        # Main pt run 47118702099 rejected this kept-verbatim citation three
+        # times as "English prose copied"; every published edition keeps it.
+        from segment_translator import validate_segment
+        kept = (
+            "- [5] [guyinatuxedo - asis17 marymorton](https://guyinatuxedo.github.io/14-ret_2_system/asis17_marymorton/index.html)\n",
+            "- [3] [cve.mitre.org - cve-2012-1823](https://cve.mitre.org/cgi-bin/cvename.cgi?name=cve-2012-1823)\n",
+        )
+        for source in kept:
+            segment = plan_page(source).segments[0]
+            for language in ("pt", "ja"):
+                self.assertTrue(validate_segment(segment, segment.masked, language)[0], (source, language))
+        translatable = (
+            "- [1] [Managing protected branches](https://docs.github.com/managing-protected-branches)\n",
+            "- [2] [heap exploitation tutorial](https://example.test/heap-exploitation-tutorial)\n",
+            "- [3] [heap exploitation tutorial 2](https://example.test/heap-exploitation-tutorial-2)\n",
+            "- [4] [guyinatuxedo - asis17 marymorton](https://example.test/writeups)\n",
+            "- [5] [the asis17 challenge](https://example.test/the-asis17-challenge)\n",
+        )
+        for source in translatable:
+            segment = plan_page(source).segments[0]
+            self.assertEqual(validate_segment(segment, segment.masked, "pt"), (False, "English prose copied"), source)
+
     def test_command_reference_title_stays_exact(self):
         source = "- [9] [gcloud workstations configs create](https://example.test/gcloud)\n"
         self.assertEqual(plan_page(source).segments, ())
