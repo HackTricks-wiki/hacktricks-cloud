@@ -921,6 +921,31 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertNotIn(path, report["wrong_language"])
         self.assertNotIn(path, backlog.pending("fr", source_ref, set(), source_ref))
 
+    def test_detailed_audit_reports_copied_raw_html_table_cells(self):
+        path = "src/old.md"
+        chapter = Path(path)
+        row = ('<tr><td><code>read</code></td><td><strong>Readers</strong> can borrow '
+               '<a href="loans.html">up to five books</a> at the desk.</td></tr>')
+        chapter.write_text(
+            "The library opens at noon.\n\n<table>\n<tr><th>Name</th><th>Meaning</th></tr>\n"
+            f"{row}\n</table>\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English library table")
+        source_ref = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "fr")
+        chapter.write_text(
+            "La bibliothèque ouvre à midi.\n\n<table>\n<tr><th>Nom</th><th>Sens</th></tr>\n"
+            f"{row}\n</table>\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Localize the guide but keep the table cell")
+        report = backlog.audit(
+            "fr", backlog.markdown_blobs(source_ref), backlog.markdown_blobs("fr"),
+            backlog.english_history(source_ref), detailed=True,
+        )
+        self.assertEqual(report["copied_html_table_cells"], {path: {"cells": 1, "lines": [5]}})
+
     def test_detailed_audit_locates_copied_prose_only_in_visible_paragraphs(self):
         path = "src/old.md"
         chapter = Path(path)

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 import translator
 from translation_quality import (
-    chapter_headings, check_rendered_sidebar, copied_english_prose_locations, copied_heading_count, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
+    chapter_headings, check_rendered_sidebar, copied_english_prose_locations, copied_heading_count, copied_html_table_cells, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
     introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
 )
@@ -888,6 +888,24 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, mixed, "hi"), {"table_headers": 2})
         self.assertEqual(copied_reader_labels(source, localized, "hi"), {})
         self.assertEqual(markdown_problems(source, localized), [])
+
+    def test_copied_raw_html_table_cells_are_found_inside_nested_tags(self):
+        source = (
+            '<table><tr><th>Name</th><th>Description</th></tr>\n'
+            '<tr><td>kAuthorizationComment</td><td><p>Specify some <em>extra</em> comments on the right</p></td></tr>\n'
+            '<tr><td>Marshal (Ruby)</td><td><code>Marshal.load(data)</code> runs the gadget chain</td></tr>\n'
+            '<tr><td>lorem</td><td>"Lorem", "ipsum", "dolor", "sit", "amet", "elit."</td></tr>\n'
+            '</table>\n\n'
+            '<!-- <table><tr><td>A comment that readers never see on the page</td></tr></table> -->\n\n'
+            '```html\n<table><tr><td>Sample markup that stays the same in every language</td></tr></table>\n```\n'
+        )
+        localized = source.replace('Specify some <em>extra</em> comments on the right',
+                                   'Indiquez des commentaires <em>supplémentaires</em> sur le droit')
+        localized = localized.replace('runs the gadget chain', 'exécute la chaîne de gadgets')
+        self.assertEqual(copied_html_table_cells(source, source), {"cells": 2, "lines": [2, 3]})
+        self.assertEqual(copied_html_table_cells(source, localized), {})
+        partial = source.replace('runs the gadget chain', 'exécute la chaîne de gadgets')
+        self.assertEqual(copied_html_table_cells(source, partial), {"cells": 1, "lines": [2]})
 
     def test_audit_table_reports_untranslated_logging_headers(self):
         source = (

@@ -2049,6 +2049,48 @@ def localize_audit_table_headers(source, localized, language):
     return localized
 
 
+HTML_TABLE_CELL = re.compile(r"<(t[dh])\b[^>]*>((?:(?!<(?:table|t[dh])\b).)*?)</\1\s*>", re.I | re.S)
+HTML_HIDDEN_ELEMENT = re.compile(r"<!--.*?(?:-->|\Z)|<(pre|code|script|style)\b.*?</\1\s*>", re.I | re.S)
+
+
+def html_table_cell_texts(text):
+    """Yield (offset, reader text) for raw HTML table cells outside code and comments.
+
+    Inline tags such as <strong>, <a> or <p> are removed and <code> spans are
+    dropped, so only words a reader sees as prose remain.
+    """
+    hidden = [match.span() for match in HTML_HIDDEN_ELEMENT.finditer(text)]
+    hidden += list(fenced_code_spans(text, include_unfenced=True))
+    for match in HTML_TABLE_CELL.finditer(text):
+        if any(left <= match.start() < right for left, right in hidden):
+            continue
+        reader = HTML_HIDDEN_ELEMENT.sub(" ", match[2])
+        yield match.start(), " ".join(re.sub(r"<[^>]*>", " ", reader).split())
+
+
+def copied_html_table_cells(source, localized):
+    """Find English prose in raw HTML table cells that a translation kept unchanged.
+
+    Markdown reader-label checks do not see raw <td>/<th> text, so a page whose
+    HTML table stayed English passed the audit while final chapter validation
+    rejected it. A cell counts when its words look like English prose: at least
+    three words, including an English function word such as "the" or "on".
+    Names, commands and sample data such as "Marshal (Ruby)" or Lorem ipsum
+    word lists stay English correctly.
+    """
+    english = set()
+    for _offset, cell in html_table_cell_texts(source):
+        words = re.findall(r"[^\W\d_]+", cell.casefold())
+        if len(words) >= 3 and ENGLISH_FUNCTION_WORDS.intersection(words):
+            english.add(cell)
+    if not english:
+        return {}
+    lines = sorted({localized.count("\n", 0, offset) + 1
+                    for offset, cell in html_table_cell_texts(localized) if cell in english})
+    copied = sum(cell in english for _offset, cell in html_table_cell_texts(localized))
+    return {"cells": copied, "lines": lines} if copied else {}
+
+
 def copied_reader_labels(source, localized, language):
     """Count copied English labels on the same rendered elements, without exposing their text."""
     if language not in LANGUAGE_CODES:
