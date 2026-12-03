@@ -1898,9 +1898,17 @@ if __name__ == "__main__":
 
     memory = None
     if os.environ.get("TRANSLATOR_MODE") == "segment":
-        from segment_translator import TranslationMemory
+        from segment_translator import TranslationMemory, plan_page, segment_cache_key
         memory_file = os.environ.get("TRANSLATION_MEMORY_FILE")
         memory = TranslationMemory.from_gzip_file(memory_file) if memory_file else TranslationMemory()
+        if os.environ.get("TRANSLATION_MEMORY_PRUNE") == "1":
+            source_texts = read_blobs(source_files.values())
+            live_keys = {
+                segment_cache_key(segment)
+                for path, blob in source_files.items() if path != SUMMARY_PATH
+                for segment in plan_page(source_texts[blob]).segments
+            }
+            print(f"Pruned {memory.prune_to_keys(live_keys)} stale translation memory rows", flush=True)
 
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
@@ -1924,12 +1932,14 @@ if __name__ == "__main__":
             fallback_model = None if args.model else lru_cache(maxsize=1)(
                 lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
             )
-            translate_selected_files(
-                args.language, pages, dest_folder, model, client, args.threads, args.branch,
-                fallback_model=fallback_model, drafts=drafts, memory=memory,
-            )
-            if memory is not None and pages and memory_file:
-                memory.to_gzip_file(memory_file)
+            try:
+                translate_selected_files(
+                    args.language, pages, dest_folder, model, client, args.threads, args.branch,
+                    fallback_model=fallback_model, drafts=drafts, memory=memory,
+                )
+            finally:
+                if memory is not None and memory_file and (pages or os.environ.get("TRANSLATION_MEMORY_PRUNE") == "1"):
+                    memory.to_gzip_file(memory_file)
             if SUMMARY_PATH in translate_files:
                 previous = None
                 if state and SUMMARY_PATH in state:

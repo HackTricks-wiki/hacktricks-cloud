@@ -611,6 +611,10 @@ jobs:
           batches=(/tmp/translation-batch-*)
           last_batch="${batches[${#batches[@]}-1]}"
           for batch in "${batches[@]}"; do
+            prune_memory=0
+            if [[ "$RETRY_ONLY" != true && -z "$INPUT_FILES" && "$batch" == "${batches[0]}" ]]; then
+              prune_memory=1
+            fi
             options=()
             if [[ "$CACHE_TRANSLATION_DRAFTS" == true ]]; then
               options+=(--draft-dir "$RUNNER_TEMP/translation-drafts")
@@ -624,7 +628,7 @@ jobs:
               options+=(--keep-removed)
             fi
             git checkout --detach "$SOURCE_REF"
-            if python /tmp/translator.py \
+            if TRANSLATION_MEMORY_PRUNE="$prune_memory" python /tmp/translator.py \
               --language "$LANGUAGE" --branch "$BRANCH" --api-key "$OPENAI_API_KEY" --model gpt-6-luna \
               --source-ref "$SOURCE_REF" \
               --record-source --file-list "$batch" --threads 3 "${options[@]}"; then
@@ -715,7 +719,7 @@ jobs:
           cp /tmp/ht_searcher.js ./book/theme/ht_searcher.js
 
       - name: Save per-language translation memory
-        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        if: ${{ always() && !cancelled() && !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
         continue-on-error: true
         shell: bash
         run: |
