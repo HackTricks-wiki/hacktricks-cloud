@@ -359,6 +359,26 @@ def unmask_inline(segment: Segment, masked: str) -> str:
     return MARKER.sub(lambda match: segment.protected[int(match[0][-6:-2])], masked)
 
 
+def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int]]:
+    """Split long prose at sentence boundaries outside protected Markdown."""
+    protected = list(PROTECTED.finditer(raw))
+    if len(raw) < 320 and len(protected) < 9:
+        return [(offset, offset + len(raw))]
+    _masked, _values, pairs, _soft = tag_inline(raw)
+    blocked = [match.span() for match in protected]
+    blocked.extend((protected[opener].start(), protected[closer].end())
+                   for _kind, opener, closer, _bang in pairs)
+    boundaries = [0]
+    for match in re.finditer(r"(?<=[.!?])[ \t]+(?=[A-Z])", raw):
+        at = match.end()
+        if (at - boundaries[-1] < 60 or len(raw) - at < 50
+                or any(start < at < end for start, end in blocked)):
+            continue
+        boundaries.append(at)
+    boundaries.append(len(raw))
+    return [(offset + start, offset + end) for start, end in zip(boundaries, boundaries[1:])]
+
+
 def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> tuple[int, int] | None:
     if not token.map or not token.content.strip():
         return None
@@ -452,7 +472,8 @@ def plan_page(source: str) -> PagePlan:
         elif token.type == "html_block" and token.map:
             start, end = offsets[token.map[0]], offsets[token.map[1]]
             spans.extend(_html_block_spans(source[start:end], start))
-    spans.sort()
+    spans = [part for start, end in sorted(spans)
+             for part in split_long_leaf(source[start:end], start)]
     segments = []
     previous_end = 0
     for start, end in spans:

@@ -59,6 +59,19 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("| --- | --- |", output)
         self.assertEqual(markdown_problems(source, output), [])
 
+    def test_long_prose_splits_at_sentences_without_splitting_inline_markup(self):
+        source = (
+            "The **first important explanation** describes `long.code.name` and its effect on "
+            "a reader who follows the complete example across several lines of prose and many details. "
+            "The second explanation describes [the linked guide](docs/guide.md) and another "
+            "long sequence of useful instructions that should be translated as a separate unit. "
+            "The final explanation remains a third sentence with `another.code` and its own words.\n"
+        )
+        plan = plan_page(source)
+        self.assertEqual(len(plan.segments), 3)
+        self.assertEqual(plan.assemble({})[0], source)
+        self.assertTrue(all(unmask_inline(segment, segment.masked) == segment.original for segment in plan.segments))
+
     def test_inline_protection_round_trips_code_links_html_and_citations(self):
         source = ('Read `task_for_pid()` and [the guide](https://example.test/a) '
                   '<span class="tag">carefully</span><sup>[[1]](#references)</sup>.')
