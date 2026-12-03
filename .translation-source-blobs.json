@@ -233,7 +233,7 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudfront-post-exploitation/README.md": "f85209be5a9968be3a1f1009f68223d8f6bbd5b5",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudtrail-csv-injection-post-exploitation/README.md": "33188f57b12ac9ea1f34c797da65a9b3a7456a56",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudtrail-data-access-post-exploitation/README.md": "faab49f836511440dae8ad661ba231e050ce4ab3",
-    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudtrail-post-exploitation/README.md": "3a0e68541ab156a18496950e45b7eed6e9a30a62",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudtrail-post-exploitation/README.md": "f654bd5829f5df79874f77934ef02334278b7603",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudwatch-log-data-post-exploitation/README.md": "df6f1f40d3f3aaf4da8b8ea86c97f34e473ef5ce",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudwatch-omni-post-exploitation/README.md": "75c1506da9c80a922b3f88cd43519390d3f46967",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudwatch-post-exploitation/README.md": "ee18e46f63ac83bca46c1285677533bbc0286934",
