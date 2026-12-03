@@ -448,7 +448,10 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     if chapters_only:
         staged_files = {path.relative_to(temp_folder).as_posix() for path in Path(temp_folder).rglob("*")
                         if path.is_file()}
-        if staged_files != set(translate_files) | set(chapter_assets):
+        allowed_staged = set(translate_files) | set(chapter_assets)
+        if os.environ.get("TRANSLATOR_MODE") == "segment" and ".translation-memory.jsonl" in staged_files:
+            allowed_staged.add(".translation-memory.jsonl")
+        if staged_files != allowed_staged:
             raise RuntimeError("Chapter-only translation staged a file outside the retry list")
 
     staged_summary = Path(temp_folder, SUMMARY_PATH)
@@ -1314,7 +1317,7 @@ def retry_inline_blocks(language, file_path, source, localized, model, client, b
     return localized if remaining_problems else checked
 
 
-def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None):
+def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None, memory=None):
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
 
@@ -1325,9 +1328,11 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         from segment_translator import translate_page as translate_segment_page
 
         started = time.time()
+        pending_updates = {}
         translated_content, stats = translate_segment_page(
             content, branch or language, model, client, fallback_model=fallback_model,
             usage=lambda response: log_translation_usage(response, language, file_path, model),
+            memory=memory, pending_updates=pending_updates,
         )
         translated_content, problems = check_page_structure(content, translated_content, branch)
         if problems:
@@ -1338,6 +1343,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
         with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
             output.write(translated_content)
+        if memory is not None:
+            memory.record_updates(pending_updates)
         print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
         print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
         return
@@ -1739,7 +1746,7 @@ def save_translation_draft(path, staged, draft, branch):
 
 
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *,
-                             fallback_model=None, drafts=None):
+                             fallback_model=None, drafts=None, memory=None):
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
         _get_encoding_for_model(model)
@@ -1747,6 +1754,8 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
     options = {"branch": branch} if branch else {}
     if fallback_model is not None:
         options["fallback_model"] = fallback_model
+    if memory is not None:
+        options["memory"] = memory
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_threads) as executor:
         futures = {
             executor.submit(translate_file, language, path, os.path.join(dest_folder, path), model, client,
@@ -1872,6 +1881,15 @@ if __name__ == "__main__":
     if args.draft_dir and (not args.record_source or args.navigation_only):
         parser.error("--draft-dir requires --record-source and chapter translation")
 
+    memory = None
+    if os.environ.get("TRANSLATOR_MODE") == "segment":
+        from segment_translator import TranslationMemory
+        previous_memory = subprocess.run(
+            ["git", "show", f"{branch}:.translation-memory.jsonl"],
+            capture_output=True, text=True, check=False,
+        )
+        memory = TranslationMemory.from_jsonl(previous_memory.stdout) if previous_memory.returncode == 0 else TranslationMemory()
+
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
@@ -1896,8 +1914,10 @@ if __name__ == "__main__":
             )
             translate_selected_files(
                 args.language, pages, dest_folder, model, client, args.threads, args.branch,
-                fallback_model=fallback_model, drafts=drafts,
+                fallback_model=fallback_model, drafts=drafts, memory=memory,
             )
+            if memory is not None and pages:
+                Path(dest_folder, ".translation-memory.jsonl").write_text(memory.to_jsonl(), encoding="utf-8")
             if SUMMARY_PATH in translate_files:
                 previous = None
                 if state and SUMMARY_PATH in state:

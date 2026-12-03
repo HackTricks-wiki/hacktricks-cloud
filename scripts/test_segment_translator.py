@@ -1,9 +1,10 @@
 import json
+import re
 import unittest
 from types import SimpleNamespace
 
 from segment_translator import (
-    mask_inline, plan_page, tag_inline, translate_page, unmask_inline,
+    TranslationMemory, mask_inline, plan_page, segment_cache_key, tag_inline, translate_page, unmask_inline,
 )
 from translation_quality import markdown_problems
 
@@ -79,7 +80,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, stats = translate_page(source, "de", "test-model", client)
         self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
-        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0})
+        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0, "cache_hits": 0})
         self.assertIn("`protected`", output)
         self.assertEqual(markdown_problems(source, output), [])
 
@@ -154,7 +155,7 @@ class SegmentTranslatorTests(unittest.TestCase):
 
     def test_paired_tags_cover_formatting_links_and_images(self):
         source = "snake_case **bold** *italic* ~~strike~~ [the link](https://one.test) ![alt](img.png)"
-        tagged, _protected, _pairs = tag_inline(source)
+        tagged, _protected, _pairs, _soft = tag_inline(source)
         self.assertIn("snake_case", tagged)
         for kind in ("b", "i", "s", "a", "img"):
             self.assertRegex(tagged, fr"<{kind}[0-9]+>.*?</{kind}[0-9]+>")
@@ -174,6 +175,45 @@ class SegmentTranslatorTests(unittest.TestCase):
         segment = plan_page(source).segments[0]
         from segment_translator import validate_segment
         self.assertTrue(validate_segment(segment, segment.masked, "tr")[0])
+
+    def test_command_reference_title_stays_exact(self):
+        source = "- [9] [gcloud workstations configs create](https://example.test/gcloud)\n"
+        self.assertEqual(plan_page(source).segments, ())
+
+    def test_soft_break_can_be_replaced_with_space(self):
+        source = "The first line\ncontinues on the second line.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<soft", segment.masked)
+        without_break = re.sub(r"<soft[0-9]+/>", " ", segment.masked)
+        self.assertNotIn("\n", unmask_inline(segment, without_break))
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+
+    def test_translation_memory_reuses_valid_segments_and_misses_after_edit(self):
+        memory = TranslationMemory()
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("World", "Welt").replace("is here", "ist hier"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        source = "# Hello\n\nWorld is here.\n"
+        updates = {}
+        _output, first = translate_page(source, "de", "test-model", client, memory=memory, pending_updates=updates)
+        self.assertEqual(first["cache_hits"], 0)
+        memory.record_updates(updates)
+        serialized = memory.to_jsonl()
+        restored = TranslationMemory.from_jsonl(serialized)
+        calls = len(completions.calls)
+        _output, second = translate_page(source, "de", "test-model", client, memory=restored)
+        self.assertEqual(second["cache_hits"], 2)
+        self.assertEqual(len(completions.calls), calls)
+        _output, edited = translate_page(source.replace("World", "Planet"), "de", "test-model", client, memory=restored)
+        self.assertEqual(edited["cache_hits"], 1)
+
+    def test_invalid_cached_entry_is_retranslated(self):
+        segment = plan_page("# Hello world\n").segments[0]
+        memory = TranslationMemory({segment_cache_key(segment): "broken <x999/>"})
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("world", "Welt"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        _output, stats = translate_page("# Hello world\n", "de", "test-model", client, memory=memory)
+        self.assertEqual(stats["cache_hits"], 0)
+        self.assertEqual(len(completions.calls), 1)
 
 
 if __name__ == "__main__":
