@@ -621,6 +621,13 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn("\n", unmask_inline(segment, without_break))
         self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
 
+    def test_terminal_protected_hardbreak_does_not_add_a_blank_line(self):
+        source = '  - As noted in [this writeup](https://example.test/a):\\\n    “_A quoted sentence_”'
+        segment = plan_page(source).segments[0]
+        self.assertIn('\\\n    ', segment.original)
+        self.assertEqual(unmask_inline(segment, normalize_edge_whitespace(segment, segment.masked)),
+                         segment.original)
+
     def test_translation_memory_reuses_valid_segments_and_misses_after_edit(self):
         memory = TranslationMemory()
         completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("World", "Welt").replace("is here", "ist hier"))

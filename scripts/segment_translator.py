@@ -944,6 +944,12 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     """Use the source leaf's edge spacing, not the model's extra spacing."""
     leading = re.match(r"\A\s*", segment.original)[0]
     trailing = re.search(r"\s*\Z", segment.original)[0]
+    terminal = re.search(r"<x([0-9]+)/>\Z", segment.masked.rstrip()) if segment.tagged else None
+    if (terminal and int(terminal[1]) < len(segment.protected)
+            and segment.protected[int(terminal[1])].endswith("\n")):
+        # A protected hard break already carries its own newline. Appending
+        # the source edge newline again would split one list item into two.
+        trailing = re.sub(r"\r?\n(?=[ \t]*\Z)", "", trailing)
     return leading + masked.strip() + trailing
 
 
