@@ -1030,7 +1030,7 @@
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-api-center-privesc.md": "420bb5790155f83c5a2c7c69f412bf95f4d2cd1f",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-api-management-privesc.md": "cc14d8aee8d4ebf10681b3de05d8a0efda2cb1b9",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-app-configuration-privesc.md": "a809ea329f899275f09d6b2f790b6d2ba7c57467",
-    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-app-services-privesc.md": "4089a3d399f153ad33d6f94ad13863eba261a35d",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-app-services-privesc.md": "ba83c5db980eccf088f6e49ab61b6277e5629131",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-arc-enabled-servers-privesc.md": "585e2aabd743dfae9b1dc404884283e9bbcb3839",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-arc-resource-bridge-privesc.md": "120d1de18a9412625fe3af0bd9178a14ecefc263",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-arm-deployment-privesc.md": "1cbcb0e6c394028090f2469fd9161a415a0cefcf",
