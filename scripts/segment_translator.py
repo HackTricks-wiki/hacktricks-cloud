@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from translation_quality import (
     copied_prose, copied_sentence, english_segments, markdown_line_offsets,
-    parsed_markdown, wrong_language,
+    markdown_problems, parsed_markdown, wrong_language,
 )
 
 
@@ -240,9 +240,11 @@ def plan_page(source: str) -> PagePlan:
 
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
-        unmask_inline(segment, masked)
+        candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
+    if markdown_problems(segment.original, candidate):
+        return False, "Markdown structure changed"
     original = MARKER.sub("", segment.masked)
     translated = MARKER.sub("", masked)
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
@@ -327,14 +329,15 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
         for segment in chunk:
             candidate = initial.get(segment.ident)
             valid = False
+            reason = "missing segment"
             if candidate is not None:
-                valid, _ = validate_segment(segment, candidate, language)
+                valid, reason = validate_segment(segment, candidate, language)
             if not valid:
                 for _attempt in range(2):
                     retried += 1
                     try:
                         candidate = request_segments(client, model, language, [segment], usage=usage)[segment.ident]
-                        valid, _ = validate_segment(segment, candidate, language)
+                        valid, reason = validate_segment(segment, candidate, language)
                     except (ValueError, KeyError):
                         valid = False
                     if valid:
@@ -345,11 +348,14 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     retried += 1
                     try:
                         candidate = request_segments(client, alternate, language, [segment], usage=usage)[segment.ident]
-                        valid, _ = validate_segment(segment, candidate, language)
+                        valid, reason = validate_segment(segment, candidate, language)
                     except (ValueError, KeyError):
                         valid = False
             if not valid:
-                reordered = reorder_placeholders(segment, candidate) if candidate is not None else None
+                reordered = (reorder_placeholders(segment, candidate)
+                             if reason == "protected Markdown changed" and candidate is not None else None)
+                if reordered is not None and not validate_segment(segment, reordered, language)[0]:
+                    reordered = None
                 if reordered is not None:
                     candidate = reordered
                 else:
