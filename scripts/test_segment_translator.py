@@ -696,6 +696,26 @@ class SegmentTranslatorTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             translate_page(source, "es", "test-model", client)
 
+    def test_unchanged_short_table_value_is_reviewed(self):
+        # Live Hindi Cloud failure: the short table value "Management (write)"
+        # came back unchanged, passed the 3-word copy check, and was then
+        # rejected as copied English in the rendered page.
+        source = ("| Permission | Access |\n| --- | --- |\n"
+                  "| `Microsoft.Web/sites/write` | Management (write) |\n")
+        plan = plan_page(source)
+        value = next(segment for segment in plan.segments if "Management" in segment.original)
+        self.assertEqual(value.original, "Management (write)")
+        def transform(_ident, text, attempt):
+            text = text.replace("Permission", "अनुमति").replace("Access", "पहुंच")
+            return text if attempt == 1 else text.replace("Management (write)", "प्रबंधन (लेखन)")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "hi", "test-model", client)
+        self.assertEqual(completions.calls[1], [value.ident])
+        self.assertEqual(stats["reviewed_copies"], 1)
+        self.assertEqual(output, ("| अनुमति | पहुंच |\n| --- | --- |\n"
+                                  "| `Microsoft.Web/sites/write` | प्रबंधन (लेखन) |\n"))
+
     def test_cached_unchanged_heading_is_reviewed(self):
         source = "## Race timeline\n"
         segment = plan_page(source).segments[0]
