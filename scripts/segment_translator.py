@@ -508,6 +508,116 @@ def tool_name_list_copy(segment: Segment) -> bool:
     return 2 * clear >= len(words)
 
 
+
+
+POWERSHELL_VERBS = (
+    "Add|Approve|Assert|Backup|Block|Clear|Compare|Complete|Compress|Confirm|Connect|Convert|ConvertFrom|"
+    "ConvertTo|Copy|Debug|Deny|Disable|Disconnect|Dismount|Edit|Enable|Enter|Exit|Expand|Export|Find|Format|"
+    "Get|Grant|Import|Initialize|Install|Invoke|Join|Lock|Measure|Merge|Mount|Move|New|Open|Out|Protect|"
+    "Publish|Push|Read|Receive|Register|Remove|Rename|Repair|Request|Reset|Resolve|Restart|Restore|Resume|"
+    "Revoke|Save|Search|Select|Send|Set|Show|Skip|Split|Start|Stop|Submit|Suspend|Sync|Test|Trace|"
+    "Unblock|Uninstall|Unlock|Unprotect|Unregister|Update|Use|Wait|Watch|Write"
+)
+IDENTIFIER_TOKEN = re.compile(
+    rf"(?:{POWERSHELL_VERBS})-[A-Z][A-Za-z0-9]*"  # Get-MgGroup: a PowerShell cmdlet
+    r"|[^/]*(?:[0-9_]|::|[a-z][A-Z]|[A-Z]{2,}[a-z])[^/]*"  # ESC15, jwt_audience, ICertRequest::Submit, ROADtools
+    r"|[A-Za-z]+(?:-[A-Za-z]+)*-[A-Z]{2,}|[A-Z]{2,}(?:-[A-Za-z]+)+"  # Transact-SQL, AS-REQ
+    r"|\.?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"  # Az.Automation, dpapi.py, .phps
+)
+CLI_PROGRAM_NAMES = frozenset(CLI_PROGRAMS.split("|")) | CLI_LITERAL_NAMES | frozenset(
+    "adb aapt doctl frida objection openssl nmap sqlmap msfconsole netsh wmic certutil".split())
+NAME_TOKEN_EDGE = "\"'“”‘’()[]{}*_!?:;,.…<>"
+# Small words that join English compounds such as "end-to-end" or "out-of-band".
+COMPOUND_JOINERS = ENGLISH_FUNCTION_WORDS | frozenset("a an as at by in of on to up per non via".split())
+CODE_HOSTS = frozenset("github.com gitlab.com bitbucket.org codeberg.org raw.githubusercontent.com".split())
+
+
+def identifier_token(token: str) -> bool:
+    """Tell whether one word is shaped like an identifier rather than English.
+
+    Shapes: a PowerShell cmdlet (Get-MgGroup), CamelCase or an inner capital
+    (RoguePotato, ROADtools, mongoClusters), a digit or underscore (ESC15,
+    jwt_audience), "::" (ICertRequest::Submit), dotted names (Az.Automation,
+    dpapi.py), an all-capital acronym that is not an English word (SQL,
+    OPENROWSET), a known CLI program, a slash pair of identifiers
+    (PostgreSQL/MySQL, UDP/323), or a lower-case hyphenated name that has no
+    joining word and is not made only of common words (gnome-keyring-daemon,
+    avahi-browse). "read-only", "end-to-end" and "Import/export" are English,
+    so they are not identifiers.
+    """
+    if "/" in token:
+        parts = [part for part in token.split("/") if part]
+        return len(parts) > 1 and all(part.isdigit() or identifier_token(part) for part in parts)
+    if token in CLI_PROGRAM_NAMES or IDENTIFIER_TOKEN.fullmatch(token):
+        return True
+    if token.isalpha() and token.isupper() and len(token) > 1:
+        return token.casefold() not in COMMON_ENGLISH_WORDS
+    if re.fullmatch(r"[a-z]+(?:-[a-z]+)+", token):
+        parts = token.split("-")
+        common = [part in COMMON_ENGLISH_WORDS for part in parts]
+        return (not any(part in COMPOUND_JOINERS for part in parts)
+                and not all(common) and (len(parts) > 2 or not any(common)))
+    return False
+
+
+def identifier_name_copy(segment: Segment) -> bool:
+    """Accept an unchanged leaf that only names tools, cmdlets, modules or APIs.
+
+    Examples: "[12] [New-AzAutomationSchedule (Az.Automation)](https://...)",
+    "RoguePotato, PrintSpoofer, SharpEfsPotato, GodPotato",
+    "[**ROADtools**](https://github.com/dirkjanm/ROADtools) / ROADrecon / ROADtx",
+    "[10] [Impacket – dpapi.py](https://github.com/fortra/impacket)" and
+    "[7] [doctl serverless functions get](https://docs.digitalocean.com/
+    reference/doctl/reference/serverless/functions/get/)".
+
+    Every word must be shaped like an identifier (see identifier_token) or be
+    spelled by a link destination of the leaf. A capitalized word must be a
+    part of the host ("Microsoft Learn" for learn.microsoft.com) or the owner
+    or repository of a code host ("Impacket" in github.com/fortra/impacket).
+    A lower-case word must be a word of the URL path and follow a CLI program
+    ("serverless functions get" after "doctl"), so it is a command word. A
+    path such as "client/storage_accounts.go" that the URL contains is one
+    identifier. At least one word must be an identifier and no word may be an
+    English function word. Titles that repeat an article slug, such as
+    "[9] [GKE audit logging](https://.../audit-logging)" or
+    "[1] [Workflows overview](https://.../workflows/docs/overview)", and
+    names outside a link, such as "Microsoft Graph PowerShell", still need a
+    translation.
+    """
+    host_words, owner_words, path_words, paths = set(), set(), set(), []
+    for url in re.findall(r"\]\(<?([^)\s>]+)", segment.original):
+        if "://" not in url:
+            continue
+        host, _, path = url.split("://", 1)[1].partition("/")
+        host = host.casefold()
+        path = path.split("#", 1)[0].split("?", 1)[0].casefold()
+        paths.append(path)
+        host_words.update(host.split("."))
+        parts = path.split("/")
+        if host.removeprefix("www.") in CODE_HOSTS:
+            owner_words.update(parts[:2])
+        path_words.update(piece for part in parts for piece in re.split(r"[^a-z0-9]+", part))
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    visible = syntax.sub(" ", segment.masked)
+    identifiers, command = 0, False
+    for raw in visible.split():
+        token = raw.strip(NAME_TOKEN_EDGE)
+        if not re.search(r"[A-Za-z]", token):
+            continue  # "[12]", "/", "–" and "…" separate names
+        folded = token.casefold()
+        if folded in ENGLISH_FUNCTION_WORDS:
+            return False
+        if identifier_token(token) or ("/" in token and any(folded in path for path in paths)):
+            identifiers += 1
+            command = command or token in CLI_PROGRAM_NAMES
+        elif token.isalpha() and token[0].isupper():
+            if folded not in host_words | owner_words:
+                return False
+        elif not (command and re.fullmatch(r"[a-z]+(?:-[a-z]+)*", token)
+                  and all(piece in path_words for piece in token.split("-"))):
+            return False
+    return identifiers > 0
+
 @dataclass(frozen=True)
 class PagePlan:
     source: str
@@ -1448,7 +1558,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     if original.strip() == translated.strip() and (technical_literal_copy(segment)
                                                    or source_file_reference(segment)
                                                    or cited_command_reference(segment)
-                                                   or tool_name_list_copy(segment)):
+                                                   or tool_name_list_copy(segment)
+                                                   or identifier_name_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
