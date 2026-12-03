@@ -289,6 +289,10 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
         {"role": "user", "content": json.dumps({"segments": request}, ensure_ascii=False)},
     ]
     arguments = {"model": model, "messages": messages, "temperature": 1}
+    if model == "gpt-6-luna":
+        # Translation is a constrained rewrite. Disabling reasoning keeps
+        # high-volume batches fast and avoids paying for invisible tokens.
+        arguments["reasoning_effort"] = "none"
     try:
         response = client.chat.completions.create(**arguments, response_format=_schema())
     except Exception as error:
