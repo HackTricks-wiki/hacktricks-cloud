@@ -1449,3 +1449,35 @@ class RawHtmlTextElementTests(unittest.TestCase):
                   "<details>\n<summary>True SQLi</summary>\n```\n-1 oR 1=1\nselect the admin user\n```\n</details>\n")
         self.assertEqual(self.originals(source), ["True SQLi"])
 
+
+class WindowsPathAtomTests(unittest.TestCase):
+    # Main spoofing-llmnr...md: each "\S", "\P" in a registry path was masked
+    # alone, so the model saw "HKLM<x0/>OFTWARE<x1/>olicies" and ja was rejected.
+    SOURCE = ("- GPO/registry configuration under HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
+              "and ...\\WindowsUpdate\\AU:\n\n"
+              "Copy it to C:\\Windows\\Temp\\ as DOMAIN\\user from \\\\DC01\\share\\run.bat. Keep snake\\_case.\n")
+
+    def test_each_path_is_one_atom(self):
+        masked = [segment.masked for segment in plan_page(self.SOURCE).segments]
+        self.assertEqual(masked, [
+            "GPO/registry configuration under <x0/> and <x1/>:",
+            "Copy it to <x0/> as <x1/> from <x2/>. Keep <x3/>.",
+        ])
+
+    def test_hard_break_backslash_stays_a_line_break(self):
+        segment = plan_page("Copy it to C:\\Windows\\Temp\\\nthen run it.\n").segments[0]
+        self.assertEqual(segment.masked, "Copy it to <x0/><x1/>then run it.")
+        self.assertEqual(segment.protected[:2], ("C:\\Windows\\Temp", "\\\n"))
+
+    def test_translated_paths_are_restored_verbatim(self):
+        spanish = {
+            "GPO/registry configuration under <x0/> and <x1/>:": "Configuración de GPO/registro en <x0/> y <x1/>:",
+            "Copy it to <x0/> as <x1/> from <x2/>. Keep <x3/>.": "Cópialo en <x0/> como <x1/> desde <x2/>. Mantén <x3/>.",
+        }
+        completions = FakeCompletions(lambda _ident, text, _attempt: spanish[text])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "es", "test-model", client)
+        self.assertEqual(output, (
+            "- Configuración de GPO/registro en HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
+            "y ...\\WindowsUpdate\\AU:\n\n"
+            "Cópialo en C:\\Windows\\Temp\\ como DOMAIN\\user desde \\\\DC01\\share\\run.bat. Mantén snake\\_case.\n"))

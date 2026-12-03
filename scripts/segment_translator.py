@@ -39,6 +39,13 @@ INLINE_HTML_PATTERN = (
 )
 
 
+# A Windows registry, file or account path such as HKLM\SOFTWARE\Policies,
+# C:\Windows\System32, ...\WindowsUpdate\AU, DOMAIN\user or \\DC01\share is one
+# atom. Masking each backslash escape alone would split it into fragments
+# such as "OFTWARE<x1/>olicies" that the model cannot read or keep intact.
+_WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9_$%{}-]"
+WINDOWS_PATH_PATTERN = (rf"(?:\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
+                        rf"|(?<![\w$%.:\\-])[A-Za-z0-9_$%.:-]+(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
 PROTECTED = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
@@ -53,6 +60,7 @@ PROTECTED = re.compile(
     r"|\]\[[^\]\r\n]*\]"
     rf"|{INLINE_HTML_PATTERN}"
     r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
+    rf"|{WINDOWS_PATH_PATTERN}"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\*\*|__|~~|\*|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\[|\]|!",
@@ -72,6 +80,7 @@ PROTECTED_PLAIN = re.compile(
     r"|\]\[[^\]\r\n]*\]"
     rf"|{INLINE_HTML_PATTERN}"
     r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
+    rf"|{WINDOWS_PATH_PATTERN}"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\[|\]|!",
