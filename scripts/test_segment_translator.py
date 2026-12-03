@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from segment_translator import (
-    mask_inline, plan_page, reorder_placeholders, translate_page, unmask_inline,
+    mask_inline, plan_page, translate_page, unmask_inline,
 )
 from translation_quality import markdown_problems
 
@@ -79,30 +79,39 @@ class SegmentTranslatorTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, stats = translate_page(source, "de", "test-model", client)
         self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
-        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded": 0})
+        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0})
         self.assertIn("`protected`", output)
         self.assertEqual(markdown_problems(source, output), [])
 
-    def test_placeholder_permutation_degrades_only_one_segment(self):
+    def test_failed_segment_never_returns_english_source(self):
         source = "The **first** value and the `second` value.\n"
         segment = plan_page(source).segments[0]
         markers = segment.placeholders
         self.assertGreaterEqual(len(markers), 3)
         swapped = segment.masked.replace(markers[0], "TEMP", 1).replace(markers[1], markers[0], 1).replace("TEMP", markers[1], 1)
-        self.assertEqual(reorder_placeholders(segment, swapped), segment.masked)
         completions = FakeCompletions(lambda _ident, _text, _attempt: swapped)
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with self.assertRaises(RuntimeError):
+            translate_page(source, "de", "test-model", client)
+
+    def test_plain_formatting_retry_recovers_a_leaf(self):
+        source = "The **first** value.\n"
+        def transform(_ident, text, attempt):
+            if attempt <= 3:
+                return text.replace("__HTC_SEG_P_0000__", "")
+            return text.replace("The", "Der").replace("first", "erste").replace("value", "Wert")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, stats = translate_page(source, "de", "test-model", client)
-        self.assertEqual(stats["retried"], 2)
-        self.assertEqual(stats["degraded"], 1)
-        self.assertEqual(output, source)
+        self.assertIn("Der **erste** Wert", output)
+        self.assertEqual(stats["degraded_to_plain"], 1)
 
     def test_json_schema_falls_back_when_unsupported(self):
         completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"), reject_schema=True)
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         output, stats = translate_page("# Hello\n", "de", "old-model", client)
         self.assertEqual(output, "# Hallo\n")
-        self.assertEqual(stats["degraded"], 0)
+        self.assertEqual(stats["degraded_to_plain"], 0)
 
     def test_bad_batch_recovers_each_leaf(self):
         completions = FakeCompletions(
@@ -114,7 +123,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("# Hallo", output)
         self.assertIn("Welt is here", output)
         self.assertEqual(stats["retried"], 2)
-        self.assertEqual(stats["degraded"], 0)
+        self.assertEqual(stats["degraded_to_plain"], 0)
 
     def test_details_body_skips_code_fence(self):
         source = "<details>\n<summary>Show explanation</summary>\n\nThis explains the example.\n\n```bash\necho hello\n```\n</details>\n"

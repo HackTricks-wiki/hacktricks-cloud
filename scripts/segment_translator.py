@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from translation_quality import (
     copied_prose, copied_sentence, english_segments, markdown_line_offsets,
@@ -30,6 +30,20 @@ PROTECTED = re.compile(
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\*\*|__|~~|\*|_|\[|\]|!",
+    re.I | re.S,
+)
+PROTECTED_PLAIN = re.compile(
+    r"<sup\b[^>]*>.*?</sup>"
+    r"|\{\{#[^{}\r\n]*\}\}"
+    r"|\{#[^}\r\n]+\}"
+    r"|(?P<ticks>`+).*?(?P=ticks)"
+    r"|\]\((?:\\.|[^)])*\)"
+    r"|\]\[[^\]\r\n]*\]"
+    r"|<[^>]+>"
+    r"|https?://[^\s<>)]+"
+    r"|\\."
+    r"|\r?\n[ \t]*(?:>[ \t]*)*"
+    r"|\[|\]|!",
     re.I | re.S,
 )
 MARKER = re.compile(r"__HTC_SEG_P_[0-9]{4}__")
@@ -98,12 +112,13 @@ class PagePlan:
         return "".join(parts)
 
 
-def mask_inline(raw: str) -> tuple[str, tuple[str, ...]]:
+def mask_inline(raw: str, *, protect_formatting=True) -> tuple[str, tuple[str, ...]]:
     """Hide Markdown syntax, code, links, tags, directives, and line prefixes."""
     parts = []
     protected = []
     cursor = 0
-    for match in PROTECTED.finditer(raw):
+    pattern = PROTECTED if protect_formatting else PROTECTED_PLAIN
+    for match in pattern.finditer(raw):
         parts.append(raw[cursor:match.start()])
         parts.append(f"__HTC_SEG_P_{len(protected):04d}__")
         protected.append(match[0])
@@ -115,19 +130,9 @@ def mask_inline(raw: str) -> tuple[str, tuple[str, ...]]:
 def unmask_inline(segment: Segment, masked: str) -> str:
     expected = segment.placeholders
     found = tuple(MARKER.findall(masked))
-    if Counter(found) != Counter(expected) or found != expected:
+    if Counter(found) != Counter(expected):
         raise ValueError(f"{segment.ident}: changed protected Markdown placeholders")
     return MARKER.sub(lambda match: segment.protected[int(match[0][-6:-2])], masked)
-
-
-def reorder_placeholders(segment: Segment, masked: str) -> str | None:
-    """Use a response with permuted markers after all model retries fail."""
-    expected = segment.placeholders
-    found = tuple(MARKER.findall(masked))
-    if Counter(found) != Counter(expected):
-        return None
-    values = iter(expected)
-    return MARKER.sub(lambda _match: next(values), masked)
 
 
 def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> tuple[int, int] | None:
@@ -252,6 +257,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return False, "Markdown structure changed"
     original = MARKER.sub("", segment.masked)
     translated = MARKER.sub("", masked)
+    if original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3:
+        return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
     if english_segments(original) and wrong_language(translated, language):
@@ -361,16 +368,20 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     except (ValueError, KeyError):
                         valid = False
             if not valid:
-                reordered = (reorder_placeholders(segment, candidate)
-                             if reason == "protected Markdown changed" and candidate is not None else None)
-                if reordered is not None and not validate_segment(segment, reordered, language)[0]:
-                    reordered = None
-                if reordered is not None:
-                    candidate = reordered
-                else:
-                    candidate = segment.masked
+                plain_masked, plain_protected = mask_inline(segment.original, protect_formatting=False)
+                plain_segment = replace(segment, masked=plain_masked, protected=plain_protected)
+                retried += 1
+                try:
+                    candidate = request_segments(client, model, language, [plain_segment], usage=usage)[segment.ident]
+                    valid, reason = validate_segment(plain_segment, candidate, language)
+                except (ValueError, KeyError) as error:
+                    valid, reason = False, str(error)
+                if not valid:
+                    raise RuntimeError(f"Segment {segment.ident} failed after targeted retries: {reason}")
                 degraded += 1
-            translated[segment.ident] = unmask_inline(segment, candidate)
+                translated[segment.ident] = unmask_inline(plain_segment, candidate)
+            else:
+                translated[segment.ident] = unmask_inline(segment, candidate)
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
-    return output, {"segments": len(plan.segments), "retried": retried, "degraded": degraded}
+    return output, {"segments": len(plan.segments), "retried": retried, "degraded_to_plain": degraded}
