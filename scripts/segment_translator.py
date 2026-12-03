@@ -146,8 +146,8 @@ class Segment:
 
 
 TECHNICAL_LITERAL_ATOM = re.compile(
-    r"[A-Za-z][A-Za-z0-9_.]*(?:(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+)"
-    r"(?:;[A-Za-z][A-Za-z0-9_.]*(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+)*"
+    r"[A-Za-z][A-Za-z0-9_.]*(?:(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)*)"
+    r"(?:;[A-Za-z][A-Za-z0-9_.]*(?:==|=ge=|=lt=|=gt=|=le=|=)[A-Za-z0-9_.]+(?:-[A-Za-z0-9_.]+)*)*"
     r"|[A-Za-z_][A-Za-z0-9_-]*\((?:\"[^\"\n]*\"|'[^'\n]*')?\)"
     r"|[A-Za-z0-9_.-]+/[A-Za-z0-9_.+:-]+"
     r"|[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+"
@@ -345,28 +345,59 @@ def technical_literal_remainder(visible: str) -> str:
 
 REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
 FILE_NAME = re.compile(r"(?<![\w.])[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w.])")
+# An API operation name such as CreateProcessingJob: two or more capitalized parts.
+API_OPERATION = re.compile(r"(?<![\w.])[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?![\w.])")
+CLI_PROGRAMS = "az|aws|gcloud|gsutil|kubectl|helm|docker|git|gh|terraform|curl|pip|npm|npx"
 
 
 def source_file_reference(segment: Segment) -> bool:
-    """Accept a reference that names a source file and the project it comes from.
+    """Accept a reference that names a source file or API operation and its project.
 
-    Example: "[2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/...)".
-    The label must contain the file name that ends the link URL. At most two
-    other words may remain, and each must be a capitalized project name: a part of the
-    host or of the first two path parts (the owner and repository), such as
-    "jenkins". Article slugs later in the URL do not count, because they
-    repeat the words of English titles that need translation.
+    Examples: "[2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/...)"
+    and "[13] [CreateProcessingJob - Amazon SageMaker](https://docs.aws.amazon.com/sagemaker/latest/
+    APIReference/API_CreateProcessingJob.html)". The label must contain the file
+    name that ends the link URL, or the API operation that the last URL part
+    names after its "API_" style prefix. At most two other words may remain,
+    and each must be a capitalized project name: a part of the host or of the
+    first two path parts (the owner and repository), such as "jenkins",
+    "amazon" or "sagemaker". Article slugs later in the URL do not count,
+    because they repeat the words of English titles that need translation.
     """
     match = REFERENCE_LEAF.fullmatch(segment.original.strip())
     if not match:
         return False
     host, _, path = match["url"].split("://", 1)[1].partition("/")
     parts = path.split("#", 1)[0].split("?", 1)[0].split("/")
-    if not parts[-1] or not any(name == parts[-1] for name in FILE_NAME.findall(match["label"])):
+    last = parts[-1]
+    operation = last.rsplit(".", 1)[0].rpartition("_")[2]
+    label = match["label"]
+    names = [name for name in FILE_NAME.findall(label) if name == last]
+    names += [name for name in API_OPERATION.findall(label) if "_" in last and name == operation]
+    if not last or not names:
         return False
+    for name in names:
+        label = label.replace(name, " ")
     project = {piece.casefold() for text in (host, *parts[:2]) for piece in re.split(r"[.:_-]+", text) if piece}
-    words = re.findall(r"[A-Za-z]+", technical_literal_remainder(match["label"]))
+    words = re.findall(r"[A-Za-z]+", technical_literal_remainder(label))
     return len(words) <= 2 and all(word[0].isupper() and word.casefold() in project for word in words)
+
+
+def cited_command_reference(segment: Segment) -> bool:
+    """Accept a citation of a CLI manual page whose title is the command.
+
+    Example: "[26] [gh auth token](https://cli.github.com/manual/gh_auth_token)".
+    A command has no words to translate. The title must start with a CLI
+    program, use only lower-case command words, and be spelled out in full
+    by the last URL part, with "_" or "-" between the words. An English title
+    such as "gh is great for automation" does not name its manual page, so it
+    still needs a translation.
+    """
+    match = REFERENCE_LEAF.fullmatch(segment.original.strip())
+    if not match or not re.fullmatch(rf"(?:{CLI_PROGRAMS})(?: [a-z0-9][a-z0-9-]*)+", match["label"]):
+        return False
+    last = match["url"].split("#", 1)[0].split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    words = re.split(r"[ _-]+", match["label"])
+    return re.split(r"[_-]+", last.rsplit(".", 1)[0] if "." in last else last) == words
 
 
 def technical_literal_copy(segment: Segment) -> bool:
@@ -1314,6 +1345,7 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     translated = syntax.sub("", masked)
     if original.strip() == translated.strip() and (technical_literal_copy(segment)
                                                    or source_file_reference(segment)
+                                                   or cited_command_reference(segment)
                                                    or tool_name_list_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
