@@ -254,6 +254,12 @@ class SegmentTranslatorTests(unittest.TestCase):
                 self.assertEqual(validate_segment(segment, candidate, language), (False, "wrong language"))
                 memory = TranslationMemory({segment_cache_key(segment): candidate})
                 self.assertIsNone(memory.get_valid(segment, language))
+        heading = plan_page("Poison defaults to affect future projects and folders\n").segments[0]
+        self.assertEqual(validate_segment(heading, "将默认值投毒以影响未来的项目和文件夹", "ja"), (False, "wrong language"))
+        self.assertEqual(validate_segment(heading, "将默认值投毒以影响未来的项目和文件夹", "ko"), (False, "wrong language"))
+        self.assertEqual(validate_segment(heading, "既定値を汚染して将来のプロジェクトとフォルダに影響を与える", "ja"), (True, ""))
+        self.assertEqual(validate_segment(heading, "기본값을 오염시켜 향후 프로젝트와 폴더에 영향을 줌", "ko"), (True, ""))
+        self.assertEqual(validate_segment(heading, "将默认值投毒以影响未来的项目和文件夹", "zh"), (True, ""))
         segment = plan_page("Logs generated\n").segments[0]
         self.assertEqual(validate_segment(segment, "Створені журнали", "uk"), (True, ""))
         self.assertEqual(validate_segment(segment, "Oluşturulan günlükler", "tr"), (True, ""))

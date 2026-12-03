@@ -550,6 +550,31 @@ def foreign_script_words(text, branch, known=frozenset()):
     return words
 
 
+# Simplified Chinese characters (and Chinese function characters) that Japanese
+# does not write. Japanese prose almost always contains kana, and modern Korean
+# prose contains Hangul, so Han text without them is a Chinese answer.
+CHINESE_ONLY_HAN = re.compile(r"[这们说为时对从该请吗么个认设让应进过还开关发现实务权访问储户证书钥览创删读录项详则规类络错误给见默响将的]")
+HAN_CHARACTER = re.compile(r"[\u3400-\u9fff]")
+KANA_CHARACTER = re.compile(r"[\u3040-\u30ff]")
+HANGUL_CHARACTER = re.compile(r"[\uac00-\ud7af]")
+
+
+def chinese_han_text(text, branch, source=""):
+    """Han text without kana (ja) or Hangul (ko) that the source does not contain.
+
+    Han characters are native in Japanese and Korean, so a per-word script check
+    cannot see a Chinese paragraph there. Japanese text also needs two
+    simplified or Chinese function characters, so a kanji-only heading such
+    as "権限昇格手法" stays valid.
+    """
+    if branch not in {"ja", "ko"} or HAN_CHARACTER.search(source):
+        return False
+    han = len(HAN_CHARACTER.findall(text))
+    if branch == "ja":
+        return han >= 6 and not KANA_CHARACTER.search(text) and len(CHINESE_ONLY_HAN.findall(text)) >= 2
+    return han >= 8 and not HANGUL_CHARACTER.search(text)
+
+
 def source_script_words(source):
     """All foreign-script words of the English source, so names and quotations it cites stay allowed."""
     return frozenset(word for _name, pattern, _branches in FOREIGN_SCRIPT_WORDS
@@ -569,7 +594,8 @@ def cyrillic_prose_locations(source, text, branch):
     (The name is kept because reports and audits group results under it.)
     """
     known = source_script_words(source)
-    if not foreign_script_words(text, branch, known):
+    source_han = "".join(HAN_CHARACTER.findall(source))
+    if not foreign_script_words(text, branch, known) and not (branch in {"ja", "ko"} and not source_han):
         return []
     east_asian = branch in {"ja", "ko", "zh"}
 
@@ -578,7 +604,7 @@ def cyrillic_prose_locations(source, text, branch):
         words = foreign_script_words(prose, branch, known)
         if east_asian and len(CJK_TEXT.findall(prose)) < 8:
             words = {word for word in words if not CYRILLIC_WORD.fullmatch(word)}
-        return bool(words)
+        return bool(words) or chinese_han_text(prose, branch, source_han)
 
     return prose_locations(text, unfamiliar_word, include_headings=True, include_table_rows=True, include_html_labels=True)
 

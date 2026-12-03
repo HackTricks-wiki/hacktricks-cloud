@@ -537,6 +537,28 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.cyrillic_prose_locations(source, "# Γενικά\n\nΠερισσότερες πληροφορίες για πρόσβαση\n", "el"), [])
         self.assertEqual(backlog.cyrillic_prose_locations(source, "# 概要\n\n詳細については、アクセスの説明を参照してください\n", "ja"), [])
 
+    def test_chinese_han_text_is_flagged_on_japanese_and_korean_pages(self):
+        # Production ja gcp-logging-post-exploitation: a heading came back in
+        # Chinese. Han is native in ja and ko, so only missing kana or Hangul
+        # plus Chinese-only characters can reveal it.
+        source = ("# Logging\n\n### Poison defaults to affect future projects and folders\n\n"
+                  "Read the settings before you change them.\n")
+        japanese = ("# ログ\n\n### 将默认值投毒以影响未来的 project 和 folder\n\n"
+                    "変更する前に設定を読み取ります。\n")
+        self.assertEqual(backlog.cyrillic_prose_locations(source, japanese, "ja"), [{"line": 3, "end_line": 3}])
+        korean = "# 로깅\n\n### 将默认值投毒以影响未来的项目和文件夹\n\n변경하기 전에 설정을 읽습니다.\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, korean, "ko"), [{"line": 3, "end_line": 3}])
+        # Valid Japanese kanji headings and Korean Hanja inside Hangul prose stay valid.
+        valid_japanese = "# ログ\n\n### 権限昇格手法概要\n\n変更する前に設定を読み取ります。\n"
+        valid_korean = "# 로깅\n\n### 권한 상승(權限上昇) 기법\n\n변경하기 전에 설정을 읽습니다.\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, valid_japanese, "ja"), [])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, valid_korean, "ko"), [])
+        # Chinese is native on zh.
+        chinese = "# 日志\n\n### 将默认值投毒以影响未来的 project 和 folder\n\n更改之前请先读取设置。\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [])
+        # Japanese kana on a zh page is a foreign script.
+        self.assertEqual(backlog.cyrillic_prose_locations(source, japanese.replace("ログ", "日志"), "zh"), [{"line": 5, "end_line": 5}])
+
     def test_foreign_script_words_in_code_quotes_or_the_source_are_allowed(self):
         source = ("The Ukrainian group calls the tool Шпигунство. A Greek letter λ is a symbol.\n\n"
                   "> Цитата из отчёта остаётся без перевода.\n")
