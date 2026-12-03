@@ -802,6 +802,28 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("</b0> 默认生效。", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
+    def test_bare_less_than_in_prose_stays_translatable(self):
+        for source, prose in (
+            ("Poisoning <5% of preference labels is enough to bias the reward model."
+             "<sup>[[1]](#references)</sup>\n", "of preference labels is enough"),
+            ("- **App** (versions < 13.1.03.00): redirection leads to arbitrary file access."
+             "<sup>[[1]](#references)</sup>\n", "redirection leads to arbitrary file access"),
+            ("Reaches localhost in <3 seconds (for example, `iptables -d <attacker_ip> -j DROP`)"
+             " shortly after the page loads.\n", "shortly after the page loads"),
+            ("If a <= b and the limit is <= 1.4.6 then the check passes.\n", "then the check passes"),
+        ):
+            segments = plan_page(source).segments
+            self.assertTrue(any(prose in segment.masked for segment in segments), source)
+            self.assertFalse(any(prose in span for segment in segments for span in segment.protected), source)
+
+    def test_real_inline_html_stays_protected(self):
+        source = ("Press <kbd>Ctrl</kbd> then read <br> the <!-- note --> docs at <https://x.test/a>,"
+                  " mail <a@b.test> and replace <attacker_ip> here.<sup>[[2]](#references)</sup>\n")
+        protected = {span for segment in plan_page(source).segments for span in segment.protected}
+        for literal in ("<kbd>", "</kbd>", "<br>", "<!-- note -->", "<https://x.test/a>", "<a@b.test>",
+                        "<attacker_ip>", "<sup>[[2]](#references)</sup>"):
+            self.assertIn(literal, protected)
+
     def test_source_spaces_between_formatting_tags_are_kept(self):
         segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
         candidate = segment.masked.replace("Potential impact:", "想定される影響：")

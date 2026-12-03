@@ -42,6 +42,22 @@ def markdown_structure(text):
             for child in block.children or () if child.type in kinds]
 
 
+# Spans the model never sees: anything that is not markup, code, a link
+# destination, a citation or a directive is reader prose that would publish
+# untranslated in every language.
+HIDDEN_NON_PROSE = re.compile(
+    r"\{\{#(ref|file)\}\}[\s\S]*?\{\{#end\1\}\}|\{\{[/#][^{}]*\}\}|\{#[^}]*\}"
+    r"|<sup\b[^>]*>.*?</sup>|<code\b[^>]*>.*?</code\s*>"
+    r"|(`+).*?\2|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|\]\[[^\]]*\]|\]\(<[^>]*>\)"
+    r"|<!--[\s\S]*?-->|</?[A-Za-z][^<>]*>|https?://\S+",
+    re.S,
+)
+
+
+def protected_prose_words(span):
+    return re.findall(r"\b[a-z]{3,}\b", HIDDEN_NON_PROSE.sub(" ", span))
+
+
 class TranslationRoundtripCorpusTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("HT_TRANSLATION_CORPUS_ROOTS"), "Set HT_TRANSLATION_CORPUS_ROOTS")
     def test_stripped_identity_roundtrips_every_page(self):
@@ -64,6 +80,9 @@ class TranslationRoundtripCorpusTests(unittest.TestCase):
                     replacements = {}
                     pseudo_replacements = [dict(), dict()]
                     for segment in plan.segments:
+                        for span in segment.protected:
+                            if len(protected_prose_words(span)) >= 3:
+                                failures.append((root.name, path, segment.ident, "prose hidden in protected span"))
                         candidate = normalize_edge_whitespace(segment, segment.masked.strip())
                         candidate = restore_tag_boundary_spaces(segment, candidate)
                         candidate = escape_new_block_marker(segment, candidate)

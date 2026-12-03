@@ -302,7 +302,7 @@ def reader_text(text, *, include_quotes=True):
         text = FORMAL_GRAMMAR_BLOCK.sub("\n\n", text)
     if "_" in text:
         text = TECHNICAL_IDENTIFIER_LINE.sub("", text)
-    return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
+    return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<!--[\s\S]*?-->|</?[A-Za-z][A-Za-z0-9_.:-]*(?:\s[^<>]*)?/?>|<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>|https?://\S+", " ", text)
 
 
 def prose_text_segments(text, *, include_quotes=True):

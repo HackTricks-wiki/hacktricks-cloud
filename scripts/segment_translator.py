@@ -25,6 +25,20 @@ from translation_quality import (
 )
 
 
+# Real inline HTML only (CommonMark-style tag starts, comments, processing
+# instructions, declarations, autolinks and placeholders such as <attacker_ip>).
+# A bare "<" in prose ("<5%", "< 13.1", "<= 1.4.6") is text and must stay
+# translatable instead of hiding everything up to the next ">".
+INLINE_HTML_PATTERN = (
+    r"<!--[\s\S]*?-->"
+    r"|<\?[\s\S]*?\?>"
+    r"|<![A-Za-z][^<>]*>"
+    r"|</?[A-Za-z][A-Za-z0-9_.:-]*(?:\s[^<>]*)?/?>"
+    r"|<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>"
+    r"|<[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+>"
+)
+
+
 PROTECTED = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
@@ -37,7 +51,7 @@ PROTECTED = re.compile(
     r"|\]\(<[^>\r\n]+>\)"
     r"|\]\((?:\\.|[^()\\]|\([^()\r\n]*\))*\)"
     r"|\]\[[^\]\r\n]*\]"
-    r"|<[^>]+>"
+    rf"|{INLINE_HTML_PATTERN}"
     r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
@@ -56,7 +70,7 @@ PROTECTED_PLAIN = re.compile(
     r"|\]\(<[^>\r\n]+>\)"
     r"|\]\((?:\\.|[^()\\]|\([^()\r\n]*\))*\)"
     r"|\]\[[^\]\r\n]*\]"
-    r"|<[^>]+>"
+    rf"|{INLINE_HTML_PATTERN}"
     r"|https?://(?:[^\s<>\[\]()]+|\([^()\s]*\))+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
