@@ -1732,7 +1732,7 @@
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/api-object-operations.md": "68b06d95fe44de219d00948135d5eee5c00d23f9",
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/control-plane-components.md": "792260cc23cbc7ff6dbf9734888f6b71399b41ad",
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/helm.md": "38e2dd3e843b02f33f5c913d24a0c10f512635fb",
-    "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/kubernetes-objects.md": "196a3caaa3ff60fbe26bb643f1f7a755953e2247",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/kubernetes-objects.md": "922fe7fa4b04778d35fd2a35ce6c1bb822e5207d",
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/kyverno.md": "8eca715b88798f632b7b3c3124164d17305da79a",
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/node-components.md": "134547c2d1797d18d3644da6ea69568a09e877a7",
     "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/opa-gatekeeper.md": "81dad2f455d63e06ea2e7e3e269ee804167870d7",
