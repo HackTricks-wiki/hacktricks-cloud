@@ -549,9 +549,12 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
             candidate = initial.get(segment.ident)
             valid = False
             reason = "missing segment"
+            attempts = []
             if candidate is not None:
                 candidate = escape_new_block_marker(segment, candidate)
                 valid, reason = validate_segment(segment, candidate, language)
+                if not valid:
+                    attempts.append((reason, candidate[:160]))
             if not valid:
                 for _attempt in range(2):
                     retried += 1
@@ -562,6 +565,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         )[segment.ident]
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
+                        if not valid:
+                            attempts.append((reason, candidate[:160]))
                     except (ValueError, KeyError):
                         valid = False
                     if valid:
@@ -577,6 +582,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         )[segment.ident]
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
+                        if not valid:
+                            attempts.append((reason, candidate[:160]))
                     except (ValueError, KeyError):
                         valid = False
             if not valid:
@@ -595,7 +602,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 if not valid:
                     raise RuntimeError(
                         f"Segment {segment.ident} failed after targeted retries: {reason}; "
-                        f"source={segment.original[:240]!r}; response={candidate[:240] if candidate else None!r}"
+                        f"source={segment.original[:240]!r}; attempts={attempts!r}; "
+                        f"plain_response={candidate[:240] if candidate else None!r}"
                     )
                 degraded += 1
                 translated[segment.ident] = unmask_inline(plain_segment, candidate)
