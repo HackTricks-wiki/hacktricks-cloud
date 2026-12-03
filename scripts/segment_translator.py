@@ -911,6 +911,64 @@ def _html_block_spans(markup: str, base: int) -> list[tuple[int, int]]:
     return spans
 
 
+# Reader text in the body of a raw HTML text element, such as a table cell
+# "<td>A contiguous measure of the image file.</td>" or "<h2 id=...>Title</h2>".
+# Only the innermost element body becomes a leaf; inline tags inside it, such
+# as <code> or <strong>, are protected like any other inline HTML.
+# A lookahead, so a <p> nested in a multi-line <td> is found as well as the <td>.
+HTML_TEXT_ELEMENT = re.compile(
+    r"(?=<(td|th|p|li|h[1-6]|caption|dt|dd|button|label|noscript)\b[^>]*>(.*?)</\1\s*>)", re.I | re.S)
+HTML_BLOCK_TAG = re.compile(
+    r"<(?:td|th|tr|p|li|ul|ol|h[1-6]|caption|dt|dd|dl|div|table|thead|tbody|details|summary|"
+    r"figure|figcaption|pre|blockquote|section|button|label|noscript)\b", re.I)
+
+
+def _html_element_text_spans(markup: str, base: int, taken: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Find innermost HTML text-element bodies and plain text lines that no other leaf covers.
+
+    A plain line can belong to an html_block when no blank line separates it
+    from the HTML before it, such as a sentence right after a </table> line.
+    """
+    code = _hidden_html_ranges(markup)
+    spans = []
+    taken = list(taken)
+    for match in HTML_TEXT_ELEMENT.finditer(markup):
+        body = match[2]
+        if HTML_BLOCK_TAG.search(body):
+            continue
+        start = match.start(2) + len(body) - len(body.lstrip())
+        end = match.end(2) - (len(body) - len(body.rstrip()))
+        # Reader words must remain outside inline code, which stays protected.
+        visible = re.sub(r"<code\b[^>]*>.*?</code\s*>|<[^>]+>", " ", markup[start:end], flags=re.I | re.S)
+        if (start >= end or not re.search(r"[^\W\d_]{2}", visible)
+                or any(left <= match.start() < right for left, right in code)
+                or any(left < base + end and base + start < right for left, right in taken)):
+            continue
+        spans.append((base + start, base + end))
+        taken.append((base + start, base + end))
+    cursor = 0
+    fence = None
+    details = 0
+    for line in markup.splitlines(keepends=True):
+        text = line.strip()
+        start = cursor + len(line) - len(line.lstrip())
+        end = start + len(text)
+        cursor += len(line)
+        # Fenced code and <details> bodies are handled by _html_block_spans.
+        details += len(re.findall(r"<details\b", line, re.I)) - len(re.findall(r"</details\s*>", line, re.I))
+        if match := FENCE_LINE.match(text):
+            marker = match[0][:3]
+            fence = marker if fence is None else (None if marker == fence else fence)
+            continue
+        if (fence or details > 0 or not text or text.startswith("<") or DIRECTIVE_LINE.match(line)
+                or not re.search(r"[^\W\d_]{2}", re.sub(r"<[^>]+>", " ", text))
+                or any(left < end and start < right for left, right in code)
+                or any(left < base + end and base + start < right for left, right in taken)):
+            continue
+        spans.append((base + start, base + end))
+    return spans
+
+
 # The alt text of a raw HTML <img> is read aloud by screen readers and shown
 # when the image fails, so it is reader text. Only the quoted value becomes a
 # leaf; the tag, its src and the other attributes stay in the page skeleton.
@@ -959,7 +1017,9 @@ def plan_page(source: str) -> PagePlan:
             lower_bound = end
         elif token.type == "html_block" and token.map:
             start, end = offsets[token.map[0]], offsets[token.map[1]]
-            spans.extend(_html_block_spans(source[start:end], start))
+            block_spans = _html_block_spans(source[start:end], start)
+            spans.extend(block_spans)
+            spans.extend(_html_element_text_spans(source[start:end], start, block_spans))
             for alt_start, alt_end, quote in _html_image_alt_spans(source[start:end], start):
                 attribute_quotes[alt_start] = quote
                 spans.append((alt_start, alt_end))
