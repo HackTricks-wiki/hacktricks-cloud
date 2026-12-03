@@ -763,6 +763,50 @@ class SegmentTranslatorTests(unittest.TestCase):
                 segment = next(s for s in plan_page(source).segments if re.search(r"[A-Za-z]{3}", s.masked))
                 self.assertFalse(validate_segment(segment, segment.masked, "es")[0], source)
 
+    def test_reviewed_names_stay_unchanged_only_where_they_are_names(self):
+        # The 16 leaves that runs 47201127921 and 47197637792 rejected although
+        # the translation correctly kept them.
+        import segment_translator
+        empty = (Counter(), Counter())
+        accepted = (
+            "**NVIDIA Merlin Transformers4Rec**\n",
+            "**CVE-2020-13092** (joblib/pickle)\n",
+            "Bettercap (net.probe.mdns)\n",
+            "- [12] [Adafruit Feather nRF52840 Express](https://www.adafruit.com/product/4062)\n",
+            "- [13] [Vim: usr_21.txt](https://vimhelp.org/usr_21.txt.html)\n",
+            "- [1] [HackTheBox - Multimaster (IppSec)](https://www.youtube.com/watch?v=iwR746pfTEc)\n",
+            "- [6] [rabbitmqadmin v2 (rabbitmqadmin-ng)](https://github.com/rabbitmq/rabbitmqadmin-ng)\n",
+            "cups-browsed, libcupsfilters, libppd, cups-filters\n",
+            "chrony / chronyc (UDP/323)\n",
+            "Invoice Ninja ≤v5 (CVE-2024-55555)\n",
+            "Microsoft Defender for Storage (`Unusual deletion in a storage account`)\n",
+            "JavaScript/TypeScript (npm, Yarn, pnpm)\n",
+            "AMF (Flex / BlazeDS / ColdFusion)\n",
+            "**Node.js (Express + Mongoose)**\n",
+            "- [17] [blog.arkark.dev - 18 - Seccon En: Web Piyosay](https://blog.arkark.dev/2022/11/18/seccon-en/)\n",
+        )
+        rejected = (
+            "Bettercap can spoof the local network\n",
+            "Use chrony to sync the clock\n",
+            "Microsoft Defender for Storage detects malicious uploads\n",
+            # The context words are missing, so these are English words.
+            "Yarn, Wool, Cotton, Silk, Linen\n",
+            "Express (Standard / Overnight delivery)\n",
+            "Flex / Bend / Stretch / Twist\n",
+            "pickle / jam / chutney / relish\n",
+            # Bettercap is a reviewed name, but it is not the context of the others.
+            "Yarn / Flex / Express / pickle / Bettercap\n",
+            "Vim is an editor\n",
+            "- [2] [Invoice Ninja exploitation guide](https://example.test/invoice-ninja)\n",
+        )
+        with patch.object(segment_translator, "_name_statistics", empty):
+            for source in accepted:
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""), source)
+            for source in rejected:
+                segment = plan_page(source).segments[0]
+                self.assertFalse(validate_segment(segment, segment.masked, "es")[0], source)
+
     def test_technical_english_words_in_chinese_are_allowed(self):
         source = "Read every secret stored in the vault."
         segment = plan_page(source).segments[0]

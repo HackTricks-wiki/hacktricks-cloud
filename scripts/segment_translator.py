@@ -828,6 +828,36 @@ def cited_url_title_copy(segment: Segment) -> bool:
     return cited > 0 and path_only <= 1
 
 
+# Names that the English book uses too rarely for book_name to prove them.
+# Each one was reviewed in the leaf where a translation kept it (Main run
+# 47201127921, Cloud run 47197637792). They are not English words, so they
+# stay unchanged in every language.
+REVIEWED_NAMES = frozenset({
+    "Merlin Transformers4Rec",        # NVIDIA Merlin Transformers4Rec (AI-Models-RCE.md)
+    "joblib",                         # Python package (AI-Models-RCE.md)
+    "Bettercap",                      # network tool (pentesting-network/README.md)
+    "Adafruit Feather nRF52840 Express",  # board name, cited from adafruit.com
+    "Vim",                            # editor, cited from vimhelp.org
+    "HackTheBox", "Multimaster", "IppSec",  # machine and author of a cited video
+    "rabbitmqadmin",                  # RabbitMQ CLI, cited from its GitHub repository
+    "cups-browsed", "libcupsfilters", "libppd", "cups-filters",  # CUPS packages
+    "chrony", "chronyc",              # NTP daemon and client
+    "Invoice Ninja",                  # web application (laravel.md)
+    "Microsoft Defender for Storage",  # Azure product
+    "pnpm", "BlazeDS", "ColdFusion", "Mongoose",
+    "Seccon En", "Web Piyosay",       # CTF and challenge name of a cited write-up
+})
+# English words that are also names. They count as names only next to the
+# names that show which product they mean: "npm, Yarn, pnpm" is a list of
+# package managers, but "Yarn" alone may be the English word.
+REVIEWED_NAMES_IN_CONTEXT = {
+    "Yarn": {"npm", "pnpm"},
+    "Flex": {"AMF", "BlazeDS", "ColdFusion"},
+    "Express": {"Node.js", "Mongoose"},
+    "pickle": {"joblib"},
+}
+
+
 def product_name_copy(segment: Segment) -> bool:
     """Accept an unchanged leaf made only of product names and identifiers.
 
@@ -841,6 +871,13 @@ def product_name_copy(segment: Segment) -> bool:
     """
     syntax = TAG_TOKEN if segment.tagged else MARKER
     visible = syntax.sub(" ", segment.masked)
+    leaf_words = {token.strip(NAME_TOKEN_EDGE) for token in re.split(r"[\s,/()+]+", visible)}
+
+    def name(phrase: str) -> bool:
+        context = REVIEWED_NAMES_IN_CONTEXT.get(phrase)
+        return (phrase in REVIEWED_NAMES or bool(context and context & leaf_words)
+                or book_name(phrase))
+
     names = 0
     for item in NAME_ITEM_SEPARATOR.split(visible):
         tokens = [token.strip(NAME_TOKEN_EDGE) for token in item.split()]
@@ -848,7 +885,7 @@ def product_name_copy(segment: Segment) -> bool:
         index = 0
         while index < len(tokens):
             for size in range(min(4, len(tokens) - index), 0, -1):
-                if book_name(" ".join(tokens[index:index + size])):
+                if name(" ".join(tokens[index:index + size])):
                     names += 1
                     index += size
                     break
