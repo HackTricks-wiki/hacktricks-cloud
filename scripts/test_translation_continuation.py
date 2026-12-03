@@ -79,8 +79,12 @@ class ContinuationTests(unittest.TestCase):
         self.backlog("tr", 7)
         output = self.root / "out"
         summary = self.root / "summary"
-        continuation.main(["--artifacts", str(self.root), "--languages", "tr", "--state", "0",
-                           "--output", str(output), "--summary", str(summary)])
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            continuation.main(["--artifacts", str(self.root), "--languages", "tr", "--state", "0",
+                               "--output", str(output), "--summary", str(summary)])
+        # Captured so the ::warning line does not become an annotation on the CI run.
+        self.assertIn("::warning title=Translation backlog continues::", printed.getvalue())
         self.assertEqual("action=continue\nnext_state=1:7\nlanguages=tr\n", output.read_text())
         self.assertIn("| tr | 7 |", summary.read_text())
 
