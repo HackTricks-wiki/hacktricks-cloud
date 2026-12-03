@@ -197,10 +197,20 @@ class SegmentTranslatorTests(unittest.TestCase):
         source = 'Use an **embed** **tag.**'
         segment = plan_page(source).segments[0]
         candidate = 'Використайте <b0>embed</b0> тег <b2>.</b2>'
+        self.assertEqual(validate_segment(segment, candidate, 'uk'),
+                         (False, 'bold phrase reduced to punctuation'))
         repaired = restore_tag_boundary_spaces(segment, candidate)
         self.assertIn('<b2>тег.</b2>', repaired)
         self.assertEqual(validate_segment(segment, repaired, 'uk'), (True, ''))
         self.assertEqual(markdown_problems(source, render_translated_segment(segment, repaired)), [])
+
+    def test_multiword_bold_phrase_is_not_repaired_as_one_word(self):
+        source = 'This is **remote code execution.** ok'
+        segment = plan_page(source).segments[0]
+        candidate = 'Esto es ejecución remota de código <b0>.</b0> ok'
+        self.assertEqual(restore_tag_boundary_spaces(segment, candidate), candidate)
+        self.assertEqual(validate_segment(segment, candidate, 'es'),
+                         (False, 'bold phrase reduced to punctuation'))
 
     def test_fragment_boundary_space_is_removed_only_for_ja_and_zh(self):
         source = "One. Two."

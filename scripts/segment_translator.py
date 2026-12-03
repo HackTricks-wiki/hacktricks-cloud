@@ -895,6 +895,18 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
+    if segment.tag_pairs:
+        original_mask, _ = mask_inline(segment.original)
+        for kind, opener, closer, _bang in segment.tag_pairs:
+            if kind != "b":
+                continue
+            opening = f"__HTC_SEG_P_{opener:04d}__"
+            closing = f"__HTC_SEG_P_{closer:04d}__"
+            left, right = original_mask.find(opening), original_mask.find(closing)
+            if (left >= 0 and right >= 0
+                    and any(char.isalpha() for char in original_mask[left + len(opening):right])
+                    and re.search(rf"<b{opener}>[.!?。！？]+</b{opener}>", masked)):
+                return False, "bold phrase reduced to punctuation"
     if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
     syntax = TAG_TOKEN if segment.tagged else MARKER
@@ -991,7 +1003,9 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if left < 0 or right < 0:
             continue
         source_inside = original_mask[left + len(open_marker):right].strip()
-        if source_inside and any(char.isalpha() for char in source_inside):
+        source_word_part = source_inside.rstrip(".!?。！？").strip()
+        if (source_word_part and len(source_word_part.split()) == 1
+                and any(char.isalpha() for char in source_word_part)):
             # A model can move a translated noun outside its source bold pair
             # and leave only its period inside, which CommonMark does not parse
             # as emphasis. Pull that adjacent noun into the original pair.

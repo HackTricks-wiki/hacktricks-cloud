@@ -2,7 +2,7 @@ import unittest
 
 from translator import (
     preserve_mdbook_directives, preserve_reference_markup,
-    protected_markup_is_intact, protected_markup_spans,
+    protected_markup_is_intact, protected_markup_spans, REFERENCE_LINE_RE,
 )
 from translation_quality import markdown_problems
 
@@ -82,6 +82,19 @@ class PreserveReferenceMarkupTests(unittest.TestCase):
         self.assertEqual(preserve_reference_markup(source, localized), localized)
         protected = ''.join(source[start:end] for start, end in protected_markup_spans(source))
         self.assertNotIn('directory search', protected)
+
+    def test_reference_url_parentheses_and_suffix_are_separate(self):
+        source = '- [3] [T](https://en.wikipedia.org/wiki/X_(y)) - explanatory note\n'
+        localized = '- [3] [Başlık](https://en.wikipedia.org/wiki/X_(y)) - açıklayıcı not\n'
+        match = REFERENCE_LINE_RE.search(source)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(3), 'https://en.wikipedia.org/wiki/X_(y)')
+        self.assertEqual(match.group(4), ' - explanatory note')
+        self.assertTrue(protected_markup_is_intact(source, localized))
+        self.assertEqual(preserve_reference_markup(source, localized), localized)
+        protected = ''.join(source[start:end] for start, end in protected_markup_spans(source))
+        self.assertNotIn('explanatory note', protected)
+        self.assertIsNone(REFERENCE_LINE_RE.search('- [3] ordinary prose after a number\n'))
 
     def test_restores_cross_chapter_citation_destination(self):
         citation = '<sup>[[8]](../../aws-privilege-escalation/aws-eks-privesc/README.md#references)</sup>'
