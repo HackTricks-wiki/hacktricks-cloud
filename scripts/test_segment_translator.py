@@ -311,6 +311,16 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(completions.requests[1]["reasoning_effort"], "low")
         self.assertIn("previous translation failed", completions.requests[1]["messages"][1]["content"])
 
+    def test_luna_exhausts_none_low_medium_without_plain_fallback(self):
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with self.assertRaisesRegex(RuntimeError, "failed after targeted retries"):
+            translate_page("# Hello wonderful world\n", "zh", "gpt-6-luna", client)
+        self.assertEqual(
+            [request["reasoning_effort"] for request in completions.requests],
+            ["none", "low", "medium"],
+        )
+
     def test_one_leaf_diagnostic_keeps_other_leaves_exact(self):
         source = "# Hello\n\nWorld is here.\n"
         completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"))
