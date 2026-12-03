@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace
 
 from segment_translator import (
-    TranslationMemory, mask_inline, plan_page, segment_cache_key, tag_inline, translate_page, unmask_inline,
+    TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
+    tag_inline, translate_page, unmask_inline,
 )
 from translation_quality import markdown_problems
 
@@ -214,6 +215,13 @@ class SegmentTranslatorTests(unittest.TestCase):
         _output, stats = translate_page("# Hello world\n", "de", "test-model", client, memory=memory)
         self.assertEqual(stats["cache_hits"], 0)
         self.assertEqual(len(completions.calls), 1)
+
+    def test_translated_step_label_cannot_turn_into_list(self):
+        segment = plan_page("### Step 1: Check Docker socket\n").segments[0]
+        candidate = escape_new_block_marker(segment, "1. Adım: Docker soketini kontrol edin")
+        self.assertEqual(candidate, "1\\. Adım: Docker soketini kontrol edin")
+        from segment_translator import validate_segment
+        self.assertTrue(validate_segment(segment, candidate, "tr")[0])
 
 
 if __name__ == "__main__":

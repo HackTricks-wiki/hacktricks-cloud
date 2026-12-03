@@ -420,8 +420,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
-    if markdown_problems(segment.original, candidate):
-        return False, "Markdown structure changed"
+    if problems := markdown_problems(segment.original, candidate):
+        return False, "; ".join(problems)
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
@@ -435,6 +435,16 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     if english_segments(original) and wrong_language(translated, language):
         return False, "wrong language"
     return True, ""
+
+
+def escape_new_block_marker(segment: Segment, masked: str) -> str:
+    """Keep a translated label from becoming a Markdown list or heading."""
+    marker = re.match(r"^([ \t]*)(?:([0-9]+)([.)])|([-+*>])|(#{1,6}))([ \t]+)", masked)
+    if not marker or re.match(r"^[ \t]*(?:[0-9]+[.)]|[-+*>]|#{1,6})[ \t]+", segment.masked):
+        return masked
+    punctuation = marker[3] or marker[4] or marker[5]
+    offset = marker.end() - len(marker[6]) - len(punctuation)
+    return masked[:offset] + "\\" + masked[offset:]
 
 
 def _schema():
@@ -532,12 +542,14 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
             valid = False
             reason = "missing segment"
             if candidate is not None:
+                candidate = escape_new_block_marker(segment, candidate)
                 valid, reason = validate_segment(segment, candidate, language)
             if not valid:
                 for _attempt in range(2):
                     retried += 1
                     try:
                         candidate = request_segments(client, model, language, [segment], usage=usage)[segment.ident]
+                        candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                     except (ValueError, KeyError):
                         valid = False
@@ -549,6 +561,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     retried += 1
                     try:
                         candidate = request_segments(client, alternate, language, [segment], usage=usage)[segment.ident]
+                        candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                     except (ValueError, KeyError):
                         valid = False
@@ -558,6 +571,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 retried += 1
                 try:
                     candidate = request_segments(client, model, language, [plain_segment], usage=usage)[segment.ident]
+                    candidate = escape_new_block_marker(plain_segment, candidate)
                     valid, reason = validate_segment(plain_segment, candidate, language)
                 except (ValueError, KeyError) as error:
                     valid, reason = False, str(error)
