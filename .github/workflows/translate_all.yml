@@ -21,6 +21,8 @@ on:
       - 'scripts/check_translation_source.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'scripts/translator.py'
+      - 'scripts/segment_translator.py'
+      - 'scripts/segment_canary.py'
       - 'scripts/seo_postprocess.py'
       - 'scripts/render_localized_error.py'
       - 'scripts/test_translat*.py'
@@ -42,6 +44,8 @@ on:
       - 'scripts/render_localized_error.py'
       - '.github/workflows/build_master.yml'
       - 'scripts/translator.py'
+      - 'scripts/segment_translator.py'
+      - 'scripts/segment_canary.py'
       - 'scripts/check_translation_source.py'
       - 'scripts/test_translat*.py'
       - 'scripts/push_branch_with_retry.sh'
@@ -56,6 +60,14 @@ on:
         description: "Run translator checks without publishing"
         type: boolean
         default: false
+      segment_canary:
+        description: "Read-only model test of up to five source pages; requires validate_only, files, and one language"
+        type: boolean
+        default: false
+      segment_id:
+        description: "Optional segment ID for a one-leaf diagnostic canary"
+        type: string
+        default: ''
       audit_only:
         description: "Audit the selected languages or all languages if no selection is provided"
         type: boolean
@@ -88,6 +100,15 @@ on:
         description: "Translate and publish only the requested chapter files"
         type: boolean
         default: false
+      retry_generation:
+        description: "Backlog attempt number: 0 first try, 1 single retry"
+        type: choice
+        options: ['0', '1']
+        default: '0'
+      prior_rejects:
+        description: "Comma-separated paths rejected on the first attempt"
+        type: string
+        default: ''
       repair_markup_only:
         description: "Repair the requested chapters locally without calling the translation model"
         type: boolean
@@ -129,6 +150,11 @@ jobs:
         run: |
           echo "Chapter-only retries require chapter paths and cannot be combined with other run modes." >&2
           exit 1
+      - name: Check segment canary selection
+        if: ${{ inputs.segment_canary && (!inputs.validate_only || inputs.files == '' || inputs.only_language == '') }}
+        run: |
+          echo "Segment canary requires validate_only, source files, and one language." >&2
+          exit 1
       - name: Check reviewed bookmark mode
         if: ${{ inputs.anchors_from_branch && (!inputs.retry_only || !inputs.publish_reviewed) }}
         run: |
@@ -164,10 +190,32 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
           python -m unittest discover -s scripts -p 'test_translat*.py'
+          PYTHONPATH=scripts python -m unittest scripts.test_segment_translator
           python scripts/check_translation_source.py
           python scripts/translation_matrix.py --check-menu theme/index.hbs
           node --test scripts/test_navigation_l10n.js scripts/test_search.js
           python scripts/check_summary.py
+      - name: Run read-only segment canary
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CANARY_FILES: ${{ inputs.files }}
+          CANARY_LANGUAGE: ${{ inputs.only_language }}
+          CANARY_SEGMENT: ${{ inputs.segment_id }}
+        run: |
+          set -euo pipefail
+          python scripts/segment_canary.py \
+            --language "$CANARY_LANGUAGE" --files "$CANARY_FILES" \
+            --model gpt-6-luna \
+            --segment-id "$CANARY_SEGMENT" \
+            --output "$GITHUB_WORKSPACE/segment-canary-output/segment-canary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
+        with:
+          name: segment-canary
+          path: segment-canary-output/
+          if-no-files-found: error
 
   review-language-editions:
     name: Audit published translation editions
@@ -360,6 +408,12 @@ jobs:
       SOURCE_REF: ${{ needs.select-languages.outputs.source_ref }}
       LANGUAGE: ${{ matrix.language }}
       BRANCH:   ${{ matrix.branch }}
+      TRANSLATOR_MODE: segment
+      TRANSLATION_MEMORY_FILE: /tmp/translation-memory.jsonl.gz
+      TRANSLATION_COST_LOG: /tmp/translation-costs.jsonl
+      TRANSLATION_REJECT_LOG: /tmp/translation-rejects.jsonl
+      TRANSLATION_RETRY_GENERATION: ${{ inputs.retry_generation || '0' }}
+      TRANSLATION_PRIOR_REJECTS: ${{ inputs.prior_rejects || '' }}
 
     steps:
       - name: Wait for build_master to start
@@ -394,7 +448,7 @@ jobs:
               "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
           fi
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
-          cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
+          cp scripts/translator.py scripts/segment_translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
           cp scripts/render_localized_error.py scripts/translation_matrix.py /tmp/
           cp scripts/seo_postprocess.py /tmp/seo_postprocess.py
@@ -468,6 +522,23 @@ jobs:
             exit 0
           fi
           python /tmp/compare_and_fix_refs.py --report-only --files-unmatched-paths /tmp/ref-mismatches.txt
+
+      - name: Configure AWS credentials for translation memory
+        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Restore per-language translation memory
+        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        shell: bash
+        run: |
+          if aws s3 cp "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" "$TRANSLATION_MEMORY_FILE" --only-show-errors; then
+            echo "Restored ${BRANCH} translation memory"
+          else
+            echo "Translation memory unavailable for ${BRANCH}; starting without cached leaves"
+          fi
 
       - name: Restore validated translation drafts
         id: translation-drafts
@@ -553,6 +624,10 @@ jobs:
           batches=(/tmp/translation-batch-*)
           last_batch="${batches[${#batches[@]}-1]}"
           for batch in "${batches[@]}"; do
+            prune_memory=0
+            if [[ "$RETRY_ONLY" != true && -z "$INPUT_FILES" && "$batch" == "${batches[0]}" ]]; then
+              prune_memory=1
+            fi
             options=()
             if [[ "$CACHE_TRANSLATION_DRAFTS" == true ]]; then
               options+=(--draft-dir "$RUNNER_TEMP/translation-drafts")
@@ -566,8 +641,8 @@ jobs:
               options+=(--keep-removed)
             fi
             git checkout --detach "$SOURCE_REF"
-            if python /tmp/translator.py \
-              --language "$LANGUAGE" --branch "$BRANCH" --api-key "$OPENAI_API_KEY" \
+            if TRANSLATION_MEMORY_PRUNE="$prune_memory" python /tmp/translator.py \
+              --language "$LANGUAGE" --branch "$BRANCH" --api-key "$OPENAI_API_KEY" --model gpt-6-luna \
               --source-ref "$SOURCE_REF" \
               --record-source --file-list "$batch" --threads 3 "${options[@]}"; then
               if [[ "$RETRY_ONLY" == true ]]; then
@@ -655,6 +730,56 @@ jobs:
           cp /tmp/discount.css ./book/discount.css
           cp /tmp/discount.css ./book/theme/discount.css
           cp /tmp/ht_searcher.js ./book/theme/ht_searcher.js
+
+      - name: Save per-language translation memory
+        if: ${{ always() && !cancelled() && !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -s "$TRANSLATION_MEMORY_FILE" ]]; then
+            aws s3 cp "$TRANSLATION_MEMORY_FILE" "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" --only-show-errors
+          fi
+
+      - name: Upload per-page translation costs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: translation-costs-${{ matrix.branch }}
+          path: /tmp/translation-costs.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload rejected translation pages
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: translation-rejects-${{ matrix.branch }}
+          path: /tmp/translation-rejects.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Summarize translation batch cost
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          path = Path(os.environ["TRANSLATION_COST_LOG"])
+          rows = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+          total = sum(row.get("estimated_usd", 0) for row in rows)
+          summary = f"{os.environ['BRANCH']}: {len(rows)} pages attempted, {sum(row['success'] for row in rows)} passed, estimated Luna cost ${total:.6f}"
+          print(summary)
+          rejects = Path(os.environ["TRANSLATION_REJECT_LOG"])
+          rejected = [json.loads(line) for line in rejects.read_text().splitlines()] if rejects.is_file() else []
+          repeated = [row for row in rejected if row["repeat"]]
+          summary += f"; {len(rejected)} rejected, {len(repeated)} repeated rejects"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+              report.write(summary + "\n")
+              for row in repeated:
+                  report.write(f"- {row['language']} {row['path']} leaf {row['leaf'] or '-'}: {row['reason']}\n")
+          PY
 
       - name: Push search index to hacktricks-searchindex repo
         if: ${{ !inputs.retry_only && !inputs.navigation_only && !inputs.landing_only }}

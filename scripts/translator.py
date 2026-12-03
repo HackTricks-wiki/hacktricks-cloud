@@ -14,6 +14,7 @@ import subprocess
 import tiktoken
 from requests.exceptions import RequestException
 import concurrent.futures
+import threading
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
@@ -38,6 +39,8 @@ from translation_quality import (
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
 )
+
+SEGMENT_COST_LOG_LOCK = threading.Lock()
 
 
 MASTER_BRANCH = "master"
@@ -448,7 +451,8 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
     if chapters_only:
         staged_files = {path.relative_to(temp_folder).as_posix() for path in Path(temp_folder).rglob("*")
                         if path.is_file()}
-        if staged_files != set(translate_files) | set(chapter_assets):
+        allowed_staged = set(translate_files) | set(chapter_assets)
+        if staged_files != allowed_staged:
             raise RuntimeError("Chapter-only translation staged a file outside the retry list")
 
     staged_summary = Path(temp_folder, SUMMARY_PATH)
@@ -1155,7 +1159,7 @@ def restore_image_filename_suffixes(source, localized, file_path, *, allow_sourc
     return candidate if not markdown_problems(source, candidate, allow_source_aliases=allow_source_aliases) else None
 
 
-def check_page_structure(content, translated_content, branch):
+def check_page_structure(content, translated_content, branch, *, allow_inline_reorder=False):
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
     translated_content = restore_collapsed_table_rows(content, translated_content)
@@ -1166,7 +1170,7 @@ def check_page_structure(content, translated_content, branch):
         return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
     if FORMAL_GRAMMAR_BLOCK.findall(content) != FORMAL_GRAMMAR_BLOCK.findall(translated_content):
         return translated_content, ["changed formal grammar notation"]
-    problems = markdown_problems(content, translated_content)
+    problems = markdown_problems(content, translated_content, allow_inline_reorder=allow_inline_reorder)
     if problems == [CHANGED_INLINE_CODE]:
         repaired = restore_inline_field_layout(content, translated_content)
         if repaired is None:
@@ -1314,9 +1318,66 @@ def retry_inline_blocks(language, file_path, source, localized, model, client, b
     return localized if remaining_problems else checked
 
 
-def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None):
+def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None, memory=None):
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
+
+    mode = os.environ.get("TRANSLATOR_MODE", "legacy")
+    if mode not in {"segment", "legacy"}:
+        raise ValueError(f"Unsupported TRANSLATOR_MODE: {mode}")
+    if mode == "segment":
+        from segment_translator import translate_page as translate_segment_page
+
+        started = time.time()
+        pending_updates = {}
+        token_usage = {"input": 0, "output": 0, "cached_input": 0, "requests": 0}
+
+        def capture_segment_usage(response):
+            log_translation_usage(response, language, file_path, model)
+            usage = response.usage
+            token_usage["input"] += usage.prompt_tokens
+            token_usage["output"] += usage.completion_tokens
+            token_usage["cached_input"] += getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
+            token_usage["requests"] += 1
+
+        succeeded = False
+        try:
+            translated_content, stats = translate_segment_page(
+                content, branch or language, model, client, fallback_model=fallback_model,
+                usage=capture_segment_usage,
+                memory=memory, pending_updates=pending_updates,
+            )
+            translated_content, problems = check_page_structure(
+                content, translated_content, branch, allow_inline_reorder=True)
+            if problems:
+                save_failed_translation_candidate(file_path, translated_content, branch or language)
+                raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
+            translated_content = preserve_source_heading_anchors(content, translated_content)
+            translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
+            os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
+            with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
+                output.write(translated_content)
+            if memory is not None:
+                memory.record_updates(pending_updates)
+            print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
+            print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
+            succeeded = True
+            return
+        finally:
+            if model == "gpt-6-luna":
+                uncached = token_usage["input"] - token_usage["cached_input"]
+                token_usage["estimated_usd"] = round(
+                    (uncached * 0.10 + token_usage["cached_input"] * 0.01 + token_usage["output"] * 0.50) / 1_000_000,
+                    6,
+                )
+            record = {"language": branch or language, "path": file_path, "model": model,
+                      "success": succeeded, **token_usage}
+            print(f"Segment translation cost {file_path}: {json.dumps(record)}", flush=True)
+            if cost_log := os.environ.get("TRANSLATION_COST_LOG"):
+                with SEGMENT_COST_LOG_LOCK:
+                    Path(cost_log).parent.mkdir(parents=True, exist_ok=True)
+                    with open(cost_log, "a", encoding="utf-8") as resource:
+                        resource.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     content_chunks = split_text(content, model)
     start_time = time.time()
@@ -1714,8 +1775,20 @@ def save_translation_draft(path, staged, draft, branch):
         print(f"Could not save the translation draft for {path}")
 
 
+def translation_reject_record(language, path, error, prior_rejects=()):
+    message = str(error)
+    leaf = re.search(r"Segment ([0-9]+) failed after targeted retries: ([^;]+)", message)
+    return {
+        "language": language,
+        "path": path,
+        "leaf": leaf[1] if leaf else None,
+        "reason": leaf[2] if leaf else message.split("; source=", 1)[0][:200],
+        "repeat": path in prior_rejects,
+    }
+
+
 def translate_selected_files(language, paths, dest_folder, model, client, num_threads, branch=None, *,
-                             fallback_model=None, drafts=None):
+                             fallback_model=None, drafts=None, memory=None):
     # Initialize once before worker threads race to download the same vocabulary.
     if paths:
         _get_encoding_for_model(model)
@@ -1723,6 +1796,8 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
     options = {"branch": branch} if branch else {}
     if fallback_model is not None:
         options["fallback_model"] = fallback_model
+    if memory is not None:
+        options["memory"] = memory
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_threads) as executor:
         futures = {
             executor.submit(translate_file, language, path, os.path.join(dest_folder, path), model, client,
@@ -1735,6 +1810,15 @@ def translate_selected_files(language, paths, dest_folder, model, client, num_th
             except Exception as exc:
                 failures.append((futures[future], exc))
                 print(f'Translation failed for {futures[future]}: {exc}')
+                if reject_log := os.environ.get("TRANSLATION_REJECT_LOG"):
+                    record = translation_reject_record(
+                        branch or language, futures[future], exc,
+                        set(os.environ.get("TRANSLATION_PRIOR_REJECTS", "").split(",")),
+                    )
+                    with SEGMENT_COST_LOG_LOCK:
+                        Path(reject_log).parent.mkdir(parents=True, exist_ok=True)
+                        with open(reject_log, "a", encoding="utf-8") as resource:
+                            resource.write(json.dumps(record, ensure_ascii=False) + "\n")
             else:
                 path = futures[future]
                 if drafts and path in drafts:
@@ -1848,6 +1932,20 @@ if __name__ == "__main__":
     if args.draft_dir and (not args.record_source or args.navigation_only):
         parser.error("--draft-dir requires --record-source and chapter translation")
 
+    memory = None
+    if os.environ.get("TRANSLATOR_MODE") == "segment":
+        from segment_translator import TranslationMemory, plan_page, segment_cache_key
+        memory_file = os.environ.get("TRANSLATION_MEMORY_FILE")
+        memory = TranslationMemory.from_gzip_file(memory_file) if memory_file else TranslationMemory()
+        if os.environ.get("TRANSLATION_MEMORY_PRUNE") == "1":
+            source_texts = read_blobs(source_files.values())
+            live_keys = {
+                segment_cache_key(segment)
+                for path, blob in source_files.items() if path != SUMMARY_PATH
+                for segment in plan_page(source_texts[blob]).segments
+            }
+            print(f"Pruned {memory.prune_to_keys(live_keys)} stale translation memory rows", flush=True)
+
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
         if args.chapters_only:
@@ -1870,10 +1968,14 @@ if __name__ == "__main__":
             fallback_model = None if args.model else lru_cache(maxsize=1)(
                 lambda: load_default_openai_model(alias="OPENAI_BEST_QUALITY")
             )
-            translate_selected_files(
-                args.language, pages, dest_folder, model, client, args.threads, args.branch,
-                fallback_model=fallback_model, drafts=drafts,
-            )
+            try:
+                translate_selected_files(
+                    args.language, pages, dest_folder, model, client, args.threads, args.branch,
+                    fallback_model=fallback_model, drafts=drafts, memory=memory,
+                )
+            finally:
+                if memory is not None and memory_file and (pages or os.environ.get("TRANSLATION_MEMORY_PRUNE") == "1"):
+                    memory.to_gzip_file(memory_file)
             if SUMMARY_PATH in translate_files:
                 previous = None
                 if state and SUMMARY_PATH in state:

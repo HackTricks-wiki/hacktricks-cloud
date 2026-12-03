@@ -250,6 +250,39 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn("src/new.md", output.read_text().splitlines())
         self.assertIn(backlog.SUMMARY_PATH, output.read_text().splitlines())
 
+    def test_renamed_chapter_schedules_changed_referring_page(self):
+        referring = Path("src/referring.md")
+        referring.write_text("Read [the old chapter](old.md) for details.\n")
+        self.git("add", "src/referring.md")
+        self.git("commit", "-m", "Add English referring page")
+        before = self.git("rev-parse", "HEAD")
+        source_blob = backlog.markdown_blobs(before)["src/referring.md"]
+        self.git("checkout", "af")
+        referring.write_text("Lees [die ou hoofstuk](old.md) vir besonderhede.\n")
+        backlog.STATE_PATH.write_text(json.dumps({
+            "schema": 1, "sources": {"src/referring.md": source_blob},
+        }))
+        self.git("add", "src/referring.md", str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record translated referring page")
+        self.git("checkout", "master")
+        self.git("mv", "src/old.md", "src/moved.md")
+        referring.write_text("Read [the old chapter](moved.md) for details.\n")
+        summary = Path(backlog.SUMMARY_PATH)
+        summary.write_text(summary.read_text().replace("old.md", "moved.md"))
+        self.git("add", "src")
+        self.git("commit", "-m", "Rename linked English chapter")
+        after = self.git("rev-parse", "HEAD")
+        output = self.root / "pending.txt"
+        with patch.object(sys, "argv", [
+            "backlog", "plan", "--language", "af", "--output", str(output),
+            "--push-range", before, after,
+        ]):
+            backlog.main()
+        planned = set(output.read_text().splitlines())
+        self.assertIn("src/referring.md", planned)
+        self.assertIn("src/moved.md", planned)
+        self.assertIn(backlog.SUMMARY_PATH, planned)
+
     def test_cyrillic_prose_locations_exclude_known_names_code_and_quotes(self):
         source = "The project is named библиотека. Read the library guide before starting.\n"
         chinese = (

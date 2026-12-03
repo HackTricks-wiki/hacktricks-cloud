@@ -29,6 +29,16 @@ class FailingClient:
 
 
 class TranslationBatchTests(unittest.TestCase):
+    def test_reject_summary_omits_source_prose_and_marks_second_attempt(self):
+        error = RuntimeError(
+            "Segment 0033 failed after targeted retries: changed inline or indented code; "
+            "source='private source text'; attempts=[('changed inline code', 'model output')]"
+        )
+        row = translator.translation_reject_record("ja", "src/chapter.md", error, {"src/chapter.md"})
+        self.assertEqual(row, {"language": "ja", "path": "src/chapter.md", "leaf": "0033",
+                               "reason": "changed inline or indented code", "repeat": True})
+        self.assertNotIn("private source text", json.dumps(row))
+
     def test_rejected_candidate_is_saved_for_ci_diagnosis(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
             os.environ, {"TRANSLATION_DIAGNOSTIC_DIR": directory}

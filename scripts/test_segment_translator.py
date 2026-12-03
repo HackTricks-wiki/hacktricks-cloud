@@ -1,0 +1,740 @@
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from segment_translator import (
+    PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
+    normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
+    restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
+    validate_segment, request_segments,
+)
+from translation_quality import copied_prose, markdown_problems, reader_text
+from translator import check_page_structure
+
+
+class FakeCompletions:
+    def __init__(self, transform, *, reject_schema=False, break_first_batch=False):
+        self.transform = transform
+        self.reject_schema = reject_schema
+        self.break_first_batch = break_first_batch
+        self.calls = []
+        self.requests = []
+
+    def create(self, **kwargs):
+        if self.reject_schema and "response_format" in kwargs:
+            self.reject_schema = False
+            raise ValueError("response_format json_schema unsupported")
+        rows = json.loads(kwargs["messages"][-1]["content"])["segments"]
+        self.calls.append([row["id"] for row in rows])
+        self.requests.append(kwargs)
+        if self.break_first_batch and len(self.calls) == 1:
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="not JSON"))])
+        output = {"segments": [{"id": row["id"], "text": self.transform(row["id"], row["text"], len(self.calls))}
+                               for row in rows]}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(output)))])
+
+
+class SegmentTranslatorTests(unittest.TestCase):
+    def test_plan_preserves_markdown_outside_inline_leaf_text(self):
+        source = (
+            "---\ntitle: English title\n---\n\n"
+            "# Guide\n\n"
+            "- [ ] Read **the guide** with `tool --flag` and [the link](https://example.test/a).\n"
+            "> [!NOTE]\n> Keep the warning.\n\n"
+            "| Name | Meaning |\n| --- | --- |\n| Key | The value |\n\n"
+            "```bash\necho 'Do not translate this code'\n```\n\n"
+            "<details>\n<summary>Show the explanation</summary>\n</details>\n\n"
+            "{{#include ./banners/training.md}}\n"
+        )
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 7)
+        self.assertFalse(any("echo 'Do not translate" in item.original for item in plan.segments))
+        self.assertFalse(any("title: English" in item.original for item in plan.segments))
+        self.assertFalse(any("| --- |" in item.original for item in plan.segments))
+        self.assertTrue(any("Show the explanation" in item.original for item in plan.segments))
+        output, replacements = plan.assemble({segment.ident: segment.original.replace("Guide", "Leitfaden")
+                                               for segment in plan.segments})
+        self.assertEqual(plan.strip_segment_text(output, replacements), plan.skeleton())
+        self.assertIn("echo 'Do not translate this code'", output)
+        self.assertIn("| --- | --- |", output)
+        self.assertEqual(markdown_problems(source, output), [])
+
+    def test_long_prose_splits_at_sentences_without_splitting_inline_markup(self):
+        source = (
+            "The **first important explanation** describes `long.code.name` and its effect on "
+            "a reader who follows the complete example across several lines of prose and many details. "
+            "The second explanation describes [the linked guide](docs/guide.md) and another "
+            "long sequence of useful instructions that should be translated as a separate unit. "
+            "The final explanation remains a third sentence with `another.code` and its own words.\n"
+        )
+        plan = plan_page(source)
+        self.assertEqual(len(plan.segments), 3)
+        self.assertEqual(plan.assemble({})[0], source)
+        self.assertTrue(all(unmask_inline(segment, segment.masked) == segment.original for segment in plan.segments))
+
+    def test_dense_protected_prose_splits_at_safe_clause_boundaries(self):
+        source = (
+            "**Basic `roles/editor` grants the complete toolkit.** "
+            "Despite the split above, `gcloud iam roles describe roles/editor` shows Editor includes "
+            "**all of** `compute.packetMirrorings.create/delete/get/list/update` **AND** "
+            "`compute.networks.mirror` **AND** `compute.subnetworks.mirror` — so an Editor "
+            "can create the policy *and* authorize the mirrored sources without a specialized "
+            "`packetMirroringUser` plus `packetMirroringAdmin` combination.\n"
+        )
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 2)
+        self.assertTrue(all(len(item.original) <= 300 for item in plan.segments))
+        self.assertEqual(plan.assemble({})[0], source)
+        self.assertTrue(all(unmask_inline(item, item.masked) == item.original for item in plan.segments))
+        split_groups = [item for item in plan.segments if item.context]
+        self.assertTrue(split_groups)
+        self.assertEqual(len({item.context_group for item in split_groups}), 1)
+        self.assertTrue(all(item.context == source.rstrip("\n") for item in split_groups))
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with patch("segment_translator.validate_segment", return_value=(True, "")):
+            _output, stats = translate_page(source, "ja", "test-model", client, chunk_size=1)
+        self.assertEqual(completions.calls[0], [item.ident for item in split_groups])
+        self.assertTrue(all("context" in row for row in json.loads(
+            completions.requests[0]["messages"][-1]["content"])["segments"]))
+        self.assertEqual(stats["bare_space_splits"], sum(item.bare_space_split for item in plan.segments))
+
+    def test_bare_space_fragments_carry_sentence_context_and_count(self):
+        source = ("The attacker can use access to read private records and pivot to another service " * 6).strip() + ".\n"
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 2)
+        self.assertGreaterEqual(sum(item.bare_space_split for item in plan.segments), 1)
+        self.assertTrue(all(item.context == source.rstrip("\n") for item in plan.segments))
+
+    def test_inline_protection_round_trips_code_links_html_and_citations(self):
+        source = ('Read `task_for_pid()` and [the guide](https://example.test/a) '
+                  '<span class="tag">carefully</span><sup>[[1]](#references)</sup>.')
+        masked, protected = mask_inline(source)
+        self.assertNotIn("task_for_pid()", masked)
+        self.assertNotIn("https://example.test/a", masked)
+        self.assertNotIn('<span class="tag">', masked)
+        self.assertNotIn('<sup>[[1]](#references)</sup>', masked)
+        segment = plan_page(source).segments[0]
+        self.assertEqual(segment.protected, protected)
+        self.assertEqual(unmask_inline(segment, segment.masked), source)
+
+    def test_url_label_link_keeps_one_paired_destination(self):
+        source = "Try payloads at [https://try.example.org](https://try.example.org) now.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<a0><x1/></a0>", segment.masked)
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+        candidate = segment.masked.replace("Try payloads at", "Probiere Nutzlasten unter").replace("now", "jetzt")
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, candidate)), [])
+
+    def test_escaped_pipe_and_parenthesis_inside_table_cell_are_segmented(self):
+        source = (
+            "| File | Meaning |\n| --- | --- |\n"
+            r"| symboliclogical.py | Replaces AND and OR logical operators with their symbolic counterparts \(&& and \|\|\) |" + "\n"
+        )
+        plan = plan_page(source)
+        cells = [segment for segment in plan.segments if "Replaces AND and OR" in segment.original]
+        self.assertEqual(len(cells), 1)
+        self.assertIn(r"\|\|", cells[0].original)
+        self.assertEqual(unmask_inline(cells[0], cells[0].masked), cells[0].original)
+        self.assertEqual(plan.assemble({})[0], source)
+
+    def test_short_code_is_visible_to_model_but_restored_by_id(self):
+        source = "Set `signInAudience = AzureADMyOrg` and `passwordCredentials` here.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<c0>signInAudience = AzureADMyOrg</c0>", segment.masked)
+        changed = segment.masked.replace("signInAudience = AzureADMyOrg", "modified by model")
+        self.assertEqual(unmask_inline(segment, changed), segment.original)
+        with self.assertRaisesRegex(ValueError, "changed protected Markdown placeholders"):
+            unmask_inline(segment, changed.replace("<c1>", "<c0>").replace("</c1>", "</c0>"))
+
+    def test_restores_commonmark_boundaries_after_translated_emphasis(self):
+        cases = [
+            ("**Minimum permissions:** Microsoft Graph app roles.\n",
+             "<b0>最低权限：</b0>Microsoft Graph 应用角色。"),
+            ("Thymeleaf supports _expression inlining_ in templates.\n",
+             "Thymeleaf は <i0>式のインライン化</i0>がテンプレートで使えます。"),
+            ("The **important:** permission is required.\n",
+             "<b0>重要：</b0>Microsoft 権限が必要です。"),
+        ]
+        for source, candidate in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source).segments[0]
+                repaired = restore_tag_boundary_spaces(segment, candidate)
+                translated = unmask_inline(segment, repaired)
+                self.assertEqual(markdown_problems(segment.original, translated), [])
+
+    def test_underscore_emphasis_after_japanese_letter_gets_word_boundary(self):
+        source = "Thymeleaf also offers _expression preprocessing_, using `__...__` in templates."
+        segment = plan_page(source).segments[0]
+        candidate = "Thymeleafは<i0>式の前処理</i0>を提供し、<c2>__...__</c2>を使います。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("は <i0>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
+    def test_punctuation_only_bold_does_not_expand_to_translated_phrase(self):
+        source = (
+            "Use **@import** with **blind page CSS** "
+            "[**blind-css-exfiltration**](https://example.test/tool)**.**"
+        )
+        segment = plan_page(source).segments[0]
+        candidate = (
+            "<b0>@import</b0> と <b2>ブラインドページの CSS</b2> に "
+            "<a4><b5>blind-css-exfiltration</b5></a4><b8>で送信できます。</b8>"
+        )
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("で送信できます <b8>。</b8>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+        rendered = render_translated_segment(segment, repaired)
+        self.assertIn("で送信できます。", rendered)
+        self.assertNotIn("**。**", rendered)
+        self.assertEqual(markdown_problems(segment.original, rendered), [])
+
+    def test_fragment_boundary_space_is_removed_only_for_ja_and_zh(self):
+        source = "One. Two."
+        plan = PagePlan(source, (Segment("0000", 0, 5, "One. ", "One. ", ()),
+                                 Segment("0001", 5, 9, "Two.", "Two.", ())))
+        for language in ("ja", "zh", "ko"):
+            with self.subTest(language=language):
+                translated = {"0000": "説明。 ", "0001": "永続化"}
+                normalize_fragment_boundaries(plan, translated, language)
+                self.assertEqual(plan.assemble(translated)[0],
+                                 "説明。永続化" if language in {"ja", "zh"} else "説明。 永続化")
+
+    def test_duplicate_callout_marker_from_context_is_removed(self):
+        source = "> [!CAUTION]\n> **Read the warning.**\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<x0/><x1/>", segment.masked)
+        candidate = "<x0/><x1/>[!CAUTION]\n> <b2>警告を読んでください。</b2>"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertNotIn("<x1/>[!CAUTION]", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
+    def test_adjacent_protected_code_keeps_separate_markdown_spans(self):
+        source = "Role includes `very.long.identifier.path.with.multiple.technical.component.names`, `other.code` in a list."
+        segment = plan_page(source).segments[0]
+        self.assertIn("<x0/>", segment.masked)
+        candidate = "ロールには <x0/><c1>other.code</c1> が含まれます。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("<x0/> <c1>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
+    def test_unexpected_code_tag_around_source_plain_word_is_removed(self):
+        source = ("> [!NOTE]\n> The `get` permissions `compute.projects.get`, "
+                  "`compute.instanceSettings.get`, `compute.instances.get`, "
+                  "`compute.instanceTemplates.get`, and `compute.machineImages.get` "
+                  "return metadata without any list permission.")
+        segment = plan_page(source).segments[0]
+        candidate = ("<x0/><x1/><c2>get</c2> 权限 <c3>compute.projects.get</c3>、"
+                     "<c4>compute.instanceSettings.get</c4>、<c5>compute.instances.get</c5>、"
+                     "<c6>compute.instanceTemplates.get</c6> 和 <c7>compute.machineImages.get</c7> "
+                     "无需任何 <c0>list</c0> 权限即可返回元数据。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("list 权限", repaired)
+        self.assertNotIn("<c0>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "zh"), (True, ""))
+        invalid = candidate.replace("<c0>list</c0>", "<c0>invented</c0>")
+        self.assertEqual(validate_segment(segment, restore_tag_boundary_spaces(segment, invalid), "zh")[0], False)
+
+    def test_repairs_code_closing_tag_fused_with_korean_particle(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-compute-post-exploitation.md")
+        segment = next(item for item in plan_page(source.read_text()).segments if item.ident == "0410")
+        candidate = ("<x0/><x1/><b2>기본 <c3>roles/editor</c3> 역할은 라우터/경로 변조 도구 전체를 사용할 수 있습니다.</b2> "
+                     "<c5>compute.routers.create/update/delete/use/updateRoutePolicy</c5>와 "
+                     "<c6>compute.routes.create/delete</c6>는 모두 <b7><c8>roles/editor</c8></b7> "
+                     "(및 <c10>roles/owner</c10)에 포함되어 있으며, ")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</c10>)", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ko"), (True, ""))
+
+    def test_bold_plus_keeps_source_spaces_next_to_chinese_prose(self):
+        source = ("So the offensive minimum is `packetMirroringUser` on the policy **+** "
+                  "`subnetworks.mirror`/`networks.mirror` (`packetMirroringAdmin`) on the "
+                  "mirrored target **+** LB perms for the collector ILB. ")
+        segment = plan_page(source).segments[0]
+        candidate = ("因此，攻击所需的最低权限是：对策略具有 <c0>packetMirroringUser</c0> 权限，"
+                     "<b1>+</b1>对被镜像目标具有 <c3>subnetworks.mirror</c3>/<c4>networks.mirror</c4>"
+                     "（<c5>packetMirroringAdmin</c5>）权限，<b6>+</b6>用于收集器 ILB 的负载均衡器权限。 ")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("， <b1>+</b1> 对", repaired)
+        self.assertIn("， <b6>+</b6> 用", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "zh"), (True, ""))
+
+    def test_link_prose_retry_explains_outside_label_requirement(self):
+        source = "You can check an [**exploit using this technique here**](https://example.test/ctf)."
+        segment = plan_page(source).segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "ja", [segment],
+                         feedback="emptied prose in Markdown paragraphs", previous="<a0>translated</a0>")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("Keep some translated prose outside", system)
+
+    def test_retry_names_missing_bold_and_punctuation_only_tags(self):
+        source = ("Use **@import** with **blind page CSS** "
+                  "[**blind-css-exfiltration**](https://example.test/tool)**.**")
+        segment = plan_page(source).segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "ja", [segment],
+                         feedback="protected Markdown changed",
+                         previous="<b0>@import</b0> <a4><b5>blind-css-exfiltration</b5></a4><b8>。</b8>")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("Missing source tags: <b2>, </b2>", system)
+        self.assertIn("<b2>blind page CSS</b2>", system)
+        self.assertIn("bold tags that wrap only punctuation", system)
+
+    def test_target_grammar_may_reorder_link_and_code_in_same_block(self):
+        source = ("Look for **`Update application – Certificates and secrets management`** in "
+                  "[Az - Entra ID Logs & Monitoring](../../az-services/az-entra-id-logs.md)."
+                  "<sup>[[1]](#references)</sup>")
+        segment = plan_page(source).segments[0]
+        candidate = ("<a3>Az - Entra ID Logs & Monitoring</a3>で "
+                     "<b0><c1>Update application – Certificates and secrets management</c1></b0> "
+                     "を探します。<x5/>")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (True, ""))
+        rendered = unmask_inline(segment, candidate)
+        self.assertEqual(check_page_structure(source, rendered, "ja", allow_inline_reorder=True)[1], [])
+        self.assertEqual(markdown_problems(source, rendered), ["moved Markdown links, images, or inline code"])
+        self.assertFalse(validate_segment(segment, candidate.replace("<a3>", ""), "ja")[0])
+        self.assertFalse(validate_segment(segment, candidate.replace("<a3>", "<a3><a3>"), "ja")[0])
+
+    def test_segment_reorder_still_rejects_moving_code_between_paragraphs(self):
+        source = "Use `fetch` to get the form.\n\nUse `send` to return the form.\n"
+        swapped = "Utilisez `send` pour obtenir le formulaire.\n\nUtilisez `fetch` pour le retourner.\n"
+        self.assertEqual(markdown_problems(source, swapped, allow_inline_reorder=True),
+                         ["moved Markdown links, images, or inline code"])
+
+    def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
+        source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "監査ログには<b0>データの持ち出しは記録されません</b0。そのため、<c2>storage.googleapis.com</c2>を確認してください。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0>。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_moves_whitespace_outside_nested_emphasis_tags(self):
+        source = "Setting **an extra check on *users* at launch** requires `actAs`.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "設定により追加される<b0> <i1>ユーザー</i1>への確認</b0>には<c4>actAs</c4>が必要です。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn(" <b0><i1>", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_code_and_runtime_class_identifier_are_not_prose(self):
+        source = "`{{ request }}` - com.hubspot.content.hubl.context.TemplateContextRequest@23548206\n"
+        self.assertEqual(plan_page(source).segments, ())
+
+    def test_bare_url_link_with_parenthesized_path_is_not_prose(self):
+        url = "https://example.test/Server-Side-Template-Injection-(SSTI)-in-ASP.NET-Razor/"
+        source = f"[{url}](<{url}>)\n"
+        self.assertEqual(plan_page(source).segments, ())
+        sentence = "Try " + source
+        segment = plan_page(sentence).segments[0]
+        self.assertIn("<a0><x1/></a0>", segment.masked)
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+        self.assertEqual(plan_page(sentence).assemble({})[0], sentence)
+
+    def test_file_attachment_name_is_excluded_from_reader_prose(self):
+        attachment = "{{#file}}\nEN-Server-Side-Template-Injection-RCE-For-The-Modern-Web-App-BlackHat-15 (1).pdf\n{{#endfile}}"
+        source = "## Related Help\n\n" + attachment
+        translated = "## 関連するヘルプ\n\n" + attachment
+        self.assertNotIn("Server-Side", reader_text(translated))
+        self.assertFalse(copied_prose(source, translated))
+
+    def test_chinese_clause_with_many_api_identifiers_is_accepted(self):
+        source = (
+            "Correlate AuditLogs, MicrosoftGraphActivityLogs (an `addPassword` request on the blueprint "
+            "application), and AADServicePrincipalSignInLogs (ServicePrincipalCredentialKeyId, "
+            "ClientCredentialType, Agent.agentType) via SignInActivityId / UniqueTokenIdentifier / IP / user-agent."
+        )
+        segment = plan_page(source).segments[0]
+        candidate = (
+            "通过 SignInActivityId / UniqueTokenIdentifier / IP / 用户代理，关联 AuditLogs、"
+            "MicrosoftGraphActivityLogs（针对蓝图应用的 <c0>addPassword</c0> 请求）和 "
+            "AADServicePrincipalSignInLogs（ServicePrincipalCredentialKeyId、ClientCredentialType、"
+            "Agent.agentType）。"
+        )
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (True, ""))
+
+    def test_chinese_fragment_with_english_prose_is_rejected(self):
+        source = "This permission allows the attacker to read every secret in the vault and pivot."
+        segment = plan_page(source).segments[0]
+        candidate = "此权限 allows the attacker to read every secret in the vault and pivot."
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
+
+    def test_polish_article_title_is_not_english_copy_in_japanese(self):
+        source = ("**Reference:** [Wykradanie danych w świetnym stylu – czyli jak wykorzystać "
+                  "CSS-y do ataków na webaplikację]"
+                  "(https://sekurak.pl/wykradanie-danych-w-swietnym-stylu-czyli-jak-wykorzystac-css-y-do-atakow-na-webaplikacje/)"
+                  "<sup>[[17]](#references)</sup>")
+        segment = plan_page(source).segments[0]
+        candidate = ("<b0>参考：</b0> <a2>Wykradanie danych w świetnym stylu – czyli jak wykorzystać "
+                     "CSS-y do ataków na webaplikację</a2><x4/>")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (True, ""))
+
+    def test_polish_title_does_not_hide_copied_english_beside_link(self):
+        title = "Wykradanie danych w świetnym stylu – czyli jak wykorzystać CSS-y do ataków na webaplikację"
+        source = (f"See [{title}](https://sekurak.pl/article) because the attacker can read "
+                  "every secret in the vault.")
+        segment = plan_page(source).segments[0]
+        candidate = (f"<a0>{title}</a0> を参照してください。"
+                     "because the attacker can read every secret in the vault。")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (False, "English phrase copied"))
+
+    def test_short_copied_english_clause_in_chinese_is_rejected(self):
+        source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
+        segment = plan_page(source).segments[0]
+        candidate = "此权限允许攻击者 read every secret stored in the vault，然后转向租户中的其他订阅。"
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
+
+    def test_technical_english_words_in_chinese_are_allowed(self):
+        source = "Read every secret stored in the vault."
+        segment = plan_page(source).segments[0]
+        self.assertEqual(validate_segment(segment, "存储在 vault 中的每个 secret 都可读取。", "zh"), (True, ""))
+
+    def test_short_shared_phrase_in_spanish_is_allowed(self):
+        source = "The attacker can use the vault to read every secret stored in the account."
+        segment = plan_page(source).segments[0]
+        candidate = "El atacante puede usar the vault para leer cada secret guardado en la cuenta."
+        self.assertEqual(validate_segment(segment, candidate, "es"), (True, ""))
+
+    def test_unformatted_cli_command_is_not_copied_prose(self):
+        source = (
+            "Recorded in the Entra ID audit logs as 'Update application - Certificates and secrets management' "
+            "on the target application, not the Azure Activity Log. "
+            "(az ad app credential reset --append avoids overwriting existing creds.)"
+        )
+        segment = plan_page(source).segments[0]
+        translated = (
+            "记录在目标应用的 Entra ID 审核日志中，事件为“更新应用程序 - 证书和机密管理”，而非 Azure 活动日志。"
+            "（az ad app credential reset --append 可避免覆盖现有凭据。）"
+        )
+        self.assertEqual(validate_segment(segment, translated, "zh"), (True, ""))
+
+    def test_cli_prefix_does_not_hide_english_prose(self):
+        source = "Use az to read every secret in the vault and pivot to other subscriptions."
+        segment = plan_page(source).segments[0]
+        candidate = "使用 az to read every secret in the vault 来访问其他订阅。"
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
+
+    def test_retry_targets_only_the_failed_segment(self):
+        source = "## First heading\n\nSecond paragraph with `protected` code.\n"
+        plan = plan_page(source)
+        target = next(item for item in plan.segments if "protected" in item.original)
+
+        def transform(ident, text, attempt):
+            if ident == target.ident and attempt == 1:
+                return text.replace("__HTC_SEG_P_0000__", "")
+            return text.replace("First", "Erste").replace("Second paragraph", "Zweiter Absatz")
+
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client)
+        self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
+        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0,
+                                 "cache_hits": 0, "bare_space_splits": 0})
+        self.assertIn("`protected`", output)
+        self.assertEqual(markdown_problems(source, output), [])
+
+    def test_failed_segment_never_returns_english_source(self):
+        source = "The **first** value and the `second` value.\n"
+        segment = plan_page(source).segments[0]
+        markers = segment.placeholders
+        self.assertGreaterEqual(len(markers), 3)
+        swapped = segment.masked.replace(markers[0], "TEMP", 1).replace(markers[1], markers[0], 1).replace("TEMP", markers[1], 1)
+        completions = FakeCompletions(lambda _ident, _text, _attempt: swapped)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with self.assertRaises(RuntimeError):
+            translate_page(source, "de", "test-model", client)
+
+    def test_plain_formatting_retry_recovers_a_leaf(self):
+        source = "The **first** value.\n"
+        def transform(_ident, text, attempt):
+            if attempt <= 3:
+                return text.replace("__HTC_SEG_P_0000__", "")
+            return text.replace("The", "Der").replace("first", "erste").replace("value", "Wert")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client)
+        self.assertIn("Der **erste** Wert", output)
+        self.assertEqual(stats["degraded_to_plain"], 1)
+
+    def test_json_schema_falls_back_when_unsupported(self):
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"), reject_schema=True)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello\n", "de", "old-model", client)
+        self.assertEqual(output, "# Hallo\n")
+        self.assertEqual(stats["degraded_to_plain"], 0)
+
+    def test_bad_batch_recovers_each_leaf(self):
+        completions = FakeCompletions(
+            lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("World", "Welt"),
+            break_first_batch=True,
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello\n\nWorld is here.\n", "de", "test-model", client)
+        self.assertIn("# Hallo", output)
+        self.assertIn("Welt is here", output)
+        self.assertEqual(stats["retried"], 2)
+        self.assertEqual(stats["degraded_to_plain"], 0)
+
+    def test_details_body_skips_code_fence(self):
+        source = "<details>\n<summary>Show explanation</summary>\n\nThis explains the example.\n\n```bash\necho hello\n```\n</details>\n"
+        plan = plan_page(source)
+        self.assertTrue(any("This explains" in item.original for item in plan.segments))
+        self.assertFalse(any("echo hello" in item.original for item in plan.segments))
+
+    def test_ref_block_is_byte_identical(self):
+        source = "# Guide\n\n{{#ref}}\n../english-target.md\n{{#endref}}\n\nAn explanation follows.\n"
+        plan = plan_page(source)
+        self.assertFalse(any("english-target" in item.original for item in plan.segments))
+        output, _ = plan.assemble({item.ident: item.original.replace("explanation", "Erklärung")
+                                   for item in plan.segments})
+        self.assertIn("{{#ref}}\n../english-target.md\n{{#endref}}", output)
+
+    def test_code_identifier_with_only_product_name_is_not_prose(self):
+        source = "`v1.compute.routers.insert` (Cloud Router / NAT)\n"
+        self.assertEqual(plan_page(source).segments, ())
+        self.assertEqual(len(plan_page("Read `v1.compute.routers.insert` before continuing.\n").segments), 1)
+
+    def test_directive_sharing_inline_block_does_not_hide_prose(self):
+        source = (
+            '{{#tab name="Record"}}\nRecord a short video and save it locally.\n\n'
+            'Note: {{#ref}}\n../guide.md\n{{#endref}} Read the next guide.\n'
+        )
+        plan = plan_page(source)
+        self.assertTrue(any("Record a short video" in item.original for item in plan.segments))
+        self.assertTrue(any("Read the next guide" in item.original for item in plan.segments))
+        self.assertTrue(all("../guide.md" not in item.masked for item in plan.segments))
+        output, _ = plan.assemble({item.ident: item.original for item in plan.segments})
+        self.assertEqual(output, source)
+
+    def test_references_heading_is_reserved_for_footer_localization(self):
+        source = "# Guide\n\n## References\n\n- [1] [A useful reference](https://example.test/a)\n"
+        plan = plan_page(source)
+        self.assertFalse(any(item.original == "References" for item in plan.segments))
+        self.assertTrue(any("A useful reference" in item.original for item in plan.segments))
+
+    def test_callout_kind_is_protected(self):
+        source = "> [!CAUTION]\n> Read the warning.\n"
+        plan = plan_page(source)
+        callout = next(item for item in plan.segments if "CAUTION" in item.original)
+        self.assertNotIn("CAUTION", callout.masked)
+        self.assertNotIn("<soft", callout.masked)
+        self.assertEqual(unmask_inline(callout, callout.masked), callout.original)
+
+    def test_paired_tags_cover_formatting_links_and_images(self):
+        source = "snake_case **bold** *italic* ~~strike~~ [the link](https://one.test) ![alt](img.png)"
+        tagged, _protected, _pairs, _soft = tag_inline(source)
+        self.assertIn("snake_case", tagged)
+        for kind in ("b", "i", "s", "a", "img"):
+            self.assertRegex(tagged, fr"<{kind}[0-9]+>.*?</{kind}[0-9]+>")
+        segment = plan_page(source).segments[0]
+        self.assertTrue(segment.tagged)
+        self.assertEqual(unmask_inline(segment, segment.masked), source)
+
+    def test_malformed_paired_tag_nesting_is_rejected(self):
+        segment = plan_page("**bold and *italic* text**").segments[0]
+        assert segment.tagged
+        malformed = segment.masked.replace("</i1>", "TEMP", 1).replace("</b0>", "</i1>", 1).replace("TEMP", "</b0>", 1)
+        with self.assertRaises(ValueError):
+            unmask_inline(segment, malformed)
+
+    def test_single_token_technical_reference_title_may_remain_exact(self):
+        source = "- [8] [gcp-workstations-containerEscapeScript](https://example.test/script)\n"
+        segment = plan_page(source).segments[0]
+        from segment_translator import validate_segment
+        self.assertTrue(validate_segment(segment, segment.masked, "tr")[0])
+
+    def test_command_reference_title_stays_exact(self):
+        source = "- [9] [gcloud workstations configs create](https://example.test/gcloud)\n"
+        self.assertEqual(plan_page(source).segments, ())
+
+    def test_bare_technical_identifier_is_not_sent_as_english_prose(self):
+        self.assertEqual(plan_page("roles/iam.serviceAccountTokenCreator\n").segments, ())
+        self.assertEqual(plan_page("compute.instances.get\n").segments, ())
+        self.assertTrue(plan_page("Metadata access\n").segments)
+
+    def test_soft_break_can_be_replaced_with_space(self):
+        source = "The first line\ncontinues on the second line.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<soft", segment.masked)
+        without_break = re.sub(r"<soft[0-9]+/>", " ", segment.masked)
+        self.assertNotIn("\n", unmask_inline(segment, without_break))
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+
+    def test_translation_memory_reuses_valid_segments_and_misses_after_edit(self):
+        memory = TranslationMemory()
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("World", "Welt").replace("is here", "ist hier"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        source = "# Hello\n\nWorld is here.\n"
+        updates = {}
+        _output, first = translate_page(source, "de", "test-model", client, memory=memory, pending_updates=updates)
+        self.assertEqual(first["cache_hits"], 0)
+        memory.record_updates(updates)
+        serialized = memory.to_jsonl()
+        restored = TranslationMemory.from_jsonl(serialized)
+        calls = len(completions.calls)
+        _output, second = translate_page(source, "de", "test-model", client, memory=restored)
+        self.assertEqual(second["cache_hits"], 2)
+        self.assertEqual(len(completions.calls), calls)
+        _output, edited = translate_page(source.replace("World", "Planet"), "de", "test-model", client, memory=restored)
+        self.assertEqual(edited["cache_hits"], 1)
+
+    def test_link_and_image_destination_edits_reuse_translated_prose(self):
+        source = "Read [the guide](docs/old.md) and ![the diagram](img/old.png) before starting.\n"
+        changed = source.replace("docs/old.md", "docs/new.md").replace("img/old.png", "img/new.png")
+        first_segment = plan_page(source).segments[0]
+        second_segment = plan_page(changed).segments[0]
+        self.assertEqual(segment_cache_key(first_segment), segment_cache_key(second_segment))
+        completions = FakeCompletions(
+            lambda _ident, text, _attempt: text.replace("Read", "Lies")
+            .replace("the guide", "die Anleitung").replace("the diagram", "das Diagramm")
+            .replace("and", "und").replace("before starting", "vor dem Start")
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        memory = TranslationMemory()
+        updates = {}
+        translate_page(source, "de", "test-model", client, memory=memory, pending_updates=updates)
+        memory.record_updates(updates)
+        calls = len(completions.calls)
+        output, stats = translate_page(changed, "de", "test-model", client, memory=memory)
+        self.assertEqual(stats["cache_hits"], 1)
+        self.assertEqual(len(completions.calls), calls)
+        self.assertIn("[die Anleitung](docs/new.md)", output)
+        self.assertIn("![das Diagramm](img/new.png)", output)
+
+    def test_invalid_cached_entry_is_retranslated(self):
+        segment = plan_page("# Hello world\n").segments[0]
+        memory = TranslationMemory({segment_cache_key(segment): "broken <x999/>"})
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("world", "Welt"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        _output, stats = translate_page("# Hello world\n", "de", "test-model", client, memory=memory)
+        self.assertEqual(stats["cache_hits"], 0)
+        self.assertEqual(len(completions.calls), 1)
+
+    def test_translation_memory_gzip_skips_corrupt_rows_and_prunes_stale_keys(self):
+        first = plan_page("# Hello world\n").segments[0]
+        second = plan_page("# Another heading\n").segments[0]
+        first_key, second_key = segment_cache_key(first), segment_cache_key(second)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "memory.jsonl.gz")
+            memory = TranslationMemory.from_jsonl(
+                '{"key":"' + first_key + '","text":"Hallo Welt"}\n'
+                '{bad json}\n'
+                '{"key":"' + second_key + '","text":"Andere Überschrift"}\n'
+            )
+            self.assertEqual(len(memory.rows), 2)
+            self.assertEqual(memory.prune_to_keys({first_key}), 1)
+            memory.to_gzip_file(path)
+            self.assertEqual(TranslationMemory.from_gzip_file(path).rows, {first_key: "Hallo Welt"})
+            self.assertEqual(TranslationMemory.from_gzip_file(Path(directory, "absent.gz")).rows, {})
+
+    def test_translated_step_label_cannot_turn_into_list(self):
+        segment = plan_page("### Step 1: Check Docker socket\n").segments[0]
+        candidate = escape_new_block_marker(segment, "1. Adım: Docker soketini kontrol edin")
+        self.assertEqual(candidate, "1\\. Adım: Docker soketini kontrol edin")
+        from segment_translator import validate_segment
+        self.assertTrue(validate_segment(segment, candidate, "tr")[0])
+
+    def test_cjk_retry_receives_validation_feedback(self):
+        completions = FakeCompletions(
+            lambda _ident, text, attempt: text if attempt == 1 else text.replace("Hello wonderful world", "你好，精彩世界")
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello wonderful world\n", "zh", "gpt-6-luna", client)
+        self.assertIn("你好", output)
+        self.assertEqual(stats["retried"], 1)
+        self.assertEqual(completions.requests[0]["reasoning_effort"], "none")
+        self.assertEqual(completions.requests[1]["reasoning_effort"], "low")
+        self.assertIn("previous translation failed", completions.requests[1]["messages"][1]["content"])
+
+    def test_luna_exhausts_none_low_medium_without_plain_fallback(self):
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        with self.assertRaisesRegex(RuntimeError, "failed after targeted retries"):
+            translate_page("# Hello wonderful world\n", "zh", "gpt-6-luna", client)
+        self.assertEqual(
+            [request["reasoning_effort"] for request in completions.requests],
+            ["none", "low", "medium"],
+        )
+
+    def test_high_effort_recovers_missing_bold_pair(self):
+        source = "The **other** detection catches missing telemetry."
+        def transform(_ident, _text, attempt):
+            return ("La <b0>otra</b0> detección detecta la falta de telemetría."
+                    if attempt == 4 else "La otra detección detecta la falta de telemetría.")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "es", "gpt-6-luna", client)
+        self.assertIn("**otra**", output)
+        self.assertEqual(stats["retried"], 3)
+        self.assertEqual([request["reasoning_effort"] for request in completions.requests],
+                         ["none", "low", "medium", "high"])
+
+    def test_one_leaf_diagnostic_keeps_other_leaves_exact(self):
+        source = "# Hello\n\nWorld is here.\n"
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client, only_segment="0000")
+        self.assertEqual(output, "# Hallo\n\nWorld is here.\n")
+        self.assertEqual(stats["segments"], 1)
+        self.assertEqual(completions.calls, [["0000"]])
+
+    def test_model_edge_whitespace_is_replaced_with_source_spacing(self):
+        segment = plan_page("> Read the `tool` output.\n").segments[0]
+        candidate = "  Lies die <c0>tool</c0> Ausgabe.  "
+        normalized = normalize_edge_whitespace(segment, candidate)
+        self.assertEqual(normalized, "Lies die <c0>tool</c0> Ausgabe.")
+        self.assertEqual(unmask_inline(segment, normalized), "Lies die `tool` Ausgabe.")
+
+    def test_source_space_after_bold_is_kept_for_cjk_text(self):
+        segment = plan_page("**Scope caveat:** the default applies.\n").segments[0]
+        candidate = segment.masked.replace("Scope caveat:", "范围说明：").replace("the default applies.", "默认生效。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0> 默认生效。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_source_spaces_between_formatting_tags_are_kept(self):
+        segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
+        candidate = segment.masked.replace("Potential impact:", "想定される影響：")
+        candidate = candidate.replace(" discloses ", "").replace("private data", "非公開データ")
+        candidate = candidate.replace(" to users.", "が漏えいします。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0> <b2>", repaired)
+        self.assertIn("</b2>が", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_cjk_after_bold_code_or_parenthesis_keeps_emphasis_rendered(self):
+        cases = (
+            ("**`Application`** type", "<b0><c1>Application</c1></b0>型"),
+            ("**Template (MIG)** works", "<b0>模板（MIG）</b0>实现"),
+            ("**Scope:** default", "<b0>范围：</b0>默认"),
+        )
+        for source, candidate in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source).segments[0]
+                repaired = restore_tag_boundary_spaces(segment, candidate)
+                localized = unmask_inline(segment, repaired)
+                self.assertEqual(markdown_problems(segment.original, localized), [])
+
+    def test_cjk_letter_boundaries_and_punctuation_keep_native_spacing(self):
+        source = "**Important** text and **[guide](docs/a.md)**.\n"
+        segment = plan_page(source).segments[0]
+        candidate = segment.masked.replace("Important", "重要").replace(" text and ", "的说明；阅读")
+        candidate = candidate.replace("guide", "文档").replace(".", "。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0>的说明", repaired)
+        self.assertIn("</b2>。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,7 +7,7 @@ const workflow = fs.readFileSync(path.join(__dirname, '../workflows/book_agent_d
 const script = workflow.split('          script: |\n')[1].split('\n').map(line => line.slice(12)).join('\n');
 const run = new AsyncFunction('github', 'context', 'core', script);
 
-async function dispatch({ author = 'sarrus1811', mergeable = false, event = 'pull_request_target', probe = false } = {}) {
+async function dispatch({ author = 'sarrus1811', mergeable = false, event = 'pull_request_target', probe = false, files = ['src/page.md'] } = {}) {
   const calls = [];
   const pr = { number: 3300, state: 'open', user: { login: author }, mergeable, draft: false, body: '', head: { ref: 'proposal' }, created_at: new Date().toISOString() };
   const github = {
@@ -19,7 +19,7 @@ async function dispatch({ author = 'sarrus1811', mergeable = false, event = 'pul
     },
     paginate: async endpoint => {
       if (endpoint === 'pulls') return [pr];
-      if (endpoint === 'files') { calls.push('inspect-files'); return [{ filename: 'src/page.md' }]; }
+      if (endpoint === 'files') { calls.push('inspect-files'); return files.map(filename => ({ filename })); }
       return [];
     },
   };
@@ -45,7 +45,11 @@ test('owner conflicts still dispatch the fixer', async () => {
   assert.equal(calls[0].workflow_id, 'book-conflict-fix.yml');
 });
 test('clean owner PRs still dispatch review', async () => {
-  const calls = await dispatch({ author: 'carlospolop', mergeable: true });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].workflow_id, 'book-pr-review.yml');
+  const calls = await dispatch({ author: 'carlospolop', mergeable: true, event: 'workflow_dispatch' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].workflow_id, 'book-pr-review.yml');
+});
+test('tooling-only owner PRs bypass the content reviewer', async () => {
+  const calls = await dispatch({ author: 'carlospolop', mergeable: true, event: 'workflow_dispatch', files: ['scripts/translator.py', '.github/workflows/translate_all.yml'] });
+  assert.deepEqual(calls, ['inspect-files']);
 });

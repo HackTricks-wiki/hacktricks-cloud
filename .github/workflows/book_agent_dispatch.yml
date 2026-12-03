@@ -59,6 +59,13 @@ jobs:
               return comments.some(comment => comment.body === 'merge' &&
                 comment.user?.login?.toLowerCase() === 'carlospolop');
             }
+            async function isToolingOnly(number) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...source, pull_number: number, per_page: 100
+              });
+              return files.length > 0 && files.every(file =>
+                file.filename.startsWith('scripts/') || file.filename.startsWith('.github/'));
+            }
             async function route(number, reviewNew) {
               const pr = await inspect(number, reviewNew);
               if (pr.state !== 'open' || pr.user?.login?.toLowerCase() !== 'carlospolop') return;
@@ -70,7 +77,7 @@ jobs:
               if (!reviewNew || pr.draft || pr.user.login.toLowerCase() !== 'carlospolop') return;
               const research = pr.body?.includes('<!-- daily-stats-kind: research -->') ||
                 pr.head.ref.startsWith('research_update_');
-              if (!research && !await hasOwnerMerge(number)) {
+              if (!research && !await hasOwnerMerge(number) && !await isToolingOnly(number)) {
                 await dispatch('book-pr-review.yml', number);
               }
             }
