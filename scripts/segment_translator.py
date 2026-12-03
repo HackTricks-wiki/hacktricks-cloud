@@ -20,8 +20,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from translation_quality import (
-    copied_prose, copied_sentence, english_segments, language_identifier, markdown_line_offsets,
-    markdown_problems, parsed_markdown, wrong_language,
+    ENGLISH_FUNCTION_WORDS, copied_prose, copied_sentence, english_segments, language_identifier,
+    markdown_line_offsets, markdown_problems, parsed_markdown, wrong_language,
 )
 
 
@@ -298,8 +298,16 @@ COMMON_ENGLISH_WORDS = frozenset(
 CLI_LITERAL_NAMES = frozenset("ls cd pwd cat echo grep find curl git kubectl aws az gcloud docker npm pip".split())
 
 
+# An HTTP method followed directly by a request path, such as "POST /api/v0/search".
+HTTP_REQUEST_LINE = re.compile(
+    r"(?<![A-Za-z])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+/[A-Za-z0-9_.~%{}:/?=&-]*"
+)
+
+
 def technical_literal_remainder(visible: str) -> str:
     """Leave ordinary reader words visible after removing technical atoms."""
+    visible = HTTP_REQUEST_LINE.sub(" ", visible)
+
     def strip_atom(match):
         atom = match[0]
         if "/" in atom:
@@ -316,6 +324,32 @@ def technical_literal_remainder(visible: str) -> str:
         return " "
 
     return TECHNICAL_LITERAL_ATOM.sub(strip_atom, visible)
+
+
+REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
+FILE_NAME = re.compile(r"(?<![\w.])[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w.])")
+
+
+def source_file_reference(segment: Segment) -> bool:
+    """Accept a reference that names a source file and the project it comes from.
+
+    Example: "[2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/...)".
+    The label must contain the file name that ends the link URL. At most two
+    other words may remain, and each must be a capitalized project name: a part of the
+    host or of the first two path parts (the owner and repository), such as
+    "jenkins". Article slugs later in the URL do not count, because they
+    repeat the words of English titles that need translation.
+    """
+    match = REFERENCE_LEAF.fullmatch(segment.original.strip())
+    if not match:
+        return False
+    host, _, path = match["url"].split("://", 1)[1].partition("/")
+    parts = path.split("#", 1)[0].split("?", 1)[0].split("/")
+    if not parts[-1] or not any(name == parts[-1] for name in FILE_NAME.findall(match["label"])):
+        return False
+    project = {piece.casefold() for text in (host, *parts[:2]) for piece in re.split(r"[.:_-]+", text) if piece}
+    words = re.findall(r"[A-Za-z]+", technical_literal_remainder(match["label"]))
+    return len(words) <= 2 and all(word[0].isupper() and word.casefold() in project for word in words)
 
 
 def technical_literal_copy(segment: Segment) -> bool:
@@ -882,9 +916,46 @@ def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
     return runs
 
 
+# Typographic quotes around plain words only. ASCII quotes usually hold code or values.
+QUOTED_NAME = re.compile(r"[“«„]([^\W\d_]+(?:[ '’-][^\W\d_]+)+)[”»“]")
+
+
+def foreign_quoted_names(text: str) -> list[str]:
+    """Find quoted names in the English source that are clearly in another language.
+
+    Sources quote the original title of a talk, film, or challenge, such as
+    “La casa de papel”. Translators keep that title, so its words are not
+    copied English. A quoted span counts only when it has no English function
+    words and language identification puts it far from English.
+    """
+    names = []
+    for match in QUOTED_NAME.finditer(text):
+        name = match[1]
+        words = re.findall(r"[^\W\d_]+", name.casefold())
+        # Shorter names cannot form a copied run alone, and are too short to identify.
+        if (len(words) < 3 or not ENGLISH_FUNCTION_WORDS.isdisjoint(words)
+                or COMMON_ENGLISH_WORDS.issuperset(words)):
+            continue
+        ranks = dict(language_identifier().rank(" ".join(words)))
+        english = ranks.pop("en", 0.0)
+        other = max(ranks.values(), default=0.0)
+        if other > 0 and other >= 0.99 * (other + english):
+            names.append(name)
+    return names
+
+
 def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bool:
     minimum = 3 if language in NON_LATIN_TARGETS else 5
     source_masked, candidate_masked = segment.masked, masked
+    labels = [match[1] for kind, opener, _closer, _bang in segment.tag_pairs if kind == "a"
+              for match in re.finditer(rf"<a{opener}>(.*?)</a{opener}>", segment.masked, re.S)
+              ] if segment.tagged else []
+    for name in {name for label in labels for name in foreign_quoted_names(label)}:
+        # A quoted foreign title inside a link label, such as a cited challenge
+        # name, is kept by translators. Remove it only as whole words, in both texts.
+        kept = re.compile(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])")
+        source_masked = kept.sub(" § ", source_masked)
+        candidate_masked = kept.sub(" § ", candidate_masked)
     if segment.tagged:
         for kind, opener, _closer, _bang in segment.tag_pairs:
             if kind != "a":
@@ -930,6 +1001,47 @@ def normalize_fragment_boundaries(plan: PagePlan, translated: dict[str, str], la
                 translated[right.ident] = beginning
 
 
+# A leaf that is only a cited link, such as
+# "[**La casa de papel. HackOn CTF 2024**](url)<sup>[[3]](#references)</sup>".
+# The label is the title of the cited work, so it is kept exactly when it is
+# already written in the target language.
+CITED_TITLE_LEAF = re.compile(
+    r"\[(?P<emphasis>\*\*|\*|__|_|)(?P<title>[^\[\]*_\r\n]+)(?P=emphasis)\]\(https?://[^\s()]+\)"
+    r"<sup>\[\[[0-9]+\]\]\(#references\)</sup>"
+)
+
+
+def localized_cited_title(segment: Segment, language: str) -> bool:
+    """Accept an unchanged cited title only when it is already in the target language."""
+    match = CITED_TITLE_LEAF.fullmatch(segment.original.strip())
+    if not match or language == "en":
+        return False
+    words = re.findall(r"[^\W\d_]+", match["title"].casefold())
+    # English function words mean the label explains something and needs translation.
+    # Without them, english_segments() cannot match the leaf, so the later
+    # copied_prose()/copied_sentence() check also leaves the accepted title alone.
+    if len(words) < 2 or not ENGLISH_FUNCTION_WORDS.isdisjoint(words):
+        return False
+    # Short titles give low absolute confidence, so compare only the target
+    # language against English and require a clear target-language result.
+    ranks = dict(language_identifier().rank(" ".join(words)))
+    target, english = ranks.get(language, 0.0), ranks.get("en", 0.0)
+    return target > 0 and target >= 0.99 * (target + english)
+
+
+# A "- [N] [title](URL)" references entry. The page check requires the whole
+# title to stay inside the link, so word order changes that move text before
+# or between the brackets ("[2] Documentación de [GNU ld](...)") must be fixed
+# by a targeted segment retry instead of failing the finished page.
+REFERENCE_SEGMENT = re.compile(
+    r"\[(\d+)\] \[([^\]\r\n]+)\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)([^\r\n]*)"
+)
+REFERENCE_SHAPE_CHANGED = (
+    "reference entry changed: keep it as [N] [translated title](URL) with the whole title "
+    "inside the link brackets and nothing before the link"
+)
+
+
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -949,15 +1061,21 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                 return False, "bold phrase reduced to punctuation"
     if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
+    if source_reference := REFERENCE_SEGMENT.fullmatch(segment.original.strip()):
+        translated_reference = REFERENCE_SEGMENT.fullmatch(candidate.strip())
+        if (not translated_reference
+                or translated_reference.group(1, 3) != source_reference.group(1, 3)):
+            return False, REFERENCE_SHAPE_CHANGED
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
-    if original.strip() == translated.strip() and technical_literal_copy(segment):
+    if original.strip() == translated.strip() and (technical_literal_copy(segment)
+                                                   or source_file_reference(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
     technical_reference_title = bool(reference and len(reference[1].split()) == 1)
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
-            and not technical_reference_title):
+            and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"

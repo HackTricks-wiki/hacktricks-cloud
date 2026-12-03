@@ -10,7 +10,7 @@ from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment, request_segments, technical_literal_copy,
+    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 from translator import check_page_structure
@@ -449,6 +449,121 @@ class SegmentTranslatorTests(unittest.TestCase):
                      "because the attacker can read every secret in the vault。")
         self.assertEqual(validate_segment(segment, candidate, "ja"), (False, "English phrase copied"))
 
+    SPANISH_CITED_TITLE = ("[**La casa de papel. HackOn CTF 2024**]"
+                           "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
+                           "<sup>[[3]](#references)</sup>")
+
+    def test_cited_spanish_title_stays_exact_in_spanish(self):
+        source = f"- {self.SPANISH_CITED_TITLE}\n"
+        segment = plan_page(source).segments[0]
+        self.assertEqual(segment.original, self.SPANISH_CITED_TITLE)
+        self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "es", "test-model", client)
+        self.assertEqual(output, source)
+        self.assertEqual(stats["retried"], 0)
+
+    def test_copied_english_sentence_is_still_rejected_in_spanish(self):
+        sentence = ("The attacker can overwrite the bk_nextsize pointer of a chunk that is "
+                    "already in the large bin.")
+        url = "https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/"
+        for source in (
+            sentence,
+            f"{self.SPANISH_CITED_TITLE} {sentence}",
+            f"{sentence} {self.SPANISH_CITED_TITLE}",
+            f"[**La casa de papel. {sentence}**]({url})<sup>[[3]](#references)</sup>",
+        ):
+            with self.subTest(source=source[:40]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+
+    def test_untranslated_english_cited_link_label_is_rejected(self):
+        url = "https://example.test/write-up"
+        for label in ("**How the attacker abuses the large bin to overwrite memory**",
+                      "**Exploiting large bin attack in glibc**",
+                      "Large bin attack explained"):
+            with self.subTest(label=label):
+                segment = plan_page(f"- [{label}]({url})<sup>[[3]](#references)</sup>\n").segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+        # The exemption needs the citation and an already-localized target title.
+        uncited = plan_page("- [**La casa de papel. HackOn CTF 2024**](https://example.test/a)\n").segments[0]
+        self.assertEqual(validate_segment(uncited, uncited.masked, "es"), (False, "English prose copied"))
+        cited = plan_page(f"- {self.SPANISH_CITED_TITLE}\n").segments[0]
+        self.assertEqual(validate_segment(cited, cited.masked, "en"), (False, "English prose copied"))
+
+    # Exact leaves rejected in Cloud Spanish run 47093269414 (segments 0014, 0041, 0088).
+    TECHNICAL_LITERAL_LEAVES = (
+        "  - POST /api/v0/compliance/profiles/search<sup>[[1]](#references)[[7]](#references)</sup>\n",
+        "- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/blob/"
+        "jenkins-2.470/core/src/main/java/hudson/security/TokenBasedRememberMeServices2.java)\n",
+        "- [5] [Chromium password_recovery_manager.cc (21ab65a)](https://github.com/chromium/chromium/blob/"
+        "21ab65accce03fd01050a096f536ca14c6040454/chrome/credential_provider/gaiacp/password_recovery_manager.cc)\n",
+    )
+
+    def test_unchanged_endpoint_and_cited_source_file_are_accepted(self):
+        for source in self.TECHNICAL_LITERAL_LEAVES:
+            with self.subTest(source=source[:50]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+
+    def test_prose_around_endpoints_and_source_files_is_still_rejected(self):
+        jenkins = "https://github.com/jenkinsci/jenkins/blob/jenkins-2.470/core/src/main/java/hudson/security/"
+        for source in (
+            "- Affected endpoint: POST /api/v0/compliance/profiles/search<sup>[[1]](#references)</sup>\n",
+            "- POST /api/v0/compliance/profiles/search to list every profile\n",
+            "- Send a POST request to /api/v0/compliance/profiles/search\n",
+            # The file name must be the file that the URL opens.
+            f"- [2] [How TokenBasedRememberMeServices2.java works]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            f"- [2] [TokenBasedRememberMeServices2.java (Jenkins security fix)]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            f"- [2] [Jenkins Security Advisory]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            "- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://www.jenkins.io/security/advisory/)\n",
+            # Domain names are not file names, and article slugs are not project names.
+            "- [3] [medium.com - Introduction To Frida](https://medium.com/infosec-adventures/introduction-to-frida-5a3f51595ca1)\n",
+            "- [22] [Horizon3.ai - Unsafe at Any Speed](https://horizon3.ai/attack-research/disclosures/unsafe-at-any-speed/)\n",
+        ):
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+
+    QUOTED_SPANISH_TITLE = ("- [**HackOn CTF 2024 “La casa de papel” challenge**]"
+                            "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
+                            "<sup>[[3]](#references)</sup>\n")
+
+    def test_quoted_spanish_title_stays_unchanged_in_greek(self):
+        segment = plan_page(self.QUOTED_SPANISH_TITLE).segments[0]
+        for title in ("“La casa de papel”", "«La casa de papel»"):
+            candidate = f"<a0><b1>Πρόκληση {title} του HackOn CTF 2024</b1></a0><x4/>"
+            self.assertEqual(validate_segment(segment, candidate, "el"), (True, ""))
+
+    def test_quoted_foreign_title_does_not_hide_copied_english_in_greek(self):
+        segment = plan_page(self.QUOTED_SPANISH_TITLE).segments[0]
+        # The quoted name is only removed as a whole; English around it is still checked.
+        candidate = "<a0><b1>HackOn CTF 2024 “La casa de papel” challenge</b1></a0><x4/>"
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English prose copied"))
+        # Copied English clause after the link and inside the link label.
+        source = ("[**HackOn CTF 2024 “La casa de papel” challenge**](https://example.test/a) "
+                  "lets you read every secret in the vault.\n")
+        segment = plan_page(source).segments[0]
+        title = "<a0><b1>Πρόκληση “La casa de papel” του HackOn CTF 2024</b1></a0>"
+        for candidate in (f"{title} σας επιτρέπει to read every secret in the vault.",
+                          "<a0><b1>Πρόκληση “La casa de papel” to read every secret</b1></a0> στο θησαυροφυλάκιο."):
+            self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        # The exemption is only for link labels; the same quote in plain prose is still checked.
+        source = "Solve the “La casa de papel” challenge.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "Λύστε την πρόκληση “La casa de papel”."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        # English words inside quotes are not a foreign name.
+        source = "Explain the “read every secret” step of the attack.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "Εξηγήστε το βήμα “read every secret” της επίθεσης."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        self.assertEqual(foreign_quoted_names("the “API misuse” class and “read every secret”"), [])
+
     def test_short_copied_english_clause_in_chinese_is_rejected(self):
         source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
         segment = plan_page(source).segments[0]
@@ -858,6 +973,21 @@ class SegmentTranslatorTests(unittest.TestCase):
         translated = ("Por ejemplo, quién puede escribir en un bucket de AWS del que GCP obtiene datos "
                       "(pregunta qué tan sensible es la acción en GCP que trata esos datos).")
         self.assertEqual(validate_segment(continuation[0], translated, "es"), (True, ""))
+
+    def test_reference_entry_title_must_stay_inside_its_link(self):
+        # ES run 47077073187 moved "documentation" before the link, which only the
+        # finished-page check caught; the segment retry must catch it instead.
+        source = (
+            "## References\n\n"
+            "- [2] [GNU ld `-z pack-relative-relocs` / `DT_RELR` documentation](https://sourceware.org/binutils/docs/ld.html)\n"
+        )
+        segment = next(item for item in plan_page(source).segments if "GNU" in item.original)
+        moved = segment.masked.replace(" documentation</a2>", "</a2>").replace("<a2>", "Documentación de <a2>")
+        kept = segment.masked.replace(" documentation</a2>", "</a2>").replace("<a2>", "<a2>Documentación de ")
+        valid, reason = validate_segment(segment, moved, "es")
+        self.assertFalse(valid)
+        self.assertIn("inside the link brackets", reason)
+        self.assertEqual(validate_segment(segment, kept, "es"), (True, ""))
 
     def test_source_spaces_between_formatting_tags_are_kept(self):
         segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
