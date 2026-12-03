@@ -238,6 +238,18 @@ class SegmentTranslatorTests(unittest.TestCase):
         invalid = candidate.replace("<c0>list</c0>", "<c0>invented</c0>")
         self.assertEqual(validate_segment(segment, restore_tag_boundary_spaces(segment, invalid), "zh")[0], False)
 
+    def test_repairs_code_closing_tag_fused_with_korean_particle(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-compute-post-exploitation.md")
+        segment = next(item for item in plan_page(source.read_text()).segments if item.ident == "0410")
+        candidate = ("<x0/><x1/><b2>기본 <c3>roles/editor</c3> 역할은 라우터/경로 변조 도구 전체를 사용할 수 있습니다.</b2> "
+                     "<c5>compute.routers.create/update/delete/use/updateRoutePolicy</c5>와 "
+                     "<c6>compute.routes.create/delete</c6>는 모두 <b7><c8>roles/editor</c8></b7> "
+                     "(및 <c10>roles/owner</c10)에 포함되어 있으며, ")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</c10>)", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ko"), (True, ""))
+
     def test_link_prose_retry_explains_outside_label_requirement(self):
         source = "You can check an [**exploit using this technique here**](https://example.test/ctf)."
         segment = plan_page(source).segments[0]
@@ -262,6 +274,18 @@ class SegmentTranslatorTests(unittest.TestCase):
                           if message["role"] == "system")
         self.assertIn("Missing source tags: <b2>, </b2>", system)
         self.assertIn("bold tags that wrap only punctuation", system)
+
+    def test_retry_keeps_inline_code_before_source_link(self):
+        segment = plan_page("Look for **`Update application`** in [Azure logs](logs.md).").segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "tr", [segment],
+                         feedback="moved Markdown links, images, or inline code",
+                         previous="<a3>Azure logs</a3> içinde <b0><c1>Update application</c1></b0> arayın.")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("Preserve the source order of inline code and links", system)
+        self.assertIn("<c1> then <a3>", system)
 
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"

@@ -735,6 +735,9 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         if tag.startswith("</") and tag.endswith(">"):
             stem = tag[:-1]
             masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", tag, masked)
+    for code in CODE_TAG.finditer(segment.masked):
+        stem = f"</c{code['ident']}"
+        masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", stem + ">", masked)
     expected_code = {int(match["ident"]) for match in CODE_TAG.finditer(segment.masked)}
     source_plain = PROTECTED.sub(" ", segment.original)
     def remove_unexpected_code(match):
@@ -914,6 +917,13 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "<aN> pair, and translate the link label separately."
             if "emptied prose in Markdown paragraphs" in feedback else ""
         )
+        if "moved Markdown links, images, or inline code" in feedback:
+            ordered_spans = [canonical_tag(tag) for tag in TAG_TOKEN.findall(segments[0].masked)
+                             if tag.startswith(("<c", "<a", "<img")) and not tag.startswith("</")]
+            link_guidance += (" Preserve the source order of inline code and links in this retry. "
+                              "Rewrite the target-language sentence around those protected spans if needed; "
+                              "a link that follows inline code in the source must still follow it. "
+                              f"The exact source span order is: {' then '.join(ordered_spans)}.")
         messages.append({"role": "system", "content": (
             f"A previous translation failed validation: {feedback[:300]}. "
             "Correct only that segment. Keep every protected tag and Markdown delimiter, "
