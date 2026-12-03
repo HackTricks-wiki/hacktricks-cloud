@@ -1099,6 +1099,12 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertEqual(copied_reader_labels(source, localized, "fr"), {})
         self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
 
+    def test_path_headings_stay_unchanged(self):
+        source = "# Tomcat\n\n### /examples\n\nText.\n\n### Examples\n\nMore.\n"
+        localized = "# Tomcat\n\n### /examples\n\nTexte.\n\n### Exemples\n\nPlus.\n"
+        self.assertEqual(copied_heading_count(source, localized, "fr"), 0)
+        self.assertEqual(copied_heading_count(source, localized.replace("Exemples", "Examples"), "fr"), 1)
+
     def test_copied_technical_example_headings_require_translation(self):
         source = (
             "# Neural Networks\n\n## PyTorch\n\n### CNN Code training example\n\n"

@@ -2248,9 +2248,12 @@ def copied_heading_count(source, localized, language):
 
     def headings(text):
         inventory = markdown_inventory(text)
+        # A heading that starts with a path, flag or other symbol, such as
+        # "/examples", names a literal and stays unchanged in every language.
         return Counter(
             (level, " ".join(re.findall(r"[^\W\d_]+", label.casefold())))
             for level, label in zip(inventory.heading_levels, inventory.heading_labels)
+            if re.match(r"[^\W_]", label)
         )
 
     original = headings(source)
