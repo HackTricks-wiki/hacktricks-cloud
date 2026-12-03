@@ -1981,15 +1981,46 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn("changed link, image, or HTML anchor targets",
                       translator.chapter_validation_problems(source, changed_target, "de"))
 
-        two_links = (
-            "Read the [setup guide](https://example.test/setup) and the "
-            "[cleanup guide](https://example.test/cleanup) before you start the lab.\n"
+
+    def test_chapter_validation_allows_link_reorder_only_inside_its_block(self):
+        moved = "moved Markdown links, images, or inline code"
+        source = (
+            "# Apache\n\n"
+            "Check [**Docker PHP LFI Summary**](https://example.test/lfi), written by "
+            "[Phith0n](https://example.test/phith0n), and run `pearcmd.php`.\n\n"
+            "See [CGI](cgi.md) and the ![diagram](diagram.png) below.\n\n"
+            "Read the [`ptrace` notes](https://example.test/ptrace) and [the docs](https://example.test/docs).\n\n"
+            "Two footnotes follow[^1] and here[^2].\n\n"
+            "[^1]: First.\n[^2]: Second.\n"
         )
-        swapped_labels = (
-            "Lies die [Einrichtungsanleitung](https://example.test/cleanup) und die "
-            "[Aufräumanleitung](https://example.test/setup), bevor du mit der Übung beginnst.\n"
+        localized = (
+            "# Apache\n\n"
+            "[Phith0n](https://example.test/phith0n)가 작성한 "
+            "[**Docker PHP LFI 요약**](https://example.test/lfi)을 확인하고 `pearcmd.php`를 실행하세요.\n\n"
+            "아래 ![다이어그램](diagram.png)과 [CGI](cgi.md)를 참조하세요.\n\n"
+            "[문서](https://example.test/docs)와 [`ptrace` 노트](https://example.test/ptrace)를 읽으세요.\n\n"
+            "두 각주가 이어집니다[^1] 그리고 여기[^2].\n\n"
+            "[^1]: 첫째.\n[^2]: 둘째.\n"
         )
-        self.assertIn(moved, translator.chapter_validation_problems(two_links, swapped_labels, "de"))
+        # Korean puts the author before the work, and the image before the link.
+        self.assertEqual([], [problem for problem in translator.chapter_validation_problems(source, localized, "ko")
+                              if "Markdown" in problem or "link" in problem])
+
+        to_other_block = localized.replace("[Phith0n](https://example.test/phith0n)가 작성한 ", "").replace(
+            "아래 ![다이어그램]", "[Phith0n](https://example.test/phith0n) 아래 ![다이어그램]")
+        self.assertIn(moved, translator.chapter_validation_problems(source, to_other_block, "ko"))
+        code_left_its_link = localized.replace("[`ptrace` 노트](https://example.test/ptrace)",
+                                               "`ptrace` [노트](https://example.test/ptrace)")
+        self.assertTrue(translator.chapter_validation_problems(source, code_left_its_link, "ko"))
+        footnotes_swapped = localized.replace("이어집니다[^1] 그리고 여기[^2]", "이어집니다[^2] 그리고 여기[^1]")
+        self.assertIn(moved, translator.chapter_validation_problems(source, footnotes_swapped, "ko"))
+        duplicated = localized.replace("[CGI](cgi.md)", "[CGI](diagram.png)")
+        self.assertTrue(translator.chapter_validation_problems(source, duplicated, "ko"))
+        missing = localized.replace("[문서](https://example.test/docs)와 ", "")
+        self.assertTrue(translator.chapter_validation_problems(source, missing, "ko"))
+        changed = localized.replace("https://example.test/docs", "https://example.test/other")
+        self.assertIn("changed link, image, or HTML anchor targets",
+                      translator.chapter_validation_problems(source, changed, "ko"))
 
 
 # The main book CI copies these shared tests to a temporary folder and runs
