@@ -84,6 +84,26 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(segment.protected, protected)
         self.assertEqual(unmask_inline(segment, segment.masked), source)
 
+    def test_url_label_link_keeps_one_paired_destination(self):
+        source = "Try payloads at [https://try.example.org](https://try.example.org) now.\n"
+        segment = plan_page(source).segments[0]
+        self.assertIn("<a0><x1/></a0>", segment.masked)
+        self.assertEqual(unmask_inline(segment, segment.masked), segment.original)
+        candidate = segment.masked.replace("Try payloads at", "Probiere Nutzlasten unter").replace("now", "jetzt")
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, candidate)), [])
+
+    def test_escaped_pipe_and_parenthesis_inside_table_cell_are_segmented(self):
+        source = (
+            "| File | Meaning |\n| --- | --- |\n"
+            r"| symboliclogical.py | Replaces AND and OR logical operators with their symbolic counterparts \(&& and \|\|\) |" + "\n"
+        )
+        plan = plan_page(source)
+        cells = [segment for segment in plan.segments if "Replaces AND and OR" in segment.original]
+        self.assertEqual(len(cells), 1)
+        self.assertIn(r"\|\|", cells[0].original)
+        self.assertEqual(unmask_inline(cells[0], cells[0].masked), cells[0].original)
+        self.assertEqual(plan.assemble({})[0], source)
+
     def test_short_code_is_visible_to_model_but_restored_by_id(self):
         source = "Set `signInAudience = AzureADMyOrg` and `passwordCredentials` here.\n"
         segment = plan_page(source).segments[0]

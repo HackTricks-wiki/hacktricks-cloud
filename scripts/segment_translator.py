@@ -36,7 +36,7 @@ PROTECTED = re.compile(
     r"|\]\((?:\\.|[^)])*\)"
     r"|\]\[[^\]\r\n]*\]"
     r"|<[^>]+>"
-    r"|https?://[^\s<>)]+"
+    r"|https?://[^\s<>)\](]+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\*\*|__|~~|\*|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])|\[|\]|!",
@@ -53,7 +53,7 @@ PROTECTED_PLAIN = re.compile(
     r"|\]\((?:\\.|[^)])*\)"
     r"|\]\[[^\]\r\n]*\]"
     r"|<[^>]+>"
-    r"|https?://[^\s<>)]+"
+    r"|https?://[^\s<>)\](]+"
     r"|\\."
     r"|\r?\n[ \t]*(?:>[ \t]*)*"
     r"|\[|\]|!",
@@ -397,6 +397,29 @@ def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> t
             # Markdown-it trims spaces around table-cell content.
             component = component.strip()
             position = region.find(component, cursor) if component else -1
+        if position < 0 and region.lstrip().startswith("|"):
+            # Markdown-it also unescapes \| while parsing a GFM table cell.
+            # Locate the raw cell using only unescaped pipe delimiters so its
+            # source backslashes remain available to the translator.
+            delimiters = [-1]
+            for index, character in enumerate(region):
+                if character != "|":
+                    continue
+                backslashes = 0
+                while index - backslashes - 1 >= 0 and region[index - backslashes - 1] == "\\":
+                    backslashes += 1
+                if backslashes % 2 == 0:
+                    delimiters.append(index)
+            delimiters.append(len(region))
+            for left, right in zip(delimiters, delimiters[1:]):
+                cell = region[left + 1:right]
+                if re.sub(r"\\\|", "|", cell).strip() != component:
+                    continue
+                leading = len(cell) - len(cell.lstrip())
+                trailing = len(cell.rstrip())
+                cell_start = region_start + left + 1 + leading
+                if cell_start >= lower_bound:
+                    return cell_start, region_start + left + 1 + trailing
         if position < 0:
             return None
         if first is None:
