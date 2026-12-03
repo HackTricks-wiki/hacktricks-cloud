@@ -360,6 +360,53 @@ def technical_literal_copy(segment: Segment) -> bool:
     return bool(re.search(r"[A-Za-z]", visible) and not re.search(r"[A-Za-z]", remainder))
 
 
+NAME_WORD = re.compile(r"[A-Za-z0-9(][A-Za-z0-9()+.-]*")
+# JBoss, WebLogic, VulnX, Axis2, (W)ordpress: the shape shows a product name.
+NAME_SHAPE = re.compile(r"[0-9(]|[A-Z][^a-z]*[A-Z]|[a-z][A-Z]")
+TAG_LABEL = re.compile(r"<([abi])([0-9]+)>([^<]+)</\1\2>")
+
+
+def tool_name_list_copy(segment: Segment) -> bool:
+    """Accept an unchanged list of linked tool and product names.
+
+    Example: "[**Clusterd**](https://github.com/hatRiot/clusterd)**:**
+    [**JBoss**](jboss.md)**, ColdFusion, WebLogic,**". Names stay the same in
+    every language, so a copy is the correct translation. The leaf must have a
+    link and at least two items split by ",", ":", ";" or a line break. Each
+    item has at most two words, and no part of a word may be a common English
+    word. A word is a clear name when it has a name shape (CamelCase, a digit,
+    or "(W)ordpress") or is the whole text of a link or bold label. A
+    capitalized word inside a bold list, such as "Railo" in "**, Railo,
+    Axis2**", is also allowed, but at least half of the words must be clear
+    names. "**Tools:** [Enumeration](x), Exploitation" is still rejected,
+    because plain capitalized words can be English prose.
+    """
+    if not segment.tagged or not re.search(r"<a[0-9]+>", segment.masked):
+        return False
+    labels, styled = set(), set()
+    for match in TAG_LABEL.finditer(segment.masked):
+        labels.add(match[3].strip())
+        if match[1] in "bi":
+            styled.update(re.split(r"[\s,:;]+", match[3]))
+    visible = TAG_TOKEN.sub(" ", re.sub(r"<(?:x|soft)[0-9]+/>", ",", segment.masked))
+    items = [item.split() for item in re.split(r"[,:;]", visible) if item.strip()]
+    if len(items) < 2 or any(len(item) > 2 for item in items):
+        return False
+    words = [word for item in items for word in item]
+    clear = 0
+    for word in words:
+        if not NAME_WORD.fullmatch(word):
+            return False
+        if any(run.casefold() in COMMON_ENGLISH_WORDS or run.casefold() in ENGLISH_FUNCTION_WORDS
+               for run in re.findall(r"[A-Za-z]{2,}", word)):
+            return False
+        if NAME_SHAPE.search(word) or word in labels:
+            clear += 1
+        elif not (word[0].isupper() and word in styled):
+            return False
+    return 2 * clear >= len(words)
+
+
 @dataclass(frozen=True)
 class PagePlan:
     source: str
@@ -1070,7 +1117,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
     if original.strip() == translated.strip() and (technical_literal_copy(segment)
-                                                   or source_file_reference(segment)):
+                                                   or source_file_reference(segment)
+                                                   or tool_name_list_copy(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
     technical_reference_title = bool(reference and len(reference[1].split()) == 1)
