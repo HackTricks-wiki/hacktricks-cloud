@@ -21,6 +21,8 @@ on:
       - 'scripts/check_translation_source.py'
       - 'scripts/push_branch_with_retry.sh'
       - 'scripts/translator.py'
+      - 'scripts/segment_translator.py'
+      - 'scripts/segment_canary.py'
       - 'scripts/seo_postprocess.py'
       - 'scripts/render_localized_error.py'
       - 'scripts/test_translat*.py'
@@ -42,6 +44,8 @@ on:
       - 'scripts/render_localized_error.py'
       - '.github/workflows/build_master.yml'
       - 'scripts/translator.py'
+      - 'scripts/segment_translator.py'
+      - 'scripts/segment_canary.py'
       - 'scripts/check_translation_source.py'
       - 'scripts/test_translat*.py'
       - 'scripts/push_branch_with_retry.sh'
@@ -54,6 +58,10 @@ on:
     inputs:
       validate_only:
         description: "Run translator checks without publishing"
+        type: boolean
+        default: false
+      segment_canary:
+        description: "Read-only model test of up to five source pages; requires validate_only, files, and one language"
         type: boolean
         default: false
       audit_only:
@@ -129,6 +137,11 @@ jobs:
         run: |
           echo "Chapter-only retries require chapter paths and cannot be combined with other run modes." >&2
           exit 1
+      - name: Check segment canary selection
+        if: ${{ inputs.segment_canary && (!inputs.validate_only || inputs.files == '' || inputs.only_language == '') }}
+        run: |
+          echo "Segment canary requires validate_only, source files, and one language." >&2
+          exit 1
       - name: Check reviewed bookmark mode
         if: ${{ inputs.anchors_from_branch && (!inputs.retry_only || !inputs.publish_reviewed) }}
         run: |
@@ -164,10 +177,28 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
           python -m unittest discover -s scripts -p 'test_translat*.py'
+          PYTHONPATH=scripts python -m unittest scripts.test_segment_translator
           python scripts/check_translation_source.py
           python scripts/translation_matrix.py --check-menu theme/index.hbs
           node --test scripts/test_navigation_l10n.js scripts/test_search.js
           python scripts/check_summary.py
+      - name: Run read-only segment canary
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CANARY_FILES: ${{ inputs.files }}
+          CANARY_LANGUAGE: ${{ inputs.only_language }}
+        run: |
+          set -euo pipefail
+          python scripts/segment_canary.py \
+            --language "$CANARY_LANGUAGE" --files "$CANARY_FILES" \
+            --output "$RUNNER_TEMP/segment-canary.json"
+      - uses: actions/upload-artifact@v7
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
+        with:
+          name: segment-canary
+          path: ${{ runner.temp }}/segment-canary.json
+          if-no-files-found: error
 
   review-language-editions:
     name: Audit published translation editions
@@ -394,7 +425,7 @@ jobs:
               "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
           fi
           python -m pip install --disable-pip-version-check py3langid==0.4.0 markdown-it-py==4.3.0 mdit-py-plugins==0.6.1 regex==2026.11.25
-          cp scripts/translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
+          cp scripts/translator.py scripts/segment_translator.py scripts/translation_backlog.py scripts/translation_quality.py scripts/compare_and_fix_refs.py /tmp/
           cp scripts/push_branch_with_retry.sh /tmp/
           cp scripts/render_localized_error.py scripts/translation_matrix.py /tmp/
           cp scripts/seo_postprocess.py /tmp/seo_postprocess.py

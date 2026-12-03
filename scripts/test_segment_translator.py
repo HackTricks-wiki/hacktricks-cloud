@@ -1,0 +1,127 @@
+import json
+import unittest
+from types import SimpleNamespace
+
+from segment_translator import (
+    mask_inline, plan_page, reorder_placeholders, translate_page, unmask_inline,
+)
+from translation_quality import markdown_problems
+
+
+class FakeCompletions:
+    def __init__(self, transform, *, reject_schema=False, break_first_batch=False):
+        self.transform = transform
+        self.reject_schema = reject_schema
+        self.break_first_batch = break_first_batch
+        self.calls = []
+
+    def create(self, **kwargs):
+        if self.reject_schema and "response_format" in kwargs:
+            self.reject_schema = False
+            raise ValueError("response_format json_schema unsupported")
+        rows = json.loads(kwargs["messages"][-1]["content"])["segments"]
+        self.calls.append([row["id"] for row in rows])
+        if self.break_first_batch and len(self.calls) == 1:
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="not JSON"))])
+        output = {"segments": [{"id": row["id"], "text": self.transform(row["id"], row["text"], len(self.calls))}
+                               for row in rows]}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(output)))])
+
+
+class SegmentTranslatorTests(unittest.TestCase):
+    def test_plan_preserves_markdown_outside_inline_leaf_text(self):
+        source = (
+            "---\ntitle: English title\n---\n\n"
+            "# Guide\n\n"
+            "- [ ] Read **the guide** with `tool --flag` and [the link](https://example.test/a).\n"
+            "> [!NOTE]\n> Keep the warning.\n\n"
+            "| Name | Meaning |\n| --- | --- |\n| Key | The value |\n\n"
+            "```bash\necho 'Do not translate this code'\n```\n\n"
+            "<details>\n<summary>Show the explanation</summary>\n</details>\n\n"
+            "{{#include ./banners/training.md}}\n"
+        )
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 7)
+        self.assertFalse(any("echo 'Do not translate" in item.original for item in plan.segments))
+        self.assertFalse(any("title: English" in item.original for item in plan.segments))
+        self.assertFalse(any("| --- |" in item.original for item in plan.segments))
+        self.assertTrue(any("Show the explanation" in item.original for item in plan.segments))
+        output, replacements = plan.assemble({segment.ident: segment.original.replace("Guide", "Leitfaden")
+                                               for segment in plan.segments})
+        self.assertEqual(plan.strip_segment_text(output, replacements), plan.skeleton())
+        self.assertIn("echo 'Do not translate this code'", output)
+        self.assertIn("| --- | --- |", output)
+        self.assertEqual(markdown_problems(source, output), [])
+
+    def test_inline_protection_round_trips_code_links_html_and_citations(self):
+        source = ('Read `task_for_pid()` and [the guide](https://example.test/a) '
+                  '<span class="tag">carefully</span><sup>[[1]](#references)</sup>.')
+        masked, protected = mask_inline(source)
+        self.assertNotIn("task_for_pid()", masked)
+        self.assertNotIn("https://example.test/a", masked)
+        self.assertNotIn('<span class="tag">', masked)
+        self.assertNotIn('<sup>[[1]](#references)</sup>', masked)
+        segment = plan_page(source).segments[0]
+        self.assertEqual(segment.protected, protected)
+        self.assertEqual(unmask_inline(segment, segment.masked), source)
+
+    def test_retry_targets_only_the_failed_segment(self):
+        source = "## First heading\n\nSecond paragraph with `protected` code.\n"
+        plan = plan_page(source)
+        target = next(item for item in plan.segments if "protected" in item.original)
+
+        def transform(ident, text, attempt):
+            if ident == target.ident and attempt == 1:
+                return text.replace("__HTC_SEG_P_0000__", "")
+            return text.replace("First", "Erste").replace("Second paragraph", "Zweiter Absatz")
+
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client)
+        self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
+        self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded": 0})
+        self.assertIn("`protected`", output)
+        self.assertEqual(markdown_problems(source, output), [])
+
+    def test_placeholder_permutation_degrades_only_one_segment(self):
+        source = "The **first** value and the `second` value.\n"
+        segment = plan_page(source).segments[0]
+        markers = segment.placeholders
+        self.assertGreaterEqual(len(markers), 3)
+        swapped = segment.masked.replace(markers[0], "TEMP", 1).replace(markers[1], markers[0], 1).replace("TEMP", markers[1], 1)
+        self.assertEqual(reorder_placeholders(segment, swapped), segment.masked)
+        completions = FakeCompletions(lambda _ident, _text, _attempt: swapped)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client)
+        self.assertEqual(stats["retried"], 2)
+        self.assertEqual(stats["degraded"], 1)
+        self.assertEqual(output, source)
+
+    def test_json_schema_falls_back_when_unsupported(self):
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"), reject_schema=True)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello\n", "de", "old-model", client)
+        self.assertEqual(output, "# Hallo\n")
+        self.assertEqual(stats["degraded"], 0)
+
+    def test_bad_batch_recovers_each_leaf(self):
+        completions = FakeCompletions(
+            lambda _ident, text, _attempt: text.replace("Hello", "Hallo").replace("World", "Welt"),
+            break_first_batch=True,
+        )
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page("# Hello\n\nWorld is here.\n", "de", "test-model", client)
+        self.assertIn("# Hallo", output)
+        self.assertIn("Welt is here", output)
+        self.assertEqual(stats["retried"], 2)
+        self.assertEqual(stats["degraded"], 0)
+
+    def test_details_body_skips_code_fence(self):
+        source = "<details>\n<summary>Show explanation</summary>\n\nThis explains the example.\n\n```bash\necho hello\n```\n</details>\n"
+        plan = plan_page(source)
+        self.assertTrue(any("This explains" in item.original for item in plan.segments))
+        self.assertFalse(any("echo hello" in item.original for item in plan.segments))
+
+
+if __name__ == "__main__":
+    unittest.main()

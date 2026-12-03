@@ -1318,6 +1318,30 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
 
+    mode = os.environ.get("TRANSLATOR_MODE", "legacy")
+    if mode not in {"segment", "legacy"}:
+        raise ValueError(f"Unsupported TRANSLATOR_MODE: {mode}")
+    if mode == "segment":
+        from segment_translator import translate_page as translate_segment_page
+
+        started = time.time()
+        translated_content, stats = translate_segment_page(
+            content, branch or language, model, client, fallback_model=fallback_model,
+            usage=lambda response: log_translation_usage(response, language, file_path, model),
+        )
+        translated_content, problems = check_page_structure(content, translated_content, branch)
+        if problems:
+            save_failed_translation_candidate(file_path, translated_content, branch or language)
+            raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
+        translated_content = preserve_source_heading_anchors(content, translated_content)
+        translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
+        os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
+        with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
+            output.write(translated_content)
+        print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
+        print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
+        return
+
     content_chunks = split_text(content, model)
     start_time = time.time()
     protect_inline = False
