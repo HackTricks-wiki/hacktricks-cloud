@@ -4,10 +4,8 @@ on:
   issue_comment:
     types: [created, edited]
   workflow_run:
-    workflows: ["Translator All", "Build Master"]
+    workflows: ["Translator All", "Build Master", "PR Event"]
     types: [completed]
-  pull_request_target:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       pr:
