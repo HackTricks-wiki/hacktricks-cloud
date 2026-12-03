@@ -582,6 +582,9 @@ class SegmentTranslatorTests(unittest.TestCase):
             '[1] [Google Cloud / Mandiant: Zero-Day Exploitation of Vulnerability](u)',
             'Note(this is english prose explaining the attack)\nfoo();',
             'launchd Boot Tasks',
+            'DO NOT USE THIS IN PRODUCTION',
+            'WARNING THIS WILL DELETE ALL DATA',
+            'Use ls to list files',
         )
         for source in prose:
             with self.subTest(source=source[:60]):
