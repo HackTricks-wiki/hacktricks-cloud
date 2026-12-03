@@ -10,7 +10,7 @@ from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment, request_segments, technical_literal_copy,
+    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 from translator import check_page_structure
@@ -493,6 +493,41 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(validate_segment(uncited, uncited.masked, "es"), (False, "English prose copied"))
         cited = plan_page(f"- {self.SPANISH_CITED_TITLE}\n").segments[0]
         self.assertEqual(validate_segment(cited, cited.masked, "en"), (False, "English prose copied"))
+
+    QUOTED_SPANISH_TITLE = ("- [**HackOn CTF 2024 “La casa de papel” challenge**]"
+                            "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
+                            "<sup>[[3]](#references)</sup>\n")
+
+    def test_quoted_spanish_title_stays_unchanged_in_greek(self):
+        segment = plan_page(self.QUOTED_SPANISH_TITLE).segments[0]
+        for title in ("“La casa de papel”", "«La casa de papel»"):
+            candidate = f"<a0><b1>Πρόκληση {title} του HackOn CTF 2024</b1></a0><x4/>"
+            self.assertEqual(validate_segment(segment, candidate, "el"), (True, ""))
+
+    def test_quoted_foreign_title_does_not_hide_copied_english_in_greek(self):
+        segment = plan_page(self.QUOTED_SPANISH_TITLE).segments[0]
+        # The quoted name is only removed as a whole; English around it is still checked.
+        candidate = "<a0><b1>HackOn CTF 2024 “La casa de papel” challenge</b1></a0><x4/>"
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English prose copied"))
+        # Copied English clause after the link and inside the link label.
+        source = ("[**HackOn CTF 2024 “La casa de papel” challenge**](https://example.test/a) "
+                  "lets you read every secret in the vault.\n")
+        segment = plan_page(source).segments[0]
+        title = "<a0><b1>Πρόκληση “La casa de papel” του HackOn CTF 2024</b1></a0>"
+        for candidate in (f"{title} σας επιτρέπει to read every secret in the vault.",
+                          "<a0><b1>Πρόκληση “La casa de papel” to read every secret</b1></a0> στο θησαυροφυλάκιο."):
+            self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        # The exemption is only for link labels; the same quote in plain prose is still checked.
+        source = "Solve the “La casa de papel” challenge.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "Λύστε την πρόκληση “La casa de papel”."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        # English words inside quotes are not a foreign name.
+        source = "Explain the “read every secret” step of the attack.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "Εξηγήστε το βήμα “read every secret” της επίθεσης."
+        self.assertEqual(validate_segment(segment, candidate, "el"), (False, "English phrase copied"))
+        self.assertEqual(foreign_quoted_names("the “API misuse” class and “read every secret”"), [])
 
     def test_short_copied_english_clause_in_chinese_is_rejected(self):
         source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
