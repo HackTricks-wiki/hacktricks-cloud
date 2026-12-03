@@ -212,6 +212,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn("<x1/>[!CAUTION]", repaired)
         self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
 
+    def test_adjacent_protected_code_keeps_separate_markdown_spans(self):
+        source = "Role includes `very.long.identifier.path.with.multiple.technical.component.names`, `other.code` in a list."
+        segment = plan_page(source).segments[0]
+        self.assertIn("<x0/>", segment.masked)
+        candidate = "ロールには <x0/><c1>other.code</c1> が含まれます。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("<x0/> <c1>", repaired)
+        self.assertEqual(validate_segment(segment, repaired, "ja"), (True, ""))
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]
@@ -286,6 +295,25 @@ class SegmentTranslatorTests(unittest.TestCase):
         segment = plan_page(source).segments[0]
         candidate = "El atacante puede usar the vault para leer cada secret guardado en la cuenta."
         self.assertEqual(validate_segment(segment, candidate, "es"), (True, ""))
+
+    def test_unformatted_cli_command_is_not_copied_prose(self):
+        source = (
+            "Recorded in the Entra ID audit logs as 'Update application - Certificates and secrets management' "
+            "on the target application, not the Azure Activity Log. "
+            "(az ad app credential reset --append avoids overwriting existing creds.)"
+        )
+        segment = plan_page(source).segments[0]
+        translated = (
+            "记录在目标应用的 Entra ID 审核日志中，事件为“更新应用程序 - 证书和机密管理”，而非 Azure 活动日志。"
+            "（az ad app credential reset --append 可避免覆盖现有凭据。）"
+        )
+        self.assertEqual(validate_segment(segment, translated, "zh"), (True, ""))
+
+    def test_cli_prefix_does_not_hide_english_prose(self):
+        source = "Use az to read every secret in the vault and pivot to other subscriptions."
+        segment = plan_page(source).segments[0]
+        candidate = "使用 az to read every secret in the vault 来访问其他订阅。"
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
 
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"

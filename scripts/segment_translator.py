@@ -80,6 +80,19 @@ TECHNICAL_TOKEN = re.compile(
     r"|(?:Azure|Microsoft|Google|Graph|Editor|Admin|Entra|OAuth))(?![A-Za-z0-9])"
 )
 NON_LATIN_TARGETS = frozenset({"el", "hi", "ja", "ko", "sr", "uk", "zh"})
+CLI_SUBCOMMANDS = (
+    "ad|app|credential|reset|account|auth|login|iam|role|assignment|sp|"
+    "compute|instances|instance|project|projects|config|list|show|create|"
+    "update|delete|set|add|remove|describe|get|policy|service-accounts|"
+    "serviceaccounts|storage|buckets|bucket|users|user|groups|group|"
+    "containers|container|cluster|clusters|secrets|secret|version|"
+    "checkout|commit|push|pull|clone|install|run|exec|apply|build"
+)
+CLI_COMMAND = re.compile(
+    r"(?<![A-Za-z])(?:az|aws|gcloud|gsutil|kubectl|helm|docker|git|gh|terraform|curl|pip|npm|npx)"
+    rf"(?:[ \t]+(?:{CLI_SUBCOMMANDS}|--[a-z][a-z0-9-]*)){{1,8}}(?![A-Za-z0-9-])",
+    re.I,
+)
 LIST_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?(?:\[[ xX]\][ \t]+)?")
 FENCE_LINE = re.compile(r"^[ \t]*(?:```+|~~~+)")
 TABLE_SEPARATOR = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)*[ \t]*\|?[ \t]*$")
@@ -619,6 +632,7 @@ def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
     """Find lowercase English word runs separated only by ordinary spaces."""
     text = (TAG_TOKEN if tagged else MARKER).sub(" § ", masked)
     text = re.sub(r"https?://\S+", " § ", text)
+    text = CLI_COMMAND.sub(" § ", text)
     text = TECHNICAL_TOKEN.sub(" § ", text)
     words = list(re.finditer(r"(?<![A-Za-z])[a-z]+(?![A-Za-z])", text))
     runs = []
@@ -713,7 +727,7 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
 
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     """Insert only spaces needed to keep emphasis delimiters structural."""
-    if not segment.tagged or not segment.tag_pairs:
+    if not segment.tagged:
         return masked
     # Some CJK outputs fuse punctuation into a closing tag, e.g. </b0。
     # Complete only tags that this source leaf actually expects.
@@ -730,6 +744,20 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         duplicate = re.escape(value) + r"\r?\n[ \t]*>[ \t]*"
         masked = re.sub(duplicate + re.escape(tags), tags, masked)
         masked = re.sub(re.escape(tags) + duplicate, tags, masked)
+    tokens = list(TAG_TOKEN.finditer(masked))
+    def is_code_token(match):
+        token = match[0]
+        if token.startswith("<c"):
+            return True
+        if token.startswith("<x"):
+            ident = int(token[2:-2])
+            return ident < len(segment.protected) and segment.protected[ident].startswith("`")
+        return False
+    for left, right in reversed(list(zip(tokens, tokens[1:]))):
+        if left.end() == right.start() and is_code_token(left) and is_code_token(right):
+            masked = masked[:right.start()] + " " + masked[right.start():]
+    if not segment.tag_pairs:
+        return masked
     original_mask, _ = mask_inline(segment.original)
     for kind, opener, closer, _bang in segment.tag_pairs:
         if kind != "b" or closer >= len(segment.protected):
