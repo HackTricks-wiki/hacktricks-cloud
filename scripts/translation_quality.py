@@ -1721,9 +1721,14 @@ def emptied_html_prose(original, localized):
     return bool(original_populated - localized_populated)
 
 
-def inline_positions_changed(original, localized):
+def inline_positions_changed(original, localized, *, allow_inline_reorder=False):
     if original.inline_positions == localized.inline_positions:
         return False
+    if allow_inline_reorder:
+        # Segment translations restore every protected span by its source ID.
+        # Target grammar may reorder spans within one Markdown block, while
+        # their block, kind, literal, and link destination stay unchanged.
+        return Counter(original.inline_positions) != Counter(localized.inline_positions)
     shared_prose = original.prose_blocks & localized.prose_blocks
 
     def normalize(positions):
@@ -1756,7 +1761,7 @@ def inline_formatting_mismatches(original, localized):
     }
 
 
-def markdown_problems(source, translated, *, allow_source_aliases=False):
+def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
     localized = markdown_inventory(translated)
@@ -1811,7 +1816,7 @@ def markdown_problems(source, translated, *, allow_source_aliases=False):
         ):
             problems.append(MOVED_RENDERED_FENCES)
     if (old_targets == new_targets and original.literals == localized.literals
-            and inline_positions_changed(original, localized)):
+            and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder)):
         problems.append("moved Markdown links, images, or inline code")
     if inline_formatting_mismatches(original, localized):
         problems.append(CHANGED_INLINE_FORMATTING)

@@ -1159,7 +1159,7 @@ def restore_image_filename_suffixes(source, localized, file_path, *, allow_sourc
     return candidate if not markdown_problems(source, candidate, allow_source_aliases=allow_source_aliases) else None
 
 
-def check_page_structure(content, translated_content, branch):
+def check_page_structure(content, translated_content, branch, *, allow_inline_reorder=False):
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
     translated_content = restore_collapsed_table_rows(content, translated_content)
@@ -1170,7 +1170,7 @@ def check_page_structure(content, translated_content, branch):
         return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
     if FORMAL_GRAMMAR_BLOCK.findall(content) != FORMAL_GRAMMAR_BLOCK.findall(translated_content):
         return translated_content, ["changed formal grammar notation"]
-    problems = markdown_problems(content, translated_content)
+    problems = markdown_problems(content, translated_content, allow_inline_reorder=allow_inline_reorder)
     if problems == [CHANGED_INLINE_CODE]:
         repaired = restore_inline_field_layout(content, translated_content)
         if repaired is None:
@@ -1347,7 +1347,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                 usage=capture_segment_usage,
                 memory=memory, pending_updates=pending_updates,
             )
-            translated_content, problems = check_page_structure(content, translated_content, branch)
+            translated_content, problems = check_page_structure(
+                content, translated_content, branch, allow_inline_reorder=True)
             if problems:
                 save_failed_translation_candidate(file_path, translated_content, branch or language)
                 raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")

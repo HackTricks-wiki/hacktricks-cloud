@@ -687,7 +687,7 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         candidate = unmask_inline(segment, masked)
     except ValueError:
         return False, "protected Markdown changed"
-    if problems := markdown_problems(segment.original, candidate):
+    if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
@@ -884,7 +884,7 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "Keep technical names natural. Preserve every paired <b1>, <i1>, <s1>, <a1>, <img1> "
             "tag with its matching close tag and every self-closing <x1/> tag exactly once. "
             "A <c1>literal</c1> tag shows protected inline code: keep its numbered pair once; its content "
-            "is restored from the source. Reorder protected tags only when natural in the target language. "
+            "is restored from the source. Reorder protected tags as target-language grammar requires. "
             "A <soft1/> tag is an optional soft paragraph "
             "break: keep it or replace it with a space, except keep it after a callout marker. "
             "You may reorder whole paired tagged phrases naturally, but keep tag nesting valid and add no Markdown. "
@@ -917,13 +917,6 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "<aN> pair, and translate the link label separately."
             if "emptied prose in Markdown paragraphs" in feedback else ""
         )
-        if "moved Markdown links, images, or inline code" in feedback:
-            ordered_spans = [canonical_tag(tag) for tag in TAG_TOKEN.findall(segments[0].masked)
-                             if tag.startswith(("<c", "<a", "<img")) and not tag.startswith("</")]
-            link_guidance += (" Preserve the source order of inline code and links in this retry. "
-                              "Rewrite the target-language sentence around those protected spans if needed; "
-                              "a link that follows inline code in the source must still follow it. "
-                              f"The exact source span order is: {' then '.join(ordered_spans)}.")
         messages.append({"role": "system", "content": (
             f"A previous translation failed validation: {feedback[:300]}. "
             "Correct only that segment. Keep every protected tag and Markdown delimiter, "

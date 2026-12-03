@@ -13,6 +13,7 @@ from segment_translator import (
     validate_segment, request_segments,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
+from translator import check_page_structure
 
 
 class FakeCompletions:
@@ -275,17 +276,26 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("Missing source tags: <b2>, </b2>", system)
         self.assertIn("bold tags that wrap only punctuation", system)
 
-    def test_retry_keeps_inline_code_before_source_link(self):
-        segment = plan_page("Look for **`Update application`** in [Azure logs](logs.md).").segments[0]
-        completions = FakeCompletions(lambda _ident, text, _attempt: text)
-        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
-        request_segments(client, "test-model", "tr", [segment],
-                         feedback="moved Markdown links, images, or inline code",
-                         previous="<a3>Azure logs</a3> içinde <b0><c1>Update application</c1></b0> arayın.")
-        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
-                          if message["role"] == "system")
-        self.assertIn("Preserve the source order of inline code and links", system)
-        self.assertIn("<c1> then <a3>", system)
+    def test_target_grammar_may_reorder_link_and_code_in_same_block(self):
+        source = ("Look for **`Update application – Certificates and secrets management`** in "
+                  "[Az - Entra ID Logs & Monitoring](../../az-services/az-entra-id-logs.md)."
+                  "<sup>[[1]](#references)</sup>")
+        segment = plan_page(source).segments[0]
+        candidate = ("<a3>Az - Entra ID Logs & Monitoring</a3>で "
+                     "<b0><c1>Update application – Certificates and secrets management</c1></b0> "
+                     "を探します。<x5/>")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (True, ""))
+        rendered = unmask_inline(segment, candidate)
+        self.assertEqual(check_page_structure(source, rendered, "ja", allow_inline_reorder=True)[1], [])
+        self.assertEqual(markdown_problems(source, rendered), ["moved Markdown links, images, or inline code"])
+        self.assertFalse(validate_segment(segment, candidate.replace("<a3>", ""), "ja")[0])
+        self.assertFalse(validate_segment(segment, candidate.replace("<a3>", "<a3><a3>"), "ja")[0])
+
+    def test_segment_reorder_still_rejects_moving_code_between_paragraphs(self):
+        source = "Use `fetch` to get the form.\n\nUse `send` to return the form.\n"
+        swapped = "Utilisez `send` pour obtenir le formulaire.\n\nUtilisez `fetch` pour le retourner.\n"
+        self.assertEqual(markdown_problems(source, swapped, allow_inline_reorder=True),
+                         ["moved Markdown links, images, or inline code"])
 
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"

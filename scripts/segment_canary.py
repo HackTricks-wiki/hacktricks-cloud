@@ -72,7 +72,8 @@ def main() -> None:
         candidate_path = Path(arguments.output).parent / "translated" / arguments.language / path
         candidate_path.parent.mkdir(parents=True, exist_ok=True)
         candidate_path.write_text(translated, encoding="utf-8")
-        _checked, problems = check_page_structure(source, translated, arguments.language)
+        _checked, problems = check_page_structure(
+            source, translated, arguments.language, allow_inline_reorder=True)
         if not arguments.segment_id and english_segments(source) and (
             copied_prose(source, translated) or copied_sentence(source, translated)
             or wrong_language(translated, arguments.language)
