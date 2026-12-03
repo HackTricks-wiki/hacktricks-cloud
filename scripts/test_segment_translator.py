@@ -1,6 +1,8 @@
 import json
 import re
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from segment_translator import (
@@ -235,6 +237,23 @@ class SegmentTranslatorTests(unittest.TestCase):
         _output, stats = translate_page("# Hello world\n", "de", "test-model", client, memory=memory)
         self.assertEqual(stats["cache_hits"], 0)
         self.assertEqual(len(completions.calls), 1)
+
+    def test_translation_memory_gzip_skips_corrupt_rows_and_prunes_stale_keys(self):
+        first = plan_page("# Hello world\n").segments[0]
+        second = plan_page("# Another heading\n").segments[0]
+        first_key, second_key = segment_cache_key(first), segment_cache_key(second)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "memory.jsonl.gz")
+            memory = TranslationMemory.from_jsonl(
+                '{"key":"' + first_key + '","text":"Hallo Welt"}\n'
+                '{bad json}\n'
+                '{"key":"' + second_key + '","text":"Andere Überschrift"}\n'
+            )
+            self.assertEqual(len(memory.rows), 2)
+            self.assertEqual(memory.prune_to_keys({first_key}), 1)
+            memory.to_gzip_file(path)
+            self.assertEqual(TranslationMemory.from_gzip_file(path).rows, {first_key: "Hallo Welt"})
+            self.assertEqual(TranslationMemory.from_gzip_file(Path(directory, "absent.gz")).rows, {})
 
     def test_translated_step_label_cannot_turn_into_list(self):
         segment = plan_page("### Step 1: Check Docker socket\n").segments[0]

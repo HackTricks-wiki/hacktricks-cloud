@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import json
 import hashlib
+import gzip
+import os
 import re
 import threading
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from translation_quality import (
     copied_prose, copied_sentence, english_segments, markdown_line_offsets,
@@ -143,16 +147,34 @@ class TranslationMemory:
     @classmethod
     def from_jsonl(cls, text: str):
         rows = {}
+        invalid = 0
         for line in text.splitlines():
             if not line.strip():
                 continue
-            row = json.loads(line)
-            if not isinstance(row, dict) or not re.fullmatch(r"[0-9a-f]{64}", row.get("key", "")):
-                raise ValueError("Invalid translation memory key")
-            if not isinstance(row.get("text"), str):
-                raise ValueError("Invalid translation memory text")
-            rows[row["key"]] = row["text"]
+            try:
+                row = json.loads(line)
+                if not isinstance(row, dict) or not isinstance(row.get("key"), str) or not re.fullmatch(r"[0-9a-f]{64}", row["key"]):
+                    raise ValueError("Invalid translation memory key")
+                if not isinstance(row.get("text"), str):
+                    raise ValueError("Invalid translation memory text")
+                rows[row["key"]] = row["text"]
+            except (ValueError, TypeError):
+                invalid += 1
+        if invalid:
+            print(f"Translation memory skipped {invalid} corrupt row(s)", flush=True)
         return cls(rows)
+
+    @classmethod
+    def from_gzip_file(cls, path: str | Path):
+        path = Path(path)
+        if not path.is_file():
+            return cls()
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as resource:
+                return cls.from_jsonl(resource.read())
+        except (OSError, UnicodeError) as error:
+            print(f"Translation memory at {path} is unreadable: {error}", flush=True)
+            return cls()
 
     def get_valid(self, segment: Segment, language: str) -> str | None:
         key = segment_cache_key(segment)
@@ -170,11 +192,30 @@ class TranslationMemory:
         with self._lock:
             self.rows.update(updates)
 
+    def prune_to_keys(self, source_keys: set[str]) -> int:
+        """Remove stale source leaves after a complete source corpus scan."""
+        with self._lock:
+            before = len(self.rows)
+            self.rows = {key: value for key, value in self.rows.items() if key in source_keys}
+            return before - len(self.rows)
+
     def to_jsonl(self) -> str:
         with self._lock:
             rows = sorted(self.rows.items())
         return "".join(json.dumps({"key": key, "text": value}, ensure_ascii=False) + "\n"
                        for key, value in rows)
+
+    def to_gzip_file(self, path: str | Path) -> None:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+        try:
+            with gzip.open(temporary_path, "wt", encoding="utf-8", compresslevel=9) as resource:
+                resource.write(self.to_jsonl())
+            os.replace(temporary_path, path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
 
 def mask_inline(raw: str, *, protect_formatting=True) -> tuple[str, tuple[str, ...]]:

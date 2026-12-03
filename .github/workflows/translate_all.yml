@@ -399,6 +399,8 @@ jobs:
       SOURCE_REF: ${{ needs.select-languages.outputs.source_ref }}
       LANGUAGE: ${{ matrix.language }}
       BRANCH:   ${{ matrix.branch }}
+      TRANSLATOR_MODE: segment
+      TRANSLATION_MEMORY_FILE: ${{ runner.temp }}/translation-memory.jsonl.gz
 
     steps:
       - name: Wait for build_master to start
@@ -508,6 +510,23 @@ jobs:
           fi
           python /tmp/compare_and_fix_refs.py --report-only --files-unmatched-paths /tmp/ref-mismatches.txt
 
+      - name: Configure AWS credentials for translation memory
+        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Restore per-language translation memory
+        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        shell: bash
+        run: |
+          if aws s3 cp "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" "$TRANSLATION_MEMORY_FILE" --only-show-errors; then
+            echo "Restored ${BRANCH} translation memory"
+          else
+            echo "Translation memory unavailable for ${BRANCH}; starting without cached leaves"
+          fi
+
       - name: Restore validated translation drafts
         id: translation-drafts
         if: >-
@@ -606,7 +625,7 @@ jobs:
             fi
             git checkout --detach "$SOURCE_REF"
             if python /tmp/translator.py \
-              --language "$LANGUAGE" --branch "$BRANCH" --api-key "$OPENAI_API_KEY" \
+              --language "$LANGUAGE" --branch "$BRANCH" --api-key "$OPENAI_API_KEY" --model gpt-6-luna \
               --source-ref "$SOURCE_REF" \
               --record-source --file-list "$batch" --threads 3 "${options[@]}"; then
               if [[ "$RETRY_ONLY" == true ]]; then
@@ -694,6 +713,15 @@ jobs:
           cp /tmp/discount.css ./book/discount.css
           cp /tmp/discount.css ./book/theme/discount.css
           cp /tmp/ht_searcher.js ./book/theme/ht_searcher.js
+
+      - name: Save per-language translation memory
+        if: ${{ !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && !inputs.repair_markup_only }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -s "$TRANSLATION_MEMORY_FILE" ]]; then
+            aws s3 cp "$TRANSLATION_MEMORY_FILE" "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" --only-show-errors
+          fi
 
       - name: Push search index to hacktricks-searchindex repo
         if: ${{ !inputs.retry_only && !inputs.navigation_only && !inputs.landing_only }}

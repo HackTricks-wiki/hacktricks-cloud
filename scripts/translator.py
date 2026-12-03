@@ -449,8 +449,6 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
         staged_files = {path.relative_to(temp_folder).as_posix() for path in Path(temp_folder).rglob("*")
                         if path.is_file()}
         allowed_staged = set(translate_files) | set(chapter_assets)
-        if os.environ.get("TRANSLATOR_MODE") == "segment" and ".translation-memory.jsonl" in staged_files:
-            allowed_staged.add(".translation-memory.jsonl")
         if staged_files != allowed_staged:
             raise RuntimeError("Chapter-only translation staged a file outside the retry list")
 
@@ -1901,11 +1899,8 @@ if __name__ == "__main__":
     memory = None
     if os.environ.get("TRANSLATOR_MODE") == "segment":
         from segment_translator import TranslationMemory
-        previous_memory = subprocess.run(
-            ["git", "show", f"{branch}:.translation-memory.jsonl"],
-            capture_output=True, text=True, check=False,
-        )
-        memory = TranslationMemory.from_jsonl(previous_memory.stdout) if previous_memory.returncode == 0 else TranslationMemory()
+        memory_file = os.environ.get("TRANSLATION_MEMORY_FILE")
+        memory = TranslationMemory.from_gzip_file(memory_file) if memory_file else TranslationMemory()
 
     with tempfile.TemporaryDirectory() as dest_folder:
         pages = [path for path in translate_files if path != SUMMARY_PATH]
@@ -1933,8 +1928,8 @@ if __name__ == "__main__":
                 args.language, pages, dest_folder, model, client, args.threads, args.branch,
                 fallback_model=fallback_model, drafts=drafts, memory=memory,
             )
-            if memory is not None and pages:
-                Path(dest_folder, ".translation-memory.jsonl").write_text(memory.to_jsonl(), encoding="utf-8")
+            if memory is not None and pages and memory_file:
+                memory.to_gzip_file(memory_file)
             if SUMMARY_PATH in translate_files:
                 previous = None
                 if state and SUMMARY_PATH in state:
