@@ -3206,6 +3206,110 @@ class TranslationBatchTests(unittest.TestCase):
                 self.assertFalse(Path(retry, corrupt).exists())
                 self.assertEqual(translator.restore_translation_drafts(drafts, retry, "ja"), set())
 
+    def test_keep_going_returns_failed_pages_and_removes_their_staged_files(self):
+        def translate(_language, path, destination, _model, _client):
+            Path(destination).parent.mkdir(parents=True, exist_ok=True)
+            Path(destination).write_text("partial output", encoding="utf-8")
+            if path == "src/broken.md":
+                raise RuntimeError("copied English prose")
+
+        with tempfile.TemporaryDirectory() as destination:
+            with patch.object(translator, "_get_encoding_for_model"), patch.object(translator, "translate_file", side_effect=translate):
+                failed = translator.translate_selected_files(
+                    "French", ["src/okay.md", "src/broken.md"], destination, "gpt-4o", None, 2, keep_going=True,
+                )
+            self.assertEqual(failed, ["src/broken.md"])
+            self.assertTrue(Path(destination, "src/okay.md").is_file())
+            self.assertFalse(Path(destination, "src/broken.md").exists())
+
+    def test_rejected_page_does_not_block_the_validated_pages_of_its_batch(self):
+        cli = str(Path(translator.__file__).resolve())
+        good, bad = "src/guide.md", "src/desk.md"
+        guide = "# Reading guide\n\nOpen the [library](https://example.org/library) before you read the catalog.\n"
+        guide_fr = "# Guide de lecture\n\nOuvrez la [bibliothèque](https://example.org/library) avant de lire le catalogue.\n"
+        desk = "# Desk\n\nCompare the number on the desk label before you leave the reading room.\n"
+        desk_fr = "# Bureau\n\nComparez le numéro de l'étiquette du bureau avant de quitter la salle de lecture.\n"
+        old_desk = "# Bureau\n\nAncienne traduction du bureau.\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            git("init", "--bare", str(root / "remote.git"))
+            git("init", "-b", "master")
+            git("config", "user.name", "Translation Fixture")
+            git("config", "user.email", "fixture@example.com")
+            git("remote", "add", "origin", str(root / "remote.git"))
+            for folder in ("src", "src/images", "theme"):
+                (repo / folder).mkdir()
+            for name in (".gitignore", "src/robots.txt", "src/images/.keep", "theme/.keep",
+                         "hacktricks-preprocessor.py", "book.toml"):
+                (repo / name).touch()
+            (repo / good).write_text(guide, encoding="utf-8")
+            (repo / bad).write_text(desk.replace("reading room", "room"), encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-m", "English v1")
+            initial = git("rev-parse", "HEAD")
+            git("checkout", "-b", "fr")
+            (repo / bad).write_text(old_desk, encoding="utf-8")
+            git("commit", "-am", "Existing French desk page")
+            git("push", "origin", "fr")
+            git("checkout", "master")
+            (repo / bad).write_text(desk, encoding="utf-8")
+            git("commit", "-am", "English v2")
+            revision = git("rev-parse", "HEAD")
+            rejected = root / "rejected.txt"
+            drafts = root / "drafts"
+            requests = []
+
+            def run(answers):
+                def complete(**kwargs):
+                    text = kwargs["messages"][-1]["content"]
+                    requests.append(text)
+                    output = next((answer for source, answer in answers.items() if source in text), text)
+                    return SimpleNamespace(choices=[
+                        SimpleNamespace(message=SimpleNamespace(content=output), finish_reason="stop")
+                    ])
+
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+                git("checkout", "--detach", revision)
+                argv = [cli, "--language", "French", "--branch", "fr", "--model", "gpt-4o", "--api-key", "fixture",
+                        "--source-ref", revision, "--initial-source-ref", initial, "--record-source",
+                        "--file-paths", f"{good},{bad}", "--draft-dir", str(drafts), "--rejected-file", str(rejected)]
+                with patch("openai.OpenAI", return_value=client), patch.object(sys, "argv", argv):
+                    runpy.run_path(cli, run_name="__main__")
+
+            def recorded():
+                return json.loads(git("show", "fr:.translation-source-blobs.json"))["sources"]
+
+            with chdir(repo):
+                # The model copies the English desk page, so only the guide passes validation.
+                for _ in range(2):
+                    with self.assertRaises(SystemExit) as stopped:
+                        run({guide: guide_fr})
+                    self.assertEqual(stopped.exception.code, 3)
+                    self.assertEqual(rejected.read_text(encoding="utf-8"), f"{bad}\n")
+                    self.assertEqual(git("rev-parse", "fr"), git("rev-parse", "origin/fr"))
+                    self.assertIn("Ouvrez la [bibliothèque]", git("show", f"origin/fr:{good}"))
+                    self.assertEqual(git("show", f"origin/fr:{bad}"), old_desk.strip())
+                    self.assertIn(good, recorded())
+                    self.assertNotIn(bad, recorded())
+                    self.assertEqual(git("status", "--porcelain"), "")
+                # English v1, the existing French page, and one partial publish: the rerun adds nothing.
+                self.assertEqual(len(git("rev-list", "fr").splitlines()), 3)
+                published_guide = git("show", f"fr:{good}")
+
+                # The retry reuses the guide draft and records the repaired desk page.
+                requests.clear()
+                run({desk: desk_fr})
+                self.assertFalse(any(guide in request for request in requests))
+                self.assertIn("Comparez le numéro", git("show", f"origin/fr:{bad}"))
+                self.assertEqual(git("show", f"origin/fr:{good}"), published_guide)
+                self.assertEqual(recorded()[bad], git("rev-parse", f"{revision}:{bad}"))
+
     def test_broken_directives_retry_with_exact_source_markup(self):
         source = "Read this.\n{{#ref}}\n../README.md\n{{#endref}}\nMore details."
 
