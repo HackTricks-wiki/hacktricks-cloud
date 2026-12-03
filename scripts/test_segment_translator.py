@@ -13,7 +13,7 @@ from segment_translator import (
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, url_identifier_title, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
-    SPANISH_LEAF, spanish_leaf,
+    SPANISH_LEAF, spanish_leaf, identifier_name_copy, identifier_token,
 )
 from translation_quality import copied_prose, copied_reader_labels, markdown_problems, reader_text
 from translator import check_page_structure
@@ -522,7 +522,6 @@ class SegmentTranslatorTests(unittest.TestCase):
             f"- [2] [How TokenBasedRememberMeServices2.java works]({jenkins}TokenBasedRememberMeServices2.java)\n",
             f"- [2] [TokenBasedRememberMeServices2.java (Jenkins security fix)]({jenkins}TokenBasedRememberMeServices2.java)\n",
             f"- [2] [Jenkins Security Advisory]({jenkins}TokenBasedRememberMeServices2.java)\n",
-            "- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://www.jenkins.io/security/advisory/)\n",
             # Domain names are not file names, and article slugs are not project names.
             "- [3] [medium.com - Introduction To Frida](https://medium.com/infosec-adventures/introduction-to-frida-5a3f51595ca1)\n",
             "- [22] [Horizon3.ai - Unsafe at Any Speed](https://horizon3.ai/attack-research/disclosures/unsafe-at-any-speed/)\n",
@@ -572,7 +571,6 @@ class SegmentTranslatorTests(unittest.TestCase):
             "- [13] [CreateProcessingJob - Amazon SageMaker](https://example.test/processing-jobs-guide)\n",
             # Joined words must spell a whole host or owner/repository part.
             f"- [15] [CreateBackup - Amazon Backup]({dynamodb})\n",
-            f"- [15] [CreateBackup - DynamoDB Amazon]({dynamodb})\n",
             f"- [15] [CreateBackup - Amazon DynamoDB Guide]({dynamodb})\n",
             f"- [15] [Backups - Amazon DynamoDB]({dynamodb})\n",
             # English prose next to an assignment is still English prose.
@@ -583,6 +581,15 @@ class SegmentTranslatorTests(unittest.TestCase):
                 segment = plan_page(source).segments[0]
                 self.assertEqual(validate_segment(segment, segment.masked, "es"),
                                  (False, "English prose copied"))
+
+    def test_titles_made_only_of_names_may_stay_unchanged_without_url_evidence(self):
+        # identifier_name_copy: every word is an identifier or a word of the host,
+        # so the order of the names or the file the URL opens does not matter.
+        dynamodb = "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_CreateBackup.html"
+        for source in ("- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://www.jenkins.io/security/advisory/)\n",
+                       f"- [15] [CreateBackup - DynamoDB Amazon]({dynamodb})\n"):
+            segment = plan_page(source).segments[0]
+            self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""), source)
 
     def test_space_inside_a_leading_bold_tag_does_not_move_the_list_content_column(self):
         # Hindi wave 47132806381 rejected aws-codebuild-untrusted-pr-webhook-bypass.md: the model
@@ -1421,6 +1428,67 @@ class TerminalHardBreakTests(unittest.TestCase):
     def test_inner_hard_break_is_not_moved(self):
         segment = plan_page("First line\\\nsecond line\n").segments[0]
         self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
+
+
+class IdentifierNameCopyTests(unittest.TestCase):
+    # Leaves rejected as "English prose copied" in Cloud wave 47167492301 and
+    # main wave 47167856580: they only name tools, cmdlets, modules or APIs.
+    NAMES = (
+        "[12] [New-AzAutomationSchedule (Az.Automation)](https://learn.microsoft.com/en-us/powershell/module/"
+        "az.automation/new-azautomationschedule?view=azps-15.5.0)",
+        "[**ROADtools**](https://github.com/dirkjanm/ROADtools) / ROADrecon / ROADtx",
+        "[9] [OPENROWSET BULK (Transact-SQL)](https://learn.microsoft.com/en-us/sql/t-sql/functions/"
+        "openrowset-bulk-transact-sql?preserve-view=true&view=sql-server-ver17)",
+        "[7] [doctl serverless functions get](https://docs.digitalocean.com/reference/doctl/reference/"
+        "serverless/functions/get/)",
+        "[16] [Microsoft Learn - Get-AzLogicAppTriggerCallbackUrl (Az.LogicApp)](https://learn.microsoft.com/"
+        "en-us/powershell/module/az.logicapp/get-azlogicapptriggercallbackurl?view=azps-15.3.0)",
+        "[10] [Microsoft.DocumentDB mongoClusters 2024-03-01-preview](https://learn.microsoft.com/en-us/azure/"
+        "templates/microsoft.documentdb/2024-03-01-preview/mongoclusters)",
+        "[2] [x-google-backend / jwt_audience](https://docs.cloud.google.com/api-gateway/docs/get-started-cloud-run)",
+        "[10] [AzureHound client/storage_accounts.go](https://github.com/SpecterOps/AzureHound/blob/main/client/"
+        "storage_accounts.go)",
+        "[10] [Impacket – dpapi.py](https://github.com/fortra/impacket)",
+        "[21] [Microsoft – ICertRequest::Submit](https://learn.microsoft.com/en-us/windows/win32/api/certcli/"
+        "nf-certcli-icertrequest-submit)",
+        "RoguePotato, PrintSpoofer, SharpEfsPotato, GodPotato",
+        "*ShellTorch* – **CVE-2023-43654**, **CVE-2022-1471**",
+        "**CVE-2024-49019** – “EKUwu” / ESC15",
+        "gnome-keyring-daemon",
+        "**frida-ios-dump**",
+    )
+    PROSE = (
+        "[9] [GKE audit logging](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/audit-logging)",
+        "[1] [Workflows overview](https://docs.cloud.google.com/workflows/docs/overview)",
+        "[3] [Abusing AzureHound](https://blog.example.com/abusing-azurehound)",
+        "[11] [Secrets (GitHub Actions)](https://docs.github.com/en/actions/concepts/security/secrets)",
+        "[28] [OpenVPN 2.7 manual](https://openvpn.net/community-docs/openvpn-2-7-manual.html)",
+        "Microsoft Graph PowerShell",
+        "CSP Violation/Detection",
+        "Import/export of PostgreSQL",
+        "read-only",
+        "end-to-end",
+        "Privilege Escalation",
+        "kubectl is used to list pods",
+    )
+
+    def test_identifier_names_may_stay_unchanged(self):
+        for source in self.NAMES:
+            segment = plan_page(source + "\n").segments[0]
+            self.assertTrue(identifier_name_copy(segment), source)
+            self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""), source)
+
+    def test_english_titles_and_phrases_still_need_a_translation(self):
+        for source in self.PROSE:
+            segment = plan_page(source + "\n").segments[0]
+            self.assertFalse(identifier_name_copy(segment), source)
+
+    def test_identifier_token_shapes(self):
+        for token in ("Get-MgGroup", "Az.Automation", "PostgreSQL/MySQL", "UDP/323", "Transact-SQL",
+                      "avahi-browse", "SQL", "doctl"):
+            self.assertTrue(identifier_token(token), token)
+        for token in ("Learn", "Violation/Detection", "built-in", "out-of-band", "IT", "Follow-up"):
+            self.assertFalse(identifier_token(token), token)
 
 
 class WaveRejectShapeTests(unittest.TestCase):
