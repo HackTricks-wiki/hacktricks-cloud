@@ -12,7 +12,7 @@ from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names,
+    validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, SPANISH_LEAF, spanish_leaf,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 from translator import check_page_structure
@@ -1170,3 +1170,65 @@ class SegmentTranslatorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishLeafTests(unittest.TestCase):
+    # Rows taken from the AWS DRS/MGN page that the Italian translation memory
+    # held in Spanish. Each row passed segment validation and the chapter was
+    # rejected as Spanish prose on every retry.
+    SOURCE = "The exported object is read from the attacker's own account (there is no event here)."
+    SPANISH = "El objeto exportado se lee desde la propia cuenta del atacante (no hay ningún evento aquí)."
+    LOCALIZED = {
+        "it": "L'oggetto esportato viene letto dall'account dell'attaccante (qui non c'è alcun evento).",
+        "pt": "O objeto exportado é lido a partir da própria conta do atacante (não há nenhum evento aqui).",
+        "fr": "L'objet exporté est lu depuis le propre compte de l'attaquant (il n'y a aucun événement ici).",
+    }
+
+    def test_spanish_leaf_is_rejected_for_other_languages(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        for language in ("it", "pt", "fr", "de", "hi"):
+            self.assertEqual(validate_segment(segment, self.SPANISH, language), (False, SPANISH_LEAF), language)
+        self.assertEqual(validate_segment(segment, self.SPANISH, "es"), (True, ""))
+
+    def test_matching_languages_are_accepted(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        for language, text in self.LOCALIZED.items():
+            self.assertEqual(validate_segment(segment, text, language), (True, ""), language)
+
+    def test_drs_spanish_rows_are_detected(self):
+        rows = [
+            "escribe el inventario de MGN (servidores de origen, aplicaciones, oleadas y su configuración) en un objeto del bucket.",
+            "MGN también permite lanzar **instancias de prueba/cambio** desde los volúmenes replicados.",
+            "**Impacto potencial:** exfiltración entre cuentas del inventario completo de migración de servidores "
+            "(un mapa detallado de la flota del objetivo) y —mediante lanzamientos de prueba/cambio— el mismo acceso "
+            "al disco completo de los servidores replicados que con DRS.",
+            "se registra con el destino en CloudTrail: la señal es una exportación cuyo propietario del bucket es una cuenta externa.",
+            "Alertar sobre la exportación a cualquier propietario de bucket ajeno a la organización.",
+        ]
+        for row in rows:
+            self.assertTrue(spanish_leaf(row), row)
+        for text in self.LOCALIZED.values():
+            self.assertFalse(spanish_leaf(text), text)
+        self.assertFalse(spanish_leaf("Usa el `--s3-bucket-owner`"))
+
+    def test_cached_spanish_row_is_dropped(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        memory = TranslationMemory({segment_cache_key(segment): self.SPANISH})
+        self.assertIsNone(memory.get_valid(segment, "it"))
+        memory = TranslationMemory({segment_cache_key(segment): self.LOCALIZED["it"]})
+        self.assertEqual(memory.get_valid(segment, "it"), self.LOCALIZED["it"])
+
+
+class ProtocolMessageLabelTests(unittest.TestCase):
+    def test_kerberos_message_label_may_stay_unchanged(self):
+        segment = plan_page("| **TGT / AS-REQ ↔ REP** | Proves the user to the KDC |\n|---|---|\n| a | b |\n").segments[0]
+        self.assertEqual(segment.original, "**TGT / AS-REQ ↔ REP**")
+        self.assertTrue(technical_literal_copy(segment))
+        self.assertEqual(validate_segment(segment, segment.masked, "hi"), (True, ""))
+        for label in ("**TGS-REQ / TGS-REP**", "**AS-REQ ↔ AS-REP**", "**KRB-ERROR**"):
+            self.assertTrue(technical_literal_copy(plan_page(label + "\n").segments[0]), label)
+
+    def test_hyphenated_english_words_still_need_translation(self):
+        for label in ("**AS-IS**", "**TGT / AS-REQ ↔ REP explained**", "**READ-ONLY / WRITE-ONLY**"):
+            segment = plan_page(label + "\n").segments[0]
+            self.assertFalse(technical_literal_copy(segment), label)

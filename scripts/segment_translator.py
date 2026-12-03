@@ -141,6 +141,7 @@ TECHNICAL_LITERAL_ATOM = re.compile(
     r"|[A-Za-z0-9_.-]+/[A-Za-z0-9_.+:-]+"
     r"|[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+"
     r"|[A-Za-z_]*[0-9][A-Za-z0-9_]*"
+    r"|[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)+(?![A-Za-z0-9])"
     r"|[A-Z]{2,}[A-Za-z0-9_]*"
     r"|[A-Za-z]+_[A-Za-z0-9_]+"
     r"|[a-z]+[A-Z][A-Za-z0-9]*"
@@ -317,6 +318,11 @@ def technical_literal_remainder(visible: str) -> str:
             is_path = match.start() > 0 and visible[match.start() - 1] == "/"
             if not (is_acronym_pair or is_path or re.search(r"[0-9._:-]", atom)):
                 return atom
+        if "-" in atom and atom.replace("-", "").isalnum() and atom.isupper():
+            # A protocol message name such as AS-REQ or TGS-REP is one
+            # identifier. Its parts may be words ("as"), so judge the whole.
+            parts = atom.split("-")
+            return " " if any(part.lower() not in COMMON_ENGLISH_WORDS for part in parts) else atom
         if atom.isalpha():
             if atom.isupper():
                 return atom if atom.lower() in COMMON_ENGLISH_WORDS else " "
@@ -1089,6 +1095,31 @@ REFERENCE_SHAPE_CHANGED = (
 )
 
 
+# Words that Spanish uses but Italian, Portuguese and French do not. One of
+# them plus a confident Spanish language guess marks a Spanish leaf.
+SPANISH_ONLY_WORDS = frozenset("""
+    el los las y también puede pueden cuando pero más están hay ningún ninguna muy según así
+    aquí ahora mediante cuyo cuya cuyos cuyas sin otra otro otras otros cualquier propia propio
+    usted ustedes nosotros ellos ellas hacia algún alguna aunque después donde
+""".split())
+SPANISH_LEAF = "Spanish text in a non-Spanish translation"
+
+
+def spanish_leaf(text: str) -> bool:
+    """Return True when a leaf of at least six words is Spanish prose.
+
+    The Italian translation memory once held Spanish rows for a whole AWS MGN
+    paragraph. Each row passed segment validation, and the chapter was then
+    rejected as Spanish prose on every retry. Tested on the published Italian,
+    Portuguese, French and German pages: every sentence this flags is Spanish.
+    """
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    if len(words) < 6 or not SPANISH_ONLY_WORDS.intersection(words):
+        return False
+    language, confidence = language_identifier().classify(" ".join(words))
+    return language == "es" and confidence >= 0.8
+
+
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -1129,6 +1160,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return False, "English prose copied"
     if copied_plain_english_run(segment, masked, language):
         return False, "English phrase copied"
+    if language != "es" and spanish_leaf(translated) and not spanish_leaf(original):
+        return False, SPANISH_LEAF
     linguistic = re.sub(r"https?://\S+", " ", translated)
     linguistic = TECHNICAL_TOKEN.sub(" ", linguistic)
     if english_segments(original) and wrong_language(linguistic, language):
