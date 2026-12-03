@@ -1288,8 +1288,31 @@ def _schema():
     }
 
 
+# A short leaf that comes back unchanged passes validation, because a heading
+# such as "Exploitation" or "Flutter" may correctly stay in English. The same
+# check also lets "Defensive guidance" or "Race timeline" through untranslated.
+# Words alone cannot separate the two, so every unchanged leaf with reader
+# words gets one batched second request that names the exception explicitly.
+COPY_REVIEW = (
+    "These rows came back unchanged in English. Translate each row into {language}. Return a row "
+    "unchanged only when every word in it is a product, tool, protocol, service, file, or "
+    "vulnerability name, or a security term that {language} readers normally write in English."
+)
+
+
+def unchanged_reader_copy(segment: Segment, masked: str, language: str) -> bool:
+    """Return True when a valid candidate repeats source words that readers see."""
+    if language == "en":
+        return False
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    if syntax.sub("", segment.masked).strip() != syntax.sub("", masked).strip():
+        return False
+    visible = re.sub(r"<c(\d+)>.*?</c\1>", " ", segment.masked, flags=re.S) if segment.tagged else segment.masked
+    return bool(re.search(r"[A-Za-z]{3,}", technical_literal_remainder(syntax.sub(" ", visible))))
+
+
 def request_segments(client, model: str, language: str, segments: list[Segment], *, usage=None,
-                     feedback=None, previous=None, effort=None):
+                     feedback=None, previous=None, effort=None, review_copies=False):
     """Ask for a numbered JSON array; fall back if the model lacks json_schema."""
     request = [{**{"id": segment.ident, "text": segment.masked},
                 **({"context": segment.context} if segment.context else {})}
@@ -1357,6 +1380,8 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             f"{missing_guidance}{link_guidance} "
             f"Previous response: {(previous or '')[:500]}"
         )})
+    if review_copies:
+        messages.append({"role": "system", "content": COPY_REVIEW.format(language=language)})
     messages.append({"role": "user", "content": json.dumps({"segments": request}, ensure_ascii=False)})
     arguments = {"model": model, "messages": messages, "temperature": 1}
     if model == "gpt-6-luna":
@@ -1388,6 +1413,27 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
     return translated
 
 
+def review_unchanged_copies(client, model: str, language: str, copies: list[Segment],
+                            translated: dict[str, str], usage, pending_updates) -> None:
+    """Ask once more for leaves the model returned unchanged; keep the copy if the answer fails."""
+    if not copies:
+        return
+    try:
+        answers = request_segments(client, model, language, copies, usage=usage, review_copies=True)
+    except (ValueError, KeyError) as error:
+        print(f"Unchanged-copy review skipped: {error}", flush=True)
+        return
+    for segment in copies:
+        candidate = normalize_edge_whitespace(segment, answers[segment.ident])
+        candidate = restore_tag_boundary_spaces(segment, candidate)
+        candidate = escape_new_block_marker(segment, candidate)
+        if not validate_segment(segment, candidate, language)[0]:
+            continue
+        translated[segment.ident] = render_translated_segment(segment, candidate)
+        if pending_updates is not None:
+            pending_updates[segment_cache_key(segment)] = candidate
+
+
 def translate_page(source: str, language: str, model: str, client, *, fallback_model=None, usage=None,
                    chunk_size=24, memory: TranslationMemory | None = None, pending_updates: dict[str, str] | None = None,
                    only_segment: str | None = None):
@@ -1399,6 +1445,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
     retried = 0
     degraded = 0
     cache_hits = 0
+    reviewed_copies = 0
     batches: list[list[Segment]] = []
     for segment in plan.segments:
         if (batches and len(batches[-1]) >= chunk_size
@@ -1410,6 +1457,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
         batches[-1].append(segment)
     for batch_index, batch in enumerate(batches):
         chunk = []
+        copies = []
         for segment in batch:
             if only_segment is not None and segment.ident != only_segment:
                 translated[segment.ident] = segment.original
@@ -1420,7 +1468,11 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
             else:
                 translated[segment.ident] = render_translated_segment(segment, cached)
                 cache_hits += 1
+                if unchanged_reader_copy(segment, cached, language):
+                    copies.append(segment)
         if not chunk:
+            review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates)
+            reviewed_copies += len(copies)
             continue
         try:
             initial = request_segments(client, model, language, chunk, usage=usage)
@@ -1511,9 +1563,13 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 translated[segment.ident] = render_translated_segment(segment, candidate)
                 if pending_updates is not None:
                     pending_updates[segment_cache_key(segment)] = candidate
+                if unchanged_reader_copy(segment, candidate, language):
+                    copies.append(segment)
+        review_unchanged_copies(client, model, language, copies, translated, usage, pending_updates)
+        reviewed_copies += len(copies)
     normalize_fragment_boundaries(plan, translated, language)
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
     return output, {"segments": 1 if only_segment is not None else len(plan.segments), "retried": retried,
-                    "degraded_to_plain": degraded, "cache_hits": cache_hits,
+                    "degraded_to_plain": degraded, "cache_hits": cache_hits, "reviewed_copies": reviewed_copies,
                     "bare_space_splits": sum(item.bare_space_split for item in plan.segments)}
