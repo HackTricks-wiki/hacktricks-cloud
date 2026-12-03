@@ -73,6 +73,25 @@ TECHNICAL_REFERENCE = re.compile(
     r"\[[0-9]+\] \[(?:gcloud|kubectl|docker|aws|az|terraform|git|curl|pip|npm|npx)\b[^]]*\]\([^)]+\)",
     re.I,
 )
+
+
+def technical_only_leaf(raw: str) -> bool:
+    """Keep code-like labels and citation titles byte-exact instead of translating them."""
+    value = raw.strip()
+    reference = re.match(r"^\[[0-9]+\] \[([^\]\n]+)\]\(", value)
+    if reference and ("/" in reference[1] or re.search(r"[A-Za-z][A-Za-z-]*\(\)", reference[1])):
+        return True
+    if (re.fullmatch(r"\S+(?:\s*/\s*\S+)*", value)
+            and re.search(r"==|[;()]|[A-Za-z][A-Za-z0-9]*\.[A-Za-z0-9]|[A-Za-z]+\d", value)
+            and not re.search(r"[.!?]$", value)):
+        return True
+    lines = [line.replace("**", "").replace("`", "").replace("\\", "").strip()
+             for line in value.splitlines()]
+    return bool(len(lines) > 1 and all(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\([^\n]*\))?;?", line) for line in lines
+    ) and any("(" in line or ";" in line for line in lines))
+
+
 TECHNICAL_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Za-z][A-Za-z0-9]*(?:[._/:][A-Za-z0-9-]+)+"
     r"|[A-Za-z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+"
@@ -586,7 +605,7 @@ def plan_page(source: str) -> PagePlan:
         if start < previous_end:
             continue
         raw = source[start:end]
-        if TECHNICAL_REFERENCE.fullmatch(raw.strip()):
+        if TECHNICAL_REFERENCE.fullmatch(raw.strip()) or technical_only_leaf(raw):
             continue
         bare_link = re.fullmatch(r"\[(https?://[^\]\r\n]+)\]\((?:<([^\r\n]+)>|([^\r\n]+))\)", raw.strip())
         if bare_link and bare_link[1] == (bare_link[2] or bare_link[3]):

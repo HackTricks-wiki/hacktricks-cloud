@@ -242,7 +242,8 @@ class SegmentTranslatorTests(unittest.TestCase):
     def test_repairs_code_closing_tag_fused_with_korean_particle(self):
         source = (Path(__file__).resolve().parents[1] /
                   "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-compute-post-exploitation.md")
-        segment = next(item for item in plan_page(source.read_text()).segments if item.ident == "0410")
+        segment = next(item for item in plan_page(source.read_text()).segments
+                       if "roles/owner" in item.original and "compute.routers.create" in item.original)
         candidate = ("<x0/><x1/><b2>기본 <c3>roles/editor</c3> 역할은 라우터/경로 변조 도구 전체를 사용할 수 있습니다.</b2> "
                      "<c5>compute.routers.create/update/delete/use/updateRoutePolicy</c5>와 "
                      "<c6>compute.routes.create/delete</c6>는 모두 <b7><c8>roles/editor</c8></b7> "
@@ -561,6 +562,22 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(plan_page("roles/iam.serviceAccountTokenCreator\n").segments, ())
         self.assertEqual(plan_page("compute.instances.get\n").segments, ())
         self.assertTrue(plan_page("Metadata access\n").segments)
+
+    def test_code_like_labels_and_citation_titles_are_not_translated(self):
+        technical = (
+            '**system("ls");**\\\n**`ls`;**\\\n**shell_exec("ls");**',
+            'director.lastName==Nolan;year=ge=2000;year=lt=2010',
+            '[19] [fl0mb/HTTP2-CONNECT-Tunnel](https://github.com/fl0mb/HTTP2-CONNECT-Tunnel)\n'
+            '{{#include ../../banners/hacktricks-training.md}}',
+            '[10] [MDN: image-set()](https://developer.mozilla.org/en-US/docs/Web/CSS/image/image-set)',
+            'NetNTLMv1 / NetNTLMv1+ESS',
+        )
+        for source in technical:
+            with self.subTest(source=source[:60]):
+                self.assertEqual(plan_page(source).segments, ())
+        for source in ('Metadata access', 'The attacker can use image-set() to read a secret.'):
+            with self.subTest(source=source):
+                self.assertTrue(plan_page(source).segments)
 
     def test_soft_break_can_be_replaced_with_space(self):
         source = "The first line\ncontinues on the second line.\n"
