@@ -449,6 +449,51 @@ class SegmentTranslatorTests(unittest.TestCase):
                      "because the attacker can read every secret in the vault。")
         self.assertEqual(validate_segment(segment, candidate, "ja"), (False, "English phrase copied"))
 
+    SPANISH_CITED_TITLE = ("[**La casa de papel. HackOn CTF 2024**]"
+                           "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
+                           "<sup>[[3]](#references)</sup>")
+
+    def test_cited_spanish_title_stays_exact_in_spanish(self):
+        source = f"- {self.SPANISH_CITED_TITLE}\n"
+        segment = plan_page(source).segments[0]
+        self.assertEqual(segment.original, self.SPANISH_CITED_TITLE)
+        self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "es", "test-model", client)
+        self.assertEqual(output, source)
+        self.assertEqual(stats["retried"], 0)
+
+    def test_copied_english_sentence_is_still_rejected_in_spanish(self):
+        sentence = ("The attacker can overwrite the bk_nextsize pointer of a chunk that is "
+                    "already in the large bin.")
+        url = "https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/"
+        for source in (
+            sentence,
+            f"{self.SPANISH_CITED_TITLE} {sentence}",
+            f"{sentence} {self.SPANISH_CITED_TITLE}",
+            f"[**La casa de papel. {sentence}**]({url})<sup>[[3]](#references)</sup>",
+        ):
+            with self.subTest(source=source[:40]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+
+    def test_untranslated_english_cited_link_label_is_rejected(self):
+        url = "https://example.test/write-up"
+        for label in ("**How the attacker abuses the large bin to overwrite memory**",
+                      "**Exploiting large bin attack in glibc**",
+                      "Large bin attack explained"):
+            with self.subTest(label=label):
+                segment = plan_page(f"- [{label}]({url})<sup>[[3]](#references)</sup>\n").segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+        # The exemption needs the citation and an already-localized target title.
+        uncited = plan_page("- [**La casa de papel. HackOn CTF 2024**](https://example.test/a)\n").segments[0]
+        self.assertEqual(validate_segment(uncited, uncited.masked, "es"), (False, "English prose copied"))
+        cited = plan_page(f"- {self.SPANISH_CITED_TITLE}\n").segments[0]
+        self.assertEqual(validate_segment(cited, cited.masked, "en"), (False, "English prose copied"))
+
     def test_short_copied_english_clause_in_chinese_is_rejected(self):
         source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
         segment = plan_page(source).segments[0]

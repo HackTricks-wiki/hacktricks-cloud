@@ -248,7 +248,7 @@ def chapter_validation_problems(original, localized, language):
         return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
                 [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
 
-    problems = markdown_problems(original, localized, allow_source_aliases=True)
+    problems = markdown_problems(original, localized, allow_source_aliases=True, allow_code_reorder=True)
     if protected_sections(original) != protected_sections(localized):
         problems.append("changed Markdown code blocks or mdBook directives")
     if (copied_prose(original, localized) or copied_sentence(original, localized)

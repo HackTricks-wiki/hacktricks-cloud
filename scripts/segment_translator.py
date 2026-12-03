@@ -20,8 +20,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from translation_quality import (
-    copied_prose, copied_sentence, english_segments, language_identifier, markdown_line_offsets,
-    markdown_problems, parsed_markdown, wrong_language,
+    ENGLISH_FUNCTION_WORDS, copied_prose, copied_sentence, english_segments, language_identifier,
+    markdown_line_offsets, markdown_problems, parsed_markdown, wrong_language,
 )
 
 
@@ -930,6 +930,34 @@ def normalize_fragment_boundaries(plan: PagePlan, translated: dict[str, str], la
                 translated[right.ident] = beginning
 
 
+# A leaf that is only a cited link, such as
+# "[**La casa de papel. HackOn CTF 2024**](url)<sup>[[3]](#references)</sup>".
+# The label is the title of the cited work, so it is kept exactly when it is
+# already written in the target language.
+CITED_TITLE_LEAF = re.compile(
+    r"\[(?P<emphasis>\*\*|\*|__|_|)(?P<title>[^\[\]*_\r\n]+)(?P=emphasis)\]\(https?://[^\s()]+\)"
+    r"<sup>\[\[[0-9]+\]\]\(#references\)</sup>"
+)
+
+
+def localized_cited_title(segment: Segment, language: str) -> bool:
+    """Accept an unchanged cited title only when it is already in the target language."""
+    match = CITED_TITLE_LEAF.fullmatch(segment.original.strip())
+    if not match or language == "en":
+        return False
+    words = re.findall(r"[^\W\d_]+", match["title"].casefold())
+    # English function words mean the label explains something and needs translation.
+    # Without them, english_segments() cannot match the leaf, so the later
+    # copied_prose()/copied_sentence() check also leaves the accepted title alone.
+    if len(words) < 2 or not ENGLISH_FUNCTION_WORDS.isdisjoint(words):
+        return False
+    # Short titles give low absolute confidence, so compare only the target
+    # language against English and require a clear target-language result.
+    ranks = dict(language_identifier().rank(" ".join(words)))
+    target, english = ranks.get(language, 0.0), ranks.get("en", 0.0)
+    return target > 0 and target >= 0.99 * (target + english)
+
+
 def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
     try:
         candidate = unmask_inline(segment, masked)
@@ -957,7 +985,7 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
     technical_reference_title = bool(reference and len(reference[1].split()) == 1)
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
-            and not technical_reference_title):
+            and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
