@@ -63,6 +63,54 @@ class FreshRetryTests(unittest.TestCase):
         self.assertEqual(seen, [None, memory, memory])
 
 
+    def test_cached_leaves_that_fail_page_validation_are_translated_again(self):
+        source = ("# Guide\n\nAttackers can read every secret stored in the vault when the access policy "
+                  "grants list permissions to the whole tenant.\n")
+        italian = ("# Guida\n\nGli attaccanti possono leggere ogni segreto archiviato nel vault quando la "
+                   "policy di accesso concede permessi di elenco all'intero tenant.\n")
+        calls = []
+
+        class Memory:
+            forgotten = set()
+
+            def forget(self, keys):
+                self.forgotten |= set(keys)
+
+            def record_updates(self, updates):
+                pass
+
+        def fake_translate_page(content, language, model, client, **options):
+            calls.append(options["memory"])
+            if options["memory"] is not None:
+                # Every leaf comes from the cache and the page is still English.
+                return content, {"cache_hits": 2}
+            return italian, {"cache_hits": 0}
+
+        memory = Memory()
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            Path("src").mkdir()
+            Path("src/a.md").write_text(source, encoding="utf-8")
+            output = Path(root, "out/src/a.md")
+            with patch("segment_translator.translate_page", fake_translate_page), \
+                    patch.dict(os.environ, {"TRANSLATOR_MODE": "segment"}), patch("builtins.print"):
+                translator.translate_file("Italian", "src/a.md", str(output), "model", None,
+                                          branch="it", memory=memory)
+            self.assertIn("Gli attaccanti", output.read_text(encoding="utf-8"))
+        self.assertEqual(calls, [memory, None])
+        self.assertEqual(len(memory.forgotten), 2)
+
+        # Without cached leaves, the failing page is rejected, not published.
+        calls.clear()
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            Path("src").mkdir()
+            Path("src/a.md").write_text(source, encoding="utf-8")
+            with patch("segment_translator.translate_page", lambda content, *a, **o: (content, {"cache_hits": 0})), \
+                    patch.dict(os.environ, {"TRANSLATOR_MODE": "segment"}), patch("builtins.print"), \
+                    self.assertRaisesRegex(RuntimeError, "untranslated"):
+                translator.translate_file("Italian", "src/a.md", os.path.join(root, "out/src/a.md"), "model", None,
+                                          branch="it", memory=memory)
+
+
 class TranslationBatchTests(unittest.TestCase):
     def test_reject_summary_omits_source_prose_and_marks_second_attempt(self):
         error = RuntimeError(

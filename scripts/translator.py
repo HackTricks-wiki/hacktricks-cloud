@@ -1343,7 +1343,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
     if mode not in {"segment", "legacy"}:
         raise ValueError(f"Unsupported TRANSLATOR_MODE: {mode}")
     if mode == "segment":
-        from segment_translator import translate_page as translate_segment_page
+        from segment_translator import plan_page, segment_cache_key, translate_page as translate_segment_page
 
         started = time.time()
         pending_updates = {}
@@ -1359,18 +1359,33 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
         succeeded = False
         try:
-            translated_content, stats = translate_segment_page(
-                content, branch or language, model, client, fallback_model=fallback_model,
-                usage=capture_segment_usage,
-                memory=None if fresh_retry(file_path) else memory, pending_updates=pending_updates,
-            )
-            translated_content, problems = check_page_structure(
-                content, translated_content, branch, allow_inline_reorder=True)
-            if problems:
+            page_memory = None if fresh_retry(file_path) else memory
+            while True:
+                translated_content, stats = translate_segment_page(
+                    content, branch or language, model, client, fallback_model=fallback_model,
+                    usage=capture_segment_usage, memory=page_memory, pending_updates=pending_updates,
+                )
+                translated_content, problems = check_page_structure(
+                    content, translated_content, branch, allow_inline_reorder=True)
+                if not problems:
+                    translated_content = preserve_source_heading_anchors(content, translated_content)
+                    translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
+                    # Publish only what the backlog verification accepts afterwards.
+                    problems = chapter_validation_problems(content, translated_content, branch or language)
+                if not problems:
+                    break
+                if page_memory is not None and stats.get("cache_hits"):
+                    # Each cached leaf passed on its own, yet the page fails, for
+                    # example short leaves in another language that only the
+                    # whole page reveals. Translate every leaf again once.
+                    print(f"Retranslating {file_path} without cached leaves after page validation failed: "
+                          f"{', '.join(problems)}", flush=True)
+                    memory.forget(pending_updates.keys() | {segment_cache_key(item) for item in plan_page(content).segments})
+                    page_memory = None
+                    pending_updates.clear()
+                    continue
                 save_failed_translation_candidate(file_path, translated_content, branch or language)
                 raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
-            translated_content = preserve_source_heading_anchors(content, translated_content)
-            translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
             os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
             with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
                 output.write(translated_content)
