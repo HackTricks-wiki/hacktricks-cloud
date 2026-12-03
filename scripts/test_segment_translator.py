@@ -584,6 +584,22 @@ class SegmentTranslatorTests(unittest.TestCase):
                 self.assertEqual(validate_segment(segment, segment.masked, "es"),
                                  (False, "English prose copied"))
 
+    def test_space_inside_a_leading_bold_tag_does_not_move_the_list_content_column(self):
+        # Hindi wave 47132806381 rejected aws-codebuild-untrusted-pr-webhook-bypass.md: the model
+        # wrote "<b0> <c1>EVENT</c1> ...", the space moved before "**", and "1.  **" un-nested
+        # the sub-list below the item.
+        source = ("1. **`EVENT` filters allow untrusted triggers**\n"
+                  "   - Common risky events: `PUSH`.\n")
+        plan = plan_page(source)
+        item = next(segment for segment in plan.segments if "untrusted" in segment.original)
+        candidate = "<b0> <c1>EVENT</c1> फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं</b0>"
+        repaired = restore_tag_boundary_spaces(item, normalize_edge_whitespace(item, candidate))
+        self.assertEqual(repaired, "<b0><c1>EVENT</c1> फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं</b0>")
+        self.assertEqual(unmask_inline(item, repaired), "**`EVENT` फ़िल्टर अविश्वसनीय ट्रिगर की अनुमति देते हैं**")
+        # A space the source leaf has at its edge is kept.
+        trailing = "<b0><c1>EVENT</c1> फ़िल्टर</b0> "
+        self.assertEqual(restore_tag_boundary_spaces(item, trailing), "<b0><c1>EVENT</c1> फ़िल्टर</b0>")
+
     QUOTED_SPANISH_TITLE = ("- [**HackOn CTF 2024 “La casa de papel” challenge**]"
                             "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
                             "<sup>[[3]](#references)</sup>\n")
