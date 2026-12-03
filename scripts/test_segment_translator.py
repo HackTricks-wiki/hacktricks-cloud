@@ -1379,6 +1379,28 @@ class ProtocolMessageLabelTests(unittest.TestCase):
             self.assertFalse(technical_literal_copy(segment), label)
 
 
+class CodeLikeLeafCopyTests(unittest.TestCase):
+    # Leaves rejected as "English prose copied" in main wave 47147961975
+    # (uk/el stack-shellcode segment 0051, hi electron snapshot segment 0038).
+    def test_register_assignment_and_command_line_may_stay_unchanged(self):
+        for source in ("R9  = flProtect = PAGE_EXECUTE_READWRITE (0x40)",
+                       'npx -y electron-mksnapshot@37.2.6 "/abs/path/to/payload.js"',
+                       "sudo docker run --rm -it alpine sh",
+                       "RDX = dwSize"):
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertTrue(technical_literal_copy(segment))
+                self.assertEqual(validate_segment(segment, segment.masked, "uk"), (True, ""))
+
+    def test_prose_around_identifiers_and_flags_still_needs_translation(self):
+        for source in ("curl -s is used to hide progress", "npm -g install of the tool",
+                       "Set lpAddress to NULL", "iPhone backups contain data", "Use ls to list files"):
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertFalse(technical_literal_copy(segment))
+                self.assertFalse(validate_segment(segment, segment.masked, "uk")[0])
+
+
 class RawHtmlTableCellTests(unittest.TestCase):
     # Shape of the PCR table in aws-nitro-enum.md. Its cells were never
     # planned, so the Japanese chapter kept them in English and failed
@@ -1572,3 +1594,23 @@ class WindowsPathAtomTests(unittest.TestCase):
             "- Configuración de GPO/registro en HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
             "y ...\\WindowsUpdate\\AU:\n\n"
             "Cópialo en C:\\Windows\\Temp\\ como DOMAIN\\user desde \\\\DC01\\share\\run.bat. Mantén snake\\_case.\n"))
+
+
+class EmphasizedWindowsPathTests(unittest.TestCase):
+    # Main windows-local-privilege-escalation README, ko segment 0413: the path
+    # atoms swallowed the "_" delimiters, the Korean particle glued to the
+    # closing "_" ("<x2/>의"), and the italics stopped rendering on every retry.
+    SOURCE = "For example, for the path _C:\\Program Files\\Some Folder\\Service.exe_ Windows will try to execute:\n"
+
+    def test_emphasis_delimiters_stay_outside_the_path_atoms(self):
+        segment = plan_page(self.SOURCE).segments[0]
+        self.assertEqual(segment.masked, "For example, for the path <i0><x1/> <x2/> <x3/></i0> Windows will try to execute:")
+        self.assertEqual(segment.protected[1:4], ("C:\\Program", "Files\\Some", "Folder\\Service.exe"))
+
+    def test_korean_particle_after_the_italic_path_keeps_the_emphasis(self):
+        korean = "예를 들어 경로 <i0><x1/> <x2/> <x3/></i0>의 경우 Windows는 다음을 실행하려고 합니다:"
+        completions = FakeCompletions(lambda _ident, _text, _attempt: korean)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "ko", "test-model", client)
+        self.assertIn("C:\\Program Files\\Some Folder\\Service.exe", output)
+        self.assertEqual(markdown_problems(self.SOURCE, output), [])

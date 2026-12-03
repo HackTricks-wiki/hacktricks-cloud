@@ -43,9 +43,11 @@ INLINE_HTML_PATTERN = (
 # C:\Windows\System32, ...\WindowsUpdate\AU, DOMAIN\user or \\DC01\share is one
 # atom. Masking each backslash escape alone would split it into fragments
 # such as "OFTWARE<x1/>olicies" that the model cannot read or keep intact.
-_WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9_$%{}-]"
+# A path never starts or ends with "_", so _C:\Program Files\x.exe_ keeps its
+# emphasis delimiters outside the atom and the italics still render.
+_WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9$%{}-]"
 WINDOWS_PATH_PATTERN = (rf"(?:\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
-                        rf"|(?<![\w$%.:\\-])[A-Za-z0-9_$%.:-]+(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
+                        rf"|(?<![A-Za-z0-9$%.:\\-])[A-Za-z0-9$%.:-][A-Za-z0-9_$%.:-]*(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
 PROTECTED = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
@@ -337,10 +339,35 @@ def technical_literal_remainder(visible: str) -> str:
         if atom.isalpha():
             if atom.isupper():
                 return atom if atom.lower() in COMMON_ENGLISH_WORDS else " "
+            if LOWER_CAMEL_IDENTIFIER.fullmatch(atom):
+                # flProtect, lpAddress, dwSize: an API parameter name, not a word.
+                return " "
             return " " if atom.islower() and atom in CLI_LITERAL_NAMES else atom
         return " "
 
     return TECHNICAL_LITERAL_ATOM.sub(strip_atom, visible)
+
+
+LOWER_CAMEL_IDENTIFIER = re.compile(r"[a-z]+[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]*)*")
+COMMAND_OPTION = re.compile(r"--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=\S*)?")
+
+
+def command_line_copy(visible: str) -> bool:
+    """Accept a leaf that is one shell command, such as a list item showing
+    'npx -y electron-mksnapshot@37.2.6 "/abs/path/to/payload.js"'.
+
+    It must start with a known CLI program (optionally after sudo), pass at
+    least one option flag, and have no English function word among its bare
+    arguments, so "curl -s is used to hide progress" still needs a translation.
+    """
+    tokens = re.findall(r"\"[^\"\n]*\"|'[^'\n]*'|\S+", visible.strip())
+    if tokens[:1] == ["sudo"]:
+        tokens = tokens[1:]
+    if len(tokens) < 2 or not re.fullmatch(rf"(?:{CLI_PROGRAMS}|{'|'.join(sorted(CLI_LITERAL_NAMES))})", tokens[0]):
+        return False
+    if not any(COMMAND_OPTION.fullmatch(token) for token in tokens[1:]):
+        return False
+    return not any(token.casefold() in ENGLISH_FUNCTION_WORDS for token in tokens[1:] if token.isalpha())
 
 
 REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
@@ -408,6 +435,8 @@ def technical_literal_copy(segment: Segment) -> bool:
     """Exempt an unchanged leaf only when its visible text has no reader words."""
     syntax = TAG_TOKEN if segment.tagged else MARKER
     visible = syntax.sub(" ", segment.masked)
+    if command_line_copy(visible):
+        return True
     remainder = technical_literal_remainder(visible)
     return bool(re.search(r"[A-Za-z]", visible) and not re.search(r"[A-Za-z]", remainder))
 
