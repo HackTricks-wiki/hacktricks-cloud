@@ -14,6 +14,7 @@ import subprocess
 import tiktoken
 from requests.exceptions import RequestException
 import concurrent.futures
+import threading
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
@@ -38,6 +39,8 @@ from translation_quality import (
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
     cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
 )
+
+SEGMENT_COST_LOG_LOCK = threading.Lock()
 
 
 MASTER_BRANCH = "master"
@@ -1337,32 +1340,43 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             token_usage["cached_input"] += getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
             token_usage["requests"] += 1
 
-        translated_content, stats = translate_segment_page(
-            content, branch or language, model, client, fallback_model=fallback_model,
-            usage=capture_segment_usage,
-            memory=memory, pending_updates=pending_updates,
-        )
-        translated_content, problems = check_page_structure(content, translated_content, branch)
-        if problems:
-            save_failed_translation_candidate(file_path, translated_content, branch or language)
-            raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
-        translated_content = preserve_source_heading_anchors(content, translated_content)
-        translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
-        os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
-        with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
-            output.write(translated_content)
-        if memory is not None:
-            memory.record_updates(pending_updates)
-        print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
-        if model == "gpt-6-luna":
-            uncached = token_usage["input"] - token_usage["cached_input"]
-            token_usage["estimated_usd"] = round(
-                (uncached * 0.10 + token_usage["cached_input"] * 0.01 + token_usage["output"] * 0.50) / 1_000_000,
-                6,
+        succeeded = False
+        try:
+            translated_content, stats = translate_segment_page(
+                content, branch or language, model, client, fallback_model=fallback_model,
+                usage=capture_segment_usage,
+                memory=memory, pending_updates=pending_updates,
             )
-        print(f"Segment translation cost {file_path}: {json.dumps(token_usage)}", flush=True)
-        print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
-        return
+            translated_content, problems = check_page_structure(content, translated_content, branch)
+            if problems:
+                save_failed_translation_candidate(file_path, translated_content, branch or language)
+                raise RuntimeError(f"Page {file_path}: {', '.join(problems)}")
+            translated_content = preserve_source_heading_anchors(content, translated_content)
+            translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
+            os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
+            with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
+                output.write(translated_content)
+            if memory is not None:
+                memory.record_updates(pending_updates)
+            print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
+            print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
+            succeeded = True
+            return
+        finally:
+            if model == "gpt-6-luna":
+                uncached = token_usage["input"] - token_usage["cached_input"]
+                token_usage["estimated_usd"] = round(
+                    (uncached * 0.10 + token_usage["cached_input"] * 0.01 + token_usage["output"] * 0.50) / 1_000_000,
+                    6,
+                )
+            record = {"language": branch or language, "path": file_path, "model": model,
+                      "success": succeeded, **token_usage}
+            print(f"Segment translation cost {file_path}: {json.dumps(record)}", flush=True)
+            if cost_log := os.environ.get("TRANSLATION_COST_LOG"):
+                with SEGMENT_COST_LOG_LOCK:
+                    Path(cost_log).parent.mkdir(parents=True, exist_ok=True)
+                    with open(cost_log, "a", encoding="utf-8") as resource:
+                        resource.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     content_chunks = split_text(content, model)
     start_time = time.time()

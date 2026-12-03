@@ -401,6 +401,7 @@ jobs:
       BRANCH:   ${{ matrix.branch }}
       TRANSLATOR_MODE: segment
       TRANSLATION_MEMORY_FILE: /tmp/translation-memory.jsonl.gz
+      TRANSLATION_COST_LOG: /tmp/translation-costs.jsonl
 
     steps:
       - name: Wait for build_master to start
@@ -726,6 +727,32 @@ jobs:
           if [[ -s "$TRANSLATION_MEMORY_FILE" ]]; then
             aws s3 cp "$TRANSLATION_MEMORY_FILE" "s3://hacktricks-cloud/_translation-memory/${BRANCH}.jsonl.gz" --only-show-errors
           fi
+
+      - name: Upload per-page translation costs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: translation-costs-${{ matrix.branch }}
+          path: /tmp/translation-costs.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Summarize translation batch cost
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          path = Path(os.environ["TRANSLATION_COST_LOG"])
+          rows = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+          total = sum(row.get("estimated_usd", 0) for row in rows)
+          summary = f"{os.environ['BRANCH']}: {len(rows)} pages attempted, {sum(row['success'] for row in rows)} passed, estimated Luna cost ${total:.6f}"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+              report.write(summary + "\n")
+          PY
 
       - name: Push search index to hacktricks-searchindex repo
         if: ${{ !inputs.retry_only && !inputs.navigation_only && !inputs.landing_only }}
