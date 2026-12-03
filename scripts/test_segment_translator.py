@@ -249,6 +249,20 @@ class SegmentTranslatorTests(unittest.TestCase):
                           if message["role"] == "system")
         self.assertIn("Keep some translated prose outside", system)
 
+    def test_retry_names_missing_bold_and_punctuation_only_tags(self):
+        source = ("Use **@import** with **blind page CSS** "
+                  "[**blind-css-exfiltration**](https://example.test/tool)**.**")
+        segment = plan_page(source).segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "ja", [segment],
+                         feedback="protected Markdown changed",
+                         previous="<b0>@import</b0> <a4><b5>blind-css-exfiltration</b5></a4><b8>。</b8>")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("Missing source tags: <b2>, </b2>", system)
+        self.assertIn("bold tags that wrap only punctuation", system)
+
     def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
         source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
         segment = plan_page(source).segments[0]

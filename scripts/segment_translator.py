@@ -893,6 +893,22 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
         )},
     ]
     if feedback:
+        missing_guidance = ""
+        if len(segments) == 1 and previous:
+            expected = TAG_TOKEN.findall(segments[0].masked)
+            observed = TAG_TOKEN.findall(previous)
+            missing = [tag for tag in expected if tag not in observed]
+            if missing:
+                missing_guidance = f" Missing source tags: {', '.join(missing)}. Include each exactly once."
+            punctuation_pairs = [f"<{kind}{opener}>... </{kind}{opener}>"
+                                 for kind, opener, closer, _bang in segments[0].tag_pairs
+                                 if kind == "b" and closer < len(segments[0].protected)
+                                 and segments[0].protected[opener] == "**"
+                                 and segments[0].protected[closer] == "**"
+                                 and re.search(rf"<b{opener}>[.!?。！？]+</b{opener}>", segments[0].masked)]
+            if punctuation_pairs:
+                missing_guidance += (" Source bold tags that wrap only punctuation must still wrap only "
+                                     "translated punctuation: " + ", ".join(punctuation_pairs) + ".")
         link_guidance = (
             " The source has reader prose outside a link label. Keep some translated prose outside the "
             "<aN> pair, and translate the link label separately."
@@ -901,8 +917,8 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
         messages.append({"role": "system", "content": (
             f"A previous translation failed validation: {feedback[:300]}. "
             "Correct only that segment. Keep every protected tag and Markdown delimiter, "
-            "with inline code and link targets in the source order. "
-            f"{link_guidance} "
+            "with inline code and link targets attached to their source phrases. "
+            f"{missing_guidance}{link_guidance} "
             f"Previous response: {(previous or '')[:500]}"
         )})
     messages.append({"role": "user", "content": json.dumps({"segments": request}, ensure_ascii=False)})
