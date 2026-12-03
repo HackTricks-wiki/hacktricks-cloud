@@ -17,7 +17,7 @@ from collections import Counter
 from errno import ENAMETOOLONG
 from html import escape, unescape
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -262,6 +262,25 @@ def chapter_validation_problems(original, localized, language):
     return problems
 
 
+def save_rejected_chapter(language, path, localized):
+    """Keep the localized chapter that failed validation for the diagnostic artifact.
+
+    A later workflow step copies each rejected path from the checked-out
+    English source when nothing was saved, so without this the artifact shows
+    the English page instead of the rejected translation.
+    """
+    directory = os.environ.get("TRANSLATION_DIAGNOSTIC_DIR")
+    parts = PurePosixPath(path).parts
+    if not directory or not parts or parts[0] != "src" or ".." in parts:
+        return
+    try:
+        target = Path(directory, language, *parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(localized, encoding="utf-8")
+    except OSError as error:
+        print(f"Could not save rejected chapter {path}: {error}")
+
+
 def verify_requested_translations(branch, source_ref, requested):
     source = markdown_blobs(source_ref)
     chapters = requested_chapter_paths(source, requested)
@@ -277,6 +296,7 @@ def verify_requested_translations(branch, source_ref, requested):
         original, localized = texts[source[path]], texts[existing[path]]
         problems = chapter_validation_problems(original, localized, language)
         if problems:
+            save_rejected_chapter(language, path, localized)
             raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: verified {len(chapters)} requested translations for {source_ref}")
 

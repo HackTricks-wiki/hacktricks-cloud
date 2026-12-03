@@ -303,8 +303,14 @@ class TranslationBacklogTests(unittest.TestCase):
         backlog.record_translations("master", [str(chapter)], {})
         self.git("add", "src", str(backlog.STATE_PATH))
         self.git("commit", "-m", "Stage a reviewed Chinese chapter")
-        with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
-            backlog.verify_requested_translations("zh", "master", {str(chapter)})
+        localized = chapter.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as diagnostics, \
+                patch.dict(os.environ, {"TRANSLATION_DIAGNOSTIC_DIR": diagnostics}):
+            with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
+                backlog.verify_requested_translations("zh", "master", {str(chapter)})
+            # The artifact keeps the rejected translation, not the English source.
+            saved = Path(diagnostics, "zh", "src", "old.md")
+            self.assertEqual(saved.read_text(encoding="utf-8"), localized)
 
     def test_detailed_audit_resolves_local_images_against_the_language_commit(self):
         self.git("checkout", "-b", "fr")

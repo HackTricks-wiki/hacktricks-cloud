@@ -13,6 +13,7 @@ from segment_translator import (
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
+    SPANISH_LEAF, spanish_leaf,
 )
 from translation_quality import copied_prose, copied_reader_labels, markdown_problems, reader_text
 from translator import check_page_structure
@@ -1223,3 +1224,123 @@ class RawHtmlImageAltTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpanishLeafTests(unittest.TestCase):
+    # Rows taken from the AWS DRS/MGN page that the Italian translation memory
+    # held in Spanish. Each row passed segment validation and the chapter was
+    # rejected as Spanish prose on every retry.
+    SOURCE = "The exported object is read from the attacker's own account (there is no event here)."
+    SPANISH = "El objeto exportado se lee desde la propia cuenta del atacante (no hay ningún evento aquí)."
+    LOCALIZED = {
+        "it": "L'oggetto esportato viene letto dall'account dell'attaccante (qui non c'è alcun evento).",
+        "pt": "O objeto exportado é lido a partir da própria conta do atacante (não há nenhum evento aqui).",
+        "fr": "L'objet exporté est lu depuis le propre compte de l'attaquant (il n'y a aucun événement ici).",
+    }
+
+    def test_spanish_leaf_is_rejected_for_other_languages(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        for language in ("it", "pt", "fr", "de", "hi"):
+            self.assertEqual(validate_segment(segment, self.SPANISH, language), (False, SPANISH_LEAF), language)
+        self.assertEqual(validate_segment(segment, self.SPANISH, "es"), (True, ""))
+
+    def test_matching_languages_are_accepted(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        for language, text in self.LOCALIZED.items():
+            self.assertEqual(validate_segment(segment, text, language), (True, ""), language)
+
+    def test_drs_spanish_rows_are_detected(self):
+        rows = [
+            "escribe el inventario de MGN (servidores de origen, aplicaciones, oleadas y su configuración) en un objeto del bucket.",
+            "MGN también permite lanzar **instancias de prueba/cambio** desde los volúmenes replicados.",
+            "**Impacto potencial:** exfiltración entre cuentas del inventario completo de migración de servidores "
+            "(un mapa detallado de la flota del objetivo) y —mediante lanzamientos de prueba/cambio— el mismo acceso "
+            "al disco completo de los servidores replicados que con DRS.",
+            "se registra con el destino en CloudTrail: la señal es una exportación cuyo propietario del bucket es una cuenta externa.",
+            "Alertar sobre la exportación a cualquier propietario de bucket ajeno a la organización.",
+        ]
+        for row in rows:
+            self.assertTrue(spanish_leaf(row), row)
+        for text in self.LOCALIZED.values():
+            self.assertFalse(spanish_leaf(text), text)
+        self.assertFalse(spanish_leaf("Usa el `--s3-bucket-owner`"))
+
+    def test_cached_spanish_row_is_dropped(self):
+        segment = plan_page(self.SOURCE + "\n").segments[0]
+        memory = TranslationMemory({segment_cache_key(segment): self.SPANISH})
+        self.assertIsNone(memory.get_valid(segment, "it"))
+        memory = TranslationMemory({segment_cache_key(segment): self.LOCALIZED["it"]})
+        self.assertEqual(memory.get_valid(segment, "it"), self.LOCALIZED["it"])
+
+
+class ProtocolMessageLabelTests(unittest.TestCase):
+    def test_kerberos_message_label_may_stay_unchanged(self):
+        segment = plan_page("| **TGT / AS-REQ ↔ REP** | Proves the user to the KDC |\n|---|---|\n| a | b |\n").segments[0]
+        self.assertEqual(segment.original, "**TGT / AS-REQ ↔ REP**")
+        self.assertTrue(technical_literal_copy(segment))
+        self.assertEqual(validate_segment(segment, segment.masked, "hi"), (True, ""))
+        for label in ("**TGS-REQ / TGS-REP**", "**AS-REQ ↔ AS-REP**", "**KRB-ERROR**"):
+            self.assertTrue(technical_literal_copy(plan_page(label + "\n").segments[0]), label)
+
+    def test_hyphenated_english_words_still_need_translation(self):
+        for label in ("**AS-IS**", "**TGT / AS-REQ ↔ REP explained**", "**READ-ONLY / WRITE-ONLY**"):
+            segment = plan_page(label + "\n").segments[0]
+            self.assertFalse(technical_literal_copy(segment), label)
+
+
+class RawHtmlTableCellTests(unittest.TestCase):
+    # Shape of the PCR table in aws-nitro-enum.md. Its cells were never
+    # planned, so the Japanese chapter kept them in English and failed
+    # chapter validation as copied prose.
+    SOURCE = (
+        "Intro text for the table.\n\n"
+        '<table><thead><tr><th width="97">PCR</th><th>Description</th></tr></thead><tbody>'
+        "<tr><td>PCR3</td><td>A contiguous measurement of the IAM role assigned to the parent instance.</td></tr>"
+        "</tbody></table>\n\nAfter the table.\n"
+    )
+
+    def test_cells_become_segments(self):
+        originals = [segment.original for segment in plan_page(self.SOURCE).segments]
+        self.assertEqual(originals, ["Intro text for the table.", "PCR", "Description", "PCR3",
+                                     "A contiguous measurement of the IAM role assigned to the parent instance.",
+                                     "After the table."])
+
+    def test_cells_are_translated_in_place(self):
+        words = {"Intro text for the table.": "表の前の文章。", "Description": "説明",
+                 "A contiguous measurement of the IAM role assigned to the parent instance.":
+                     "親インスタンスに割り当てられた IAM ロールの連続した測定値。",
+                 "After the table.": "表の後の文章。"}
+        completions = FakeCompletions(lambda _ident, text, _attempt: words.get(text, text))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "ja", "test-model", client)
+        self.assertIn('<th width="97">PCR</th><th>説明</th>', output)
+        self.assertIn("<td>PCR3</td><td>親インスタンスに割り当てられた IAM ロールの連続した測定値。</td>", output)
+        self.assertNotIn("contiguous", output)
+
+    def test_cells_inside_code_are_not_planned(self):
+        source = "<pre><code><table><tr><td>Keep this text</td></tr></table></code></pre>\n"
+        self.assertEqual(plan_page(source).segments, ())
+
+    def test_commented_out_cells_and_images_are_not_planned(self):
+        source = ('<!-- <table><tr><td>Old row text</td></tr></table>\n<img src="a.png" alt="Old figure"> -->\n'
+                  '<table><tr><td>Current row text</td></tr></table>\n')
+        self.assertEqual([item.original for item in plan_page(source).segments], ["Current row text"])
+
+    def test_image_alt_allows_spaces_around_equals(self):
+        source = '<p><img src="a.png" alt = "Unlink figure" width="400"></p>\n'
+        segments = plan_page(source).segments
+        self.assertEqual([item.original for item in segments], ["Unlink figure"])
+        words = {"Unlink figure": "Figura di unlink"}
+        completions = FakeCompletions(lambda _ident, text, _attempt: words.get(text, text))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(source, "it", "test-model", client)
+        self.assertEqual(output, source.replace("Unlink figure", "Figura di unlink"))
+
+    def test_added_markup_in_a_cell_is_rejected(self):
+        segment = next(item for item in plan_page(self.SOURCE).segments if item.original == "Description")
+        self.assertFalse(validate_segment(segment, "<b>説明</b>", "ja")[0])
+
+    def test_localized_placeholder_is_not_html(self):
+        segment = plan_page("Replace <user> with the target name.\n").segments[0]
+        candidate = segment.masked.replace("Replace", "Sustituye").replace("with the target name.", "por el nombre del objetivo.")
+        self.assertEqual(validate_segment(segment, candidate.replace("<user>", "<usuario>"), "es"), (True, ""))
