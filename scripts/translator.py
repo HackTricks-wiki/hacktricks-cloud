@@ -1441,7 +1441,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             if introduces_spanish_prose(content, translated_content, branch):
                 problems.append("returned Spanish prose for another language")
             if cyrillic_prose_locations(content, translated_content, branch):
-                problems.append("returned unfamiliar Cyrillic text in reader prose")
+                problems.append("returned unfamiliar Cyrillic or other foreign-script text in reader prose")
             # Inline reference tooltips are visible only after the page is assembled.
             if copied_reader_labels(content, translated_content, branch):
                 problems.append("returned untranslated reader labels")

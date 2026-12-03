@@ -238,6 +238,28 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertNotIn("**。**", rendered)
         self.assertEqual(markdown_problems(segment.original, rendered), [])
 
+    def test_leaf_in_a_script_the_branch_does_not_write_is_rejected_and_evicted(self):
+        # Production: one tr "Logs generated" leaf came back in Russian and the
+        # translation memory reused it on 126 Cloud pages; it leaves got
+        # Ukrainian, Russian and Hebrew paragraphs.
+        cases = (
+            ("Logs generated", "Создаваемые журналы", "tr"),
+            ("For more information about GameLift Servers access:", "Докладніше про доступ до GameLift Servers:", "it"),
+            ("The existing execution role must allow the write.", "הרשאת הביצוע הקיימת חייבת לכלול הרשאת כתיבה.", "it"),
+            ("The event is logged.", "L'evento è registrato.久久精品国产", "fr"),
+        )
+        for source, candidate, language in cases:
+            with self.subTest(language=language, source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertEqual(validate_segment(segment, candidate, language), (False, "wrong language"))
+                memory = TranslationMemory({segment_cache_key(segment): candidate})
+                self.assertIsNone(memory.get_valid(segment, language))
+        segment = plan_page("Logs generated\n").segments[0]
+        self.assertEqual(validate_segment(segment, "Створені журнали", "uk"), (True, ""))
+        self.assertEqual(validate_segment(segment, "Oluşturulan günlükler", "tr"), (True, ""))
+        quoted = plan_page("The group calls the tool Шпигунство.\n").segments[0]
+        self.assertEqual(validate_segment(quoted, "Il gruppo chiama lo strumento Шпигунство.", "it"), (True, ""))
+
     def test_translated_noun_is_restored_inside_its_bold_pair(self):
         source = 'Use an **embed** **tag.**'
         segment = plan_page(source).segments[0]

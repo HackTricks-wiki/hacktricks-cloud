@@ -259,7 +259,7 @@ def chapter_validation_problems(original, localized, language):
     if translation_request_locations(original, localized):
         problems.append("model request for source text in reader prose")
     if cyrillic_prose_locations(original, localized, language):
-        problems.append("unfamiliar Cyrillic text in reader prose")
+        problems.append("unfamiliar Cyrillic or other foreign-script text in reader prose")
     return problems
 
 
