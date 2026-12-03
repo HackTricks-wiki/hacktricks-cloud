@@ -1,4 +1,6 @@
+import io
 import json
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +83,26 @@ class ContinuationTests(unittest.TestCase):
                            "--output", str(output), "--summary", str(summary)])
         self.assertEqual("action=continue\nnext_state=1:7\nlanguages=tr\n", output.read_text())
         self.assertIn("| tr | 7 |", summary.read_text())
+
+    def test_only_another_active_push_wave_replaces_the_follow_up(self):
+        runs = [
+            {"id": 10, "event": "workflow_dispatch", "status": "in_progress"},  # this run
+            {"id": 11, "event": "workflow_dispatch", "status": "queued"},  # retry or subset
+            {"id": 12, "event": "push", "status": "completed"},
+        ]
+        self.assertIsNone(continuation.covering_run(runs, 10))
+        runs.append({"id": 13, "event": "push", "status": "queued"})
+        self.assertEqual(13, continuation.covering_run(runs, 10)["id"])
+        self.assertIsNone(continuation.covering_run([{"id": 10, "event": "push", "status": "in_progress"}], 10))
+
+    def test_main_prints_the_covering_push_wave(self):
+        runs = self.root / "runs.json"
+        runs.write_text(json.dumps([{"id": 11, "event": "workflow_dispatch", "status": "queued"},
+                                    {"id": 12, "event": "push", "status": "waiting"}]))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            continuation.main(["--covering-runs", str(runs), "--run-id", "10"])
+        self.assertEqual("12", output.getvalue().strip())
 
 
 if __name__ == "__main__":

@@ -1289,9 +1289,6 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: translate-continuation
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
 
@@ -1329,16 +1326,20 @@ jobs:
           BATCH_SIZE: ${{ inputs.batch_size || '80' }}
         run: |
           set -euo pipefail
-          # Another full or push wave re-plans every page itself; a second chain
-          # would only translate the same pages twice.
-          active=0
-          for status in queued in_progress; do
-            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/translate_all.yml/runs?status=$status&per_page=20" \
-              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .event != \"pull_request\")] | length")
-            active=$((active + count))
-          done
-          if [[ "$active" != 0 ]]; then
-            echo "::notice title=Follow-up not started::Another Translator All run is active and will re-plan the backlog."
+          # An active push wave translates every language, re-plans the whole
+          # backlog and has its own continue-backlog job, so it replaces this
+          # follow-up. Any other active run (a retry, a language subset) does
+          # not; the follow-up is still started and its language jobs wait in
+          # the per-language concurrency groups.
+          runs="$RUNNER_TEMP/active-runs.json"
+          for status in queued in_progress waiting pending requested; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/translate_all.yml/runs?status=$status&per_page=50" \
+              --jq '.workflow_runs[] | {id, event, status}'
+          done | jq -s . > "$runs"
+          covering=$(python3 scripts/translation_continuation.py --covering-runs "$runs" --run-id "$GITHUB_RUN_ID")
+          if [[ -n "$covering" ]]; then
+            echo "::notice title=Follow-up replaced::Push wave $covering re-plans the backlog and continues it."
+            echo "Push wave $covering replaces follow-up $NEXT_STATE" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh workflow run translate_all.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \

@@ -99,6 +99,25 @@ def decide(remaining: dict[str, int], missing: list[str], state: str, limit: int
                     remaining, f"{generation + 1}:{total}")
 
 
+ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "pending", "requested"}
+
+
+def covering_run(runs: list[dict], run_id: int) -> dict | None:
+    """Return another active run that will re-plan every deferred page itself.
+
+    Only a push wave qualifies: it translates every language, plans the
+    validation backlog like this wave did, and has its own continue-backlog
+    job. A workflow_dispatch run may be a retry, a language subset or a
+    navigation run, so it never replaces a follow-up. Per-language
+    concurrency groups make the follow-up wait for such a run instead.
+    """
+    for run in runs:
+        if (run.get("id") != run_id and run.get("event") == "push"
+                and run.get("status") in ACTIVE_STATUSES):
+            return run
+    return None
+
+
 def summary(decision: Decision, state: str) -> str:
     lines = ["## Translation backlog", "", f"Chain state: `{state or '0'}`", "",
              "| Language | Remaining (deferred + rejected) |", "|---|---:|"]
@@ -109,13 +128,21 @@ def summary(decision: Decision, state: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--artifacts", type=Path, required=True)
-    parser.add_argument("--languages", required=True, help="comma-separated branches the wave translated")
+    parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--languages", default="", help="comma-separated branches the wave translated")
     parser.add_argument("--state", default="")
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--output", type=Path, help="GITHUB_OUTPUT file")
     parser.add_argument("--summary", type=Path, help="GITHUB_STEP_SUMMARY file")
+    parser.add_argument("--covering-runs", type=Path,
+                        help="JSON list of active Translator All runs; print the id of a push wave that covers the backlog")
+    parser.add_argument("--run-id", type=int, default=0)
     args = parser.parse_args(argv)
+
+    if args.covering_runs:
+        run = covering_run(json.loads(args.covering_runs.read_text(encoding="utf-8")), args.run_id)
+        print(run["id"] if run else "")
+        return 0
 
     languages = [language for language in args.languages.split(",") if language]
     remaining, missing = read_remaining(args.artifacts, languages)
