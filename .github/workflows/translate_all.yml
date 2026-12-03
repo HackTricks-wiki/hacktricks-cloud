@@ -14,6 +14,7 @@ on:
       - 'autonomous_research/**'
       # Tool-only releases can be reviewed and dispatched without scheduling a book backfill.
       - 'scripts/translation_backlog.py'
+      - 'scripts/translation_continuation.py'
       - 'scripts/upload_immutable_images.sh'
       - 'scripts/compare_and_fix_refs.py'
       - 'scripts/audit_translation_editions.py'
@@ -132,6 +133,10 @@ on:
       only_language:
         description: 'Optional comma-separated language branch codes to limit the run'
         required: false
+        default: ''
+      continuation:
+        description: 'Set by the workflow: follow-up chain state "<run>:<pages remaining before it>"'
+        type: string
         default: ''
 
 permissions:
@@ -1268,3 +1273,79 @@ jobs:
           aws cloudfront create-invalidation \
             --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
             --paths "/*"
+
+  # A full wave repairs at most TRANSLATION_REPAIR_LIMIT pages per language and
+  # defers the rest. Start one follow-up run for the languages that still have
+  # deferred or rejected pages, so the backlog is worked off without a person
+  # dispatching waves. translation_continuation.py bounds the chain (at most
+  # TRANSLATION_CONTINUATION_LIMIT runs, never more than 5, and only while the
+  # remaining total shrinks) and ends red when pages remain after it stops.
+  continue-backlog:
+    name: Continue translation backlog
+    needs: [select-languages, translate, finalize-deployment]
+    if: ${{ always() && !cancelled() && github.event_name != 'pull_request' && needs.translate.result != 'skipped' && needs.finalize-deployment.result == 'success' && !inputs.validate_only && !inputs.audit_only && !inputs.retry_only && !inputs.repair_markup_only && !inputs.error_pages_only && !inputs.ui_assets_only && !inputs.navigation_only && !inputs.landing_only && !inputs.publish_reviewed && inputs.reviewed_editions == '' && inputs.files == '' && (vars.TRANSLATION_REPAIR_LIMIT || '25') != '0' }}
+    permissions:
+      actions: write
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download validation backlogs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: validation-backlog-*
+          path: ${{ runner.temp }}/backlog
+
+      - name: Download rejected pages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: translation-rejects-*
+          path: ${{ runner.temp }}/backlog
+
+      - name: Decide on a follow-up run
+        id: decide
+        env:
+          MATRIX: ${{ needs.select-languages.outputs.matrix }}
+          STATE: ${{ inputs.continuation }}
+          LIMIT: ${{ vars.TRANSLATION_CONTINUATION_LIMIT || '3' }}
+        run: |
+          set -euo pipefail
+          languages=$(jq -r '[.include[].branch] | unique | join(",")' <<<"$MATRIX")
+          python3 scripts/translation_continuation.py --artifacts "$RUNNER_TEMP/backlog" \
+            --languages "$languages" --state "$STATE" --limit "$LIMIT" \
+            --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the follow-up run
+        if: steps.decide.outputs.action == 'continue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_STATE: ${{ steps.decide.outputs.next_state }}
+          LANGUAGES: ${{ steps.decide.outputs.languages }}
+          BATCH_SIZE: ${{ inputs.batch_size || '80' }}
+        run: |
+          set -euo pipefail
+          # An active push wave translates every language, re-plans the whole
+          # backlog and has its own continue-backlog job, so it replaces this
+          # follow-up. Any other active run (a retry, a language subset) does
+          # not; the follow-up is still started and its language jobs wait in
+          # the per-language concurrency groups.
+          runs="$RUNNER_TEMP/active-runs.json"
+          for status in queued in_progress waiting pending requested; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/translate_all.yml/runs?status=$status&per_page=50" \
+              --jq '.workflow_runs[] | {id, event, status}'
+          done | jq -s . > "$runs"
+          covering=$(python3 scripts/translation_continuation.py --covering-runs "$runs" --run-id "$GITHUB_RUN_ID")
+          if [[ -n "$covering" ]]; then
+            echo "::notice title=Follow-up replaced::Push wave $covering re-plans the backlog and continues it."
+            echo "Push wave $covering replaces follow-up $NEXT_STATE" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run translate_all.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+            -f continuation="$NEXT_STATE" -f only_language="$LANGUAGES" -f batch_size="$BATCH_SIZE"
+          echo "Started follow-up $NEXT_STATE for $LANGUAGES" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail when pages remain
+        if: steps.decide.outputs.action == 'fail'
+        run: exit 1
