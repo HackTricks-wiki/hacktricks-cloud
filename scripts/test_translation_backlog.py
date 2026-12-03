@@ -227,6 +227,11 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual([(row["path"], row["repair"]) for row in rows["pages"]],
                          [("src/first.md", "this run"), ("src/second.md", "deferred")])
 
+        # Verify fails closed when the plan did not leave its repair report.
+        missing = ["backlog", "verify", "--language", "af", "--repair-file", str(self.root / "missing.json")]
+        with patch.object(sys, "argv", missing):
+            with self.assertRaisesRegex(SystemExit, "repair report .*missing.json is missing"):
+                backlog.main()
         # A planned repair that still fails validation fails the job.
         verify = ["backlog", "verify", "--language", "af", "--repair-file", str(report)]
         with patch.object(sys, "argv", verify):

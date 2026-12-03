@@ -1391,7 +1391,11 @@ def main() -> None:
         paths = pending(args.language, args.source_ref, set(), args.initial_source_ref, push_range=args.push_range)
         if paths:
             raise SystemExit(f"{args.language}: {len(paths)} pages still pending; first: {paths[:10]}")
-        if args.repair_file and args.repair_file.is_file():
+        if args.repair_file:
+            # The plan always writes this report in repair mode. Without it,
+            # verify cannot tell which repairs must pass, so it fails.
+            if not args.repair_file.is_file():
+                raise SystemExit(f"{args.language}: repair report {args.repair_file} is missing; run plan with --repair-limit first")
             verify_planned_repairs(args.language, args.source_ref, args.initial_source_ref, args.repair_file)
         scope = "the pushed Markdown changes" if args.push_range is not None else args.source_ref
         print(f"{args.language}: no pending translations for {scope}")
