@@ -187,7 +187,7 @@
     "src/pentesting-cloud/aws-security/aws-persistence/aws-sqs-persistence/aws-sqs-orgid-policy-backdoor.md": "1662f4be0c07af54711b88094752fcf984f3320e",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-ssm-persistence/README.md": "af3d3942e938614683beb966aeedd4ed43dd3e27",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-step-functions-persistence/README.md": "f527da999a77a6e39599e9d5592d83982c9e1e3f",
-    "src/pentesting-cloud/aws-security/aws-persistence/aws-sts-persistence/README.md": "4249f9b16e7b70c1b959ea67b03c84d2165f90b2",
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-sts-persistence/README.md": "a57de4991a348ea6bf5ff9e0c967ceeabed8be85",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-supply-chain-persistence/README.md": "47a0adfd88b8f93ae0b374015b36e2c595d59e0d",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-support-authorization-persistence/README.md": "0d824f6e3d9feebf21ad47d9e96eddae745c5e0d",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-systems-manager-incident-manager-persistence/README.md": "4329b1629657201034b25fb27591a42eed43305a",
