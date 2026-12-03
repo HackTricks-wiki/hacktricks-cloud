@@ -1867,6 +1867,30 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "remove translation")
         self.assertIn("src/old.md", backlog.pending("af", self.baseline, set()))
 
+    def test_chapter_validation_allows_code_reorder_inside_one_link_label(self):
+        # Run 47147961975 published these translations of real reference
+        # titles, then rejected the pages because the two code spans inside
+        # one link label changed order, as the target grammar requires.
+        moved = "moved Markdown links, images, or inline code"
+        cases = (
+            ("- [1] [one_gadget - Find `execve(\"/bin/sh\")` gadgets in `libc`](https://github.com/david942j/one_gadget)\n",
+             "- [1] [one_gadget - `libc`内で`execve(\"/bin/sh\")`ガジェットを検索](https://github.com/david942j/one_gadget)\n",
+             "ja"),
+            ("- [11] [Apple XNU `ptrace` implementation in `mach_process.c`](https://example.test/mach_process.c)\n",
+             "- [11] [Apple XNU 在 `mach_process.c` 中的 `ptrace` 实现](https://example.test/mach_process.c)\n",
+             "zh"),
+        )
+        for source, localized, language in cases:
+            with self.subTest(language=language):
+                self.assertNotIn(moved, translator.chapter_validation_problems(source, localized, language))
+
+        # A code label that moves to another link still changes what the link says.
+        source = ("Use [`ptrace`](https://example.test/ptrace) to attach, then read "
+                  "[`mach_process.c`](https://example.test/mach) for the checks.\n")
+        swapped = ("Verwende [`mach_process.c`](https://example.test/ptrace) zum Anhängen und lies dann "
+                   "[`ptrace`](https://example.test/mach) für die Prüfungen.\n")
+        self.assertIn(moved, translator.chapter_validation_problems(source, swapped, "de"))
+
     def test_chapter_validation_allows_inline_code_reorder_only_inside_its_block(self):
         moved = "moved Markdown links, images, or inline code"
         source = (

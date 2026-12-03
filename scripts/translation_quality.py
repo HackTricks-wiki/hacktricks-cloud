@@ -1734,9 +1734,17 @@ def inline_positions_changed(original, localized, *, allow_inline_reorder=False,
         # can move to another link without changing the link counts. Only
         # inline code may change order, and only inside its own block (German
         # may write "`mmap()` auf `/dev/vpu`" for "`/dev/vpu` with `mmap()`").
-        # Links, images, and footnotes keep their source order.
+        # Links, images, and footnotes keep their source order. Code spans
+        # inside one link label may also change order: Japanese writes
+        # "[`libc`内で`execve("/bin/sh")`ガジェットを検索](...)" for
+        # "[Find `execve("/bin/sh")` gadgets in `libc`](...)". Each link entry
+        # starts a new run, so a code label cannot move to another link.
         def anchored(positions):
-            return [entry for entry in positions if entry[1] != "inline code"]
+            entries = [entry for entry in positions if entry[1] != "inline code"]
+            ordered = []
+            for (_, kind), run in groupby(entries, key=lambda entry: entry[:2]):
+                ordered.extend(sorted(run) if kind == "linked inline code" else run)
+            return ordered
 
         return (Counter(original.inline_positions) != Counter(localized.inline_positions)
                 or anchored(original.inline_positions) != anchored(localized.inline_positions))
