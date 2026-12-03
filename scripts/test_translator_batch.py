@@ -116,15 +116,16 @@ class WrongLanguageMemoryTests(unittest.TestCase):
             with patch("segment_translator.translate_page", fake_translate_page), \
                     patch.object(translator, "save_failed_translation_candidate"), \
                     patch.dict(os.environ, {"TRANSLATOR_MODE": "segment"}), patch("builtins.print"), \
-                    self.assertRaisesRegex(RuntimeError, "in another language"):
+                    self.assertRaisesRegex(RuntimeError, "wrong-language reader text"):
                 translator.translate_file("Italian", "src/a.md", os.path.join(root, "out.md"), "model", None,
                                           branch="it", memory=None)
             self.assertFalse(Path(root, "out.md").exists())
 
-    def test_page_in_the_right_language_keeps_its_memory(self):
+    def test_final_page_check_flags_only_another_language(self):
         source = f"# Account recovery\n\n{self.ENGLISH}\n"
-        self.assertFalse(translator.memory_page_in_wrong_language(source, f"# Recupero\n\n{self.ITALIAN}\n", "it"))
-        self.assertTrue(translator.memory_page_in_wrong_language(source, f"# Récupération\n\n{self.FRENCH}\n", "it"))
+        self.assertEqual([], translator.final_page_problems(source, f"# Recupero\n\n{self.ITALIAN}\n", "it"))
+        self.assertIn("untranslated or wrong-language reader text",
+                      translator.final_page_problems(source, f"# Récupération\n\n{self.FRENCH}\n", "it"))
 
 
 class TranslationBatchTests(unittest.TestCase):
