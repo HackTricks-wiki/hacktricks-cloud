@@ -39,6 +39,48 @@ class FakeCompletions:
 
 
 class SegmentTranslatorTests(unittest.TestCase):
+    def test_stripped_identity_preserves_nested_emphasis_and_adjacent_code(self):
+        for source in (
+            'The attacker says: *"You do not have to *create* it, just **restate** it."*\n',
+            'JS accepts **backticks** **` `` `** .\n',
+        ):
+            plan = plan_page(source)
+            translated = {}
+            for segment in plan.segments:
+                candidate = normalize_edge_whitespace(segment, segment.masked.strip())
+                candidate = restore_tag_boundary_spaces(segment, candidate)
+                candidate = escape_new_block_marker(segment, candidate)
+                translated[segment.ident] = unmask_inline(segment, candidate)
+            self.assertEqual(plan.assemble(translated)[0], source)
+
+    def test_moved_emphasis_on_identical_visible_text_is_rejected(self):
+        source = '*"You do not have to *create* it, just **restate** it."*'
+        broken = '*"You do not have to* create *it, just **restate** it."*'
+        self.assertIn('changed Markdown emphasis, strikethrough, or hard line breaks',
+                      markdown_problems(source, broken, allow_inline_reorder=True))
+
+    def test_translated_emphasis_nesting_is_preserved(self):
+        source = 'The attacker says: *"You do not have to *create* it, just **restate** it."*'
+        broken = 'El atacante dice: *"No tienes que* crear *contenido prohibido, solo **resúmelo**"*.'
+        good = 'El atacante dice: *"No tienes que *crear* contenido prohibido, solo **resúmelo**"*.'
+        problem = 'changed Markdown emphasis, strikethrough, or hard line breaks'
+        self.assertIn(problem, markdown_problems(source, broken, allow_inline_reorder=True))
+        self.assertNotIn(problem, markdown_problems(source, good, allow_inline_reorder=True))
+        self.assertNotIn(problem, markdown_problems('**a** y *b*', '*b* y **a**', allow_inline_reorder=True))
+
+    def test_html_code_contents_are_not_exposed_to_the_model(self):
+        source = '<summary><strong><code>spawn</code> exploitation</strong></summary>\n'
+        plan = plan_page(source)
+        self.assertTrue(plan.segments)
+        self.assertTrue(all('spawn' not in segment.masked for segment in plan.segments))
+        self.assertTrue(any('exploitation' in segment.masked for segment in plan.segments))
+        self.assertEqual(plan.assemble({segment.ident: segment.original.replace('exploitation', 'explotación')
+                                        for segment in plan.segments})[0],
+                         '<summary><strong><code>spawn</code> explotación</strong></summary>\n')
+        fenced = '```html\n<code>spawn</code> exploitation\n```\n'
+        self.assertFalse(plan_page(fenced).segments)
+        self.assertEqual(plan_page(fenced).assemble({})[0], fenced)
+
     def test_plan_preserves_markdown_outside_inline_leaf_text(self):
         source = (
             "---\ntitle: English title\n---\n\n"
@@ -759,6 +801,28 @@ class SegmentTranslatorTests(unittest.TestCase):
         repaired = restore_tag_boundary_spaces(segment, candidate)
         self.assertIn("</b0> 默认生效。", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_bare_less_than_in_prose_stays_translatable(self):
+        for source, prose in (
+            ("Poisoning <5% of preference labels is enough to bias the reward model."
+             "<sup>[[1]](#references)</sup>\n", "of preference labels is enough"),
+            ("- **App** (versions < 13.1.03.00): redirection leads to arbitrary file access."
+             "<sup>[[1]](#references)</sup>\n", "redirection leads to arbitrary file access"),
+            ("Reaches localhost in <3 seconds (for example, `iptables -d <attacker_ip> -j DROP`)"
+             " shortly after the page loads.\n", "shortly after the page loads"),
+            ("If a <= b and the limit is <= 1.4.6 then the check passes.\n", "then the check passes"),
+        ):
+            segments = plan_page(source).segments
+            self.assertTrue(any(prose in segment.masked for segment in segments), source)
+            self.assertFalse(any(prose in span for segment in segments for span in segment.protected), source)
+
+    def test_real_inline_html_stays_protected(self):
+        source = ("Press <kbd>Ctrl</kbd> then read <br> the <!-- note --> docs at <https://x.test/a>,"
+                  " mail <a@b.test> and replace <attacker_ip> here.<sup>[[2]](#references)</sup>\n")
+        protected = {span for segment in plan_page(source).segments for span in segment.protected}
+        for literal in ("<kbd>", "</kbd>", "<br>", "<!-- note -->", "<https://x.test/a>", "<a@b.test>",
+                        "<attacker_ip>", "<sup>[[2]](#references)</sup>"):
+            self.assertIn(literal, protected)
 
     def test_source_spaces_between_formatting_tags_are_kept(self):
         segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]

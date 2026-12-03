@@ -302,7 +302,7 @@ def reader_text(text, *, include_quotes=True):
         text = FORMAL_GRAMMAR_BLOCK.sub("\n\n", text)
     if "_" in text:
         text = TECHNICAL_IDENTIFIER_LINE.sub("", text)
-    return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<[^>]*>|https?://\S+", " ", text)
+    return re.sub(r"`+[^`\n]+`+|\]\([^\n)]*\)|<!--[\s\S]*?-->|</?[A-Za-z][A-Za-z0-9_.:-]*(?:\s[^<>]*)?/?>|<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>|https?://\S+", " ", text)
 
 
 def prose_text_segments(text, *, include_quotes=True):
@@ -1761,6 +1761,98 @@ def inline_formatting_mismatches(original, localized):
     }
 
 
+def shifted_emphasis_on_identical_text(source, translated):
+    """Catch emphasis moved onto different words when visible text is unchanged."""
+    if source == translated or len(source) != len(translated) or not any(
+        marker in source for marker in ("*", "_", "~")
+    ):
+        return False
+    def spans(text):
+        blocks = []
+        for token in parsed_markdown(text).tokens:
+            if token.type != "inline":
+                continue
+            plain = []
+            active = []
+            ranges = []
+            offset = 0
+            for child in token.children or ():
+                if child.type in {"text", "code_inline", "html_inline"}:
+                    plain.append(child.content)
+                    offset += len(child.content)
+                elif child.type in {"softbreak", "hardbreak"}:
+                    plain.append("\n")
+                    offset += 1
+                elif child.type in {"em_open", "strong_open", "s_open"}:
+                    active.append((child.type, offset))
+                elif child.type in {"em_close", "strong_close", "s_close"} and active:
+                    opened, start = active.pop()
+                    ranges.append((opened, start, offset))
+            blocks.append(("".join(plain), Counter(ranges)))
+        return blocks
+
+    before, after = spans(source), spans(translated)
+    return any(old_text == new_text and old_ranges != new_ranges
+               for (old_text, old_ranges), (new_text, new_ranges) in zip(before, after))
+
+
+def emphasis_nesting_changed(source, translated, *, allow_inline_reorder=False):
+    """Compare rendered emphasis ancestry without depending on translated words.
+
+    Sibling emphasis may merge or split during translation, so only nested
+    ancestry is fixed. Punctuation-only spans have no reader words and are
+    deliberately omitted, matching the existing symbol-bold policy.
+    """
+    types = {"em", "strong", "s"}
+
+    def signatures(text):
+        blocks = []
+        for token in parsed_markdown(text).tokens:
+            if token.type != "inline":
+                continue
+            tree = []
+            stack = [tree]
+            plain = []
+            offset = 0
+            for child in token.children or ():
+                if child.type in {"text", "code_inline", "html_inline"}:
+                    plain.append(child.content)
+                    offset += len(child.content)
+                elif child.type in {"softbreak", "hardbreak"}:
+                    plain.append("\n")
+                    offset += 1
+                if child.type.endswith("_open") and child.type[:-5] in types:
+                    node = [child.type[:-5], [], offset, None]
+                    stack[-1].append(node)
+                    stack.append(node[1])
+                elif child.type.endswith("_close") and child.type[:-6] in types and len(stack) > 1:
+                    stack[-2][-1][3] = offset
+                    stack.pop()
+            visible = "".join(plain)
+            ancestry = Counter()
+
+            def walk(nodes, parents=()):
+                for kind, children, start, end in nodes:
+                    content = visible[start:end] if end is not None else visible[start:]
+                    if content and all(char.isspace() or unicodedata.category(char)[0] in {"P", "S"}
+                                       for char in content):
+                        walk(children, parents)
+                        continue
+                    path = parents + (kind,)
+                    if len(path) > 1:
+                        ancestry[path] += 1
+                    walk(children, path)
+
+            walk(tree)
+            blocks.append(ancestry)
+        return blocks
+
+    before, after = signatures(source), signatures(translated)
+    if len(before) == len(after):
+        return any(old != new for old, new in zip(before, after))
+    return sum(before, Counter()) != sum(after, Counter())
+
+
 def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
@@ -1818,7 +1910,10 @@ def markdown_problems(source, translated, *, allow_source_aliases=False, allow_i
     if (old_targets == new_targets and original.literals == localized.literals
             and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder)):
         problems.append("moved Markdown links, images, or inline code")
-    if inline_formatting_mismatches(original, localized):
+    if (inline_formatting_mismatches(original, localized)
+            or (localized.visible_bold_markers <= original.visible_bold_markers
+                and emphasis_nesting_changed(source, translated, allow_inline_reorder=allow_inline_reorder))
+            or shifted_emphasis_on_identical_text(source, translated)):
         problems.append(CHANGED_INLINE_FORMATTING)
     if localized.visible_bold_markers > original.visible_bold_markers:
         problems.append(VISIBLE_BOLD_DELIMITERS)
