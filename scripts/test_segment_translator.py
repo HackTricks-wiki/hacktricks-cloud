@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import re
 import tempfile
@@ -615,7 +617,8 @@ class SegmentTranslatorTests(unittest.TestCase):
         output, stats = translate_page(source, "de", "test-model", client)
         self.assertEqual(completions.calls, [[item.ident for item in plan.segments], [target.ident]])
         self.assertEqual(stats, {"segments": len(plan.segments), "retried": 1, "degraded_to_plain": 0,
-                                 "cache_hits": 0, "bare_space_splits": 0})
+                                 "cache_hits": 0, "reviewed_copies": 0, "failed_copy_reviews": 0,
+                                 "bare_space_splits": 0})
         self.assertIn("`protected`", output)
         self.assertEqual(markdown_problems(source, output), [])
 
@@ -629,6 +632,108 @@ class SegmentTranslatorTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
         with self.assertRaises(RuntimeError):
             translate_page(source, "de", "test-model", client)
+
+    def test_unchanged_short_heading_gets_one_batched_review(self):
+        source = "## Defensive guidance\n\n## Flutter\n\nThe attacker reads the token.\n"
+        def transform(_ident, text, attempt):
+            if attempt == 1:
+                return text.replace("The attacker reads the token.", "El atacante lee el token.")
+            return text.replace("Defensive guidance", "Guía defensiva")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        updates = {}
+        output, stats = translate_page(source, "es", "test-model", client, pending_updates=updates)
+        self.assertEqual(output, "## Guía defensiva\n\n## Flutter\n\nEl atacante lee el token.\n")
+        self.assertEqual(len(completions.calls), 2)
+        self.assertEqual(len(completions.calls[1]), 2)
+        self.assertIn("came back unchanged", completions.requests[1]["messages"][-2]["content"])
+        self.assertEqual(stats["reviewed_copies"], 2)
+        self.assertIn("Guía defensiva", updates.values())
+
+    def test_failed_copy_review_keeps_the_valid_copy(self):
+        source = "## Defensive guidance\n"
+        completions = FakeCompletions(lambda _ident, text, attempt: text if attempt == 1 else "<b9>x</b9>")
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(source, "es", "test-model", client)
+        self.assertEqual(output, source)
+
+    def test_review_api_error_keeps_the_valid_copy(self):
+        # The client is passed in, so the test builds errors shaped like the
+        # openai package's own classes instead of importing openai.
+        api_error = type("APIConnectionError", (Exception,), {"__module__": "openai._exceptions"})
+        rate_limit = type("RateLimitError", (Exception,), {"__module__": "openai._exceptions"})
+        source = "## Defensive guidance\n\nThe attacker reads the token.\n"
+        for error in (api_error("Connection error."), rate_limit("429 Too Many Requests"),
+                      ConnectionError("reset by peer"), TimeoutError("timed out")):
+            with self.subTest(error=type(error).__name__):
+                completions = FakeCompletions(lambda _ident, text, _attempt: text.replace(
+                    "The attacker reads the token.", "El atacante lee el token."))
+                first = completions.create
+                def create(**kwargs):
+                    if completions.calls:
+                        raise error
+                    return first(**kwargs)
+                client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+                updates = {}
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    output, stats = translate_page(source, "es", "test-model", client, pending_updates=updates)
+                self.assertEqual(output, "## Defensive guidance\n\nEl atacante lee el token.\n")
+                self.assertEqual((stats["reviewed_copies"], stats["failed_copy_reviews"]), (1, 1))
+                self.assertIn("::warning::Unchanged-copy review failed", printed.getvalue())
+                self.assertIn(type(error).__name__, printed.getvalue())
+                # The first-pass copy stays cached; the next run reviews the cache hit.
+                self.assertIn("Defensive guidance", updates.values())
+
+    def test_review_programming_error_is_not_hidden(self):
+        source = "## Defensive guidance\n"
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        first = completions.create
+        def create(**kwargs):
+            if completions.calls:
+                raise TypeError("bug in the review request")
+            return first(**kwargs)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with self.assertRaises(TypeError):
+            translate_page(source, "es", "test-model", client)
+
+    def test_unchanged_short_table_value_is_reviewed(self):
+        # Live Hindi Cloud failure: the short table value "Management (write)"
+        # came back unchanged, passed the 3-word copy check, and was then
+        # rejected as copied English in the rendered page.
+        source = ("| Permission | Access |\n| --- | --- |\n"
+                  "| `Microsoft.Web/sites/write` | Management (write) |\n")
+        plan = plan_page(source)
+        value = next(segment for segment in plan.segments if "Management" in segment.original)
+        self.assertEqual(value.original, "Management (write)")
+        def transform(_ident, text, attempt):
+            text = text.replace("Permission", "अनुमति").replace("Access", "पहुंच")
+            return text if attempt == 1 else text.replace("Management (write)", "प्रबंधन (लेखन)")
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "hi", "test-model", client)
+        self.assertEqual(completions.calls[1], [value.ident])
+        self.assertEqual(stats["reviewed_copies"], 1)
+        self.assertEqual(output, ("| अनुमति | पहुंच |\n| --- | --- |\n"
+                                  "| `Microsoft.Web/sites/write` | प्रबंधन (लेखन) |\n"))
+
+    def test_cached_unchanged_heading_is_reviewed(self):
+        source = "## Race timeline\n"
+        segment = plan_page(source).segments[0]
+        memory = TranslationMemory({segment_cache_key(segment): segment.masked})
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Race timeline", "Cronología de la carrera"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "es", "test-model", client, memory=memory)
+        self.assertEqual(output, "## Cronología de la carrera\n")
+        self.assertEqual((stats["cache_hits"], stats["reviewed_copies"]), (1, 1))
+
+    def test_code_and_technical_atoms_are_not_reviewed(self):
+        source = ("## CAP_KILL\n\n## `/etc/passwd` 0x41414141\n\n- `whoami` (GET /api/v1/users)\n\n"
+                  "The attacker reads the token.\n")
+        completions = FakeCompletions(
+            lambda _ident, text, _attempt: text.replace("The attacker reads the token.", "攻撃者はトークンを読み取ります。"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        _output, stats = translate_page(source, "ja", "test-model", client)
+        self.assertEqual((len(completions.calls), stats["reviewed_copies"]), (1, 0))
 
     def test_plain_formatting_retry_recovers_a_leaf(self):
         source = "The **first** value.\n"
