@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from segment_translator import (
-    MARKER, TAG_TOKEN, escape_new_block_marker, normalize_edge_whitespace, plan_page,
+    MARKER, TAG_TOKEN, WINDOWS_PATH_PATTERN, escape_new_block_marker, normalize_edge_whitespace, plan_page,
     restore_tag_boundary_spaces, unmask_inline, validate_segment,
 )
 from translation_quality import parsed_markdown
@@ -49,7 +49,9 @@ HIDDEN_NON_PROSE = re.compile(
     r"\{\{#(ref|file)\}\}[\s\S]*?\{\{#end\1\}\}|\{\{[/#][^{}]*\}\}|\{#[^}]*\}"
     r"|<sup\b[^>]*>.*?</sup>|<code\b[^>]*>.*?</code\s*>"
     r"|(`+).*?\2|\]\((?:\\.|[^()\\]|\([^()]*\))*\)|\]\[[^\]]*\]|\]\(<[^>]*>\)"
-    r"|<!--[\s\S]*?-->|</?[A-Za-z][^<>]*>|https?://\S+",
+    r"|<!--[\s\S]*?-->|</?[A-Za-z][^<>]*>|https?://\S+"
+    # Windows registry, file and account paths, such as C:\users\desktop\client.exe.
+    rf"|{WINDOWS_PATH_PATTERN}",
     re.S,
 )
 

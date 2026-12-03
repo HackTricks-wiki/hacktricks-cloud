@@ -1409,3 +1409,98 @@ class RawHtmlTableCellTests(unittest.TestCase):
         segment = plan_page("Replace <user> with the target name.\n").segments[0]
         candidate = segment.masked.replace("Replace", "Sustituye").replace("with the target name.", "por el nombre del objetivo.")
         self.assertEqual(validate_segment(segment, candidate.replace("<user>", "<usuario>"), "es"), (True, ""))
+
+class RawHtmlTextElementTests(unittest.TestCase):
+    # Cloud ja aws-nitro-enum.md failed chapter validation because the PCR
+    # table is a raw HTML block whose cells were never sent to the model.
+    TABLE = ('<table><thead><tr><th width="97">PCR</th><th>Description</th></tr></thead><tbody>'
+             '<tr><td>PCR0</td><td>A contiguous measure of the contents of the image file.</td></tr>'
+             '<tr><td><strong><code>process launch</code></strong></td><td>Start execution and stop at the '
+             '<code>entry</code> point.</td></tr></tbody></table>\n')
+
+    def originals(self, source):
+        return [segment.original for segment in plan_page(source).segments]
+
+    def test_table_cells_with_reader_words_are_leaves(self):
+        self.assertEqual(self.originals(self.TABLE), [
+            "PCR", "Description", "PCR0",
+            "A contiguous measure of the contents of the image file.",
+            "Start execution and stop at the <code>entry</code> point.",
+        ])
+        self.assertIn('<th width="97">__HTC_SEG_TEXT_0000__</th>', plan_page(self.TABLE).skeleton())
+
+    def test_translated_cells_keep_the_table_markup(self):
+        spanish = {
+            "PCR": "PCR", "PCR0": "PCR0",
+            "Description": "Descripción",
+            "A contiguous measure of the contents of the image file.":
+                "Una medida contigua del contenido del archivo de imagen.",
+            "Start execution and stop at the <x0/> point.": "Inicia la ejecución y se detiene en el punto <x0/>.",
+        }
+        completions = FakeCompletions(lambda _ident, text, _attempt: spanish[text])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.TABLE, "es", "test-model", client)
+        self.assertEqual(output, self.TABLE.replace(">Description<", ">Descripción<").replace(
+            "A contiguous measure of the contents of the image file.",
+            "Una medida contigua del contenido del archivo de imagen.").replace(
+            "Start execution and stop at the <code>entry</code> point.",
+            "Inicia la ejecución y se detiene en el punto <code>entry</code>."))
+
+    def test_paragraph_cell_and_trailing_plain_line_are_leaves(self):
+        # The multi-line cell is one leaf (its <p> tags are masked); the plain
+        # line glued to </table> belongs to the same html_block.
+        source = ("<table><tbody><tr><td><strong><code>po</code></strong></td><td>\n"
+                  "<p>This prints the object referenced by the parameter.</p>\n"
+                  "<p><code>po $raw</code></p>\n"
+                  "</td></tr></tbody></table>\n"
+                  "Use this list as a starting point and verify the configuration.\n")
+        self.assertEqual(self.originals(source), [
+            "<p>This prints the object referenced by the parameter.</p>\n<p><code>po $raw</code></p>",
+            "Use this list as a starting point and verify the configuration.",
+        ])
+
+    def test_paragraphs_and_headings_nested_in_a_div_are_leaves(self):
+        source = ('<div align="center">\n<h2 id="intro">Before you start</h2>\n'
+                  "<p>This prints the object referenced by the parameter.</p>\n"
+                  "<p><code>po $raw</code></p>\n</div>\n")
+        self.assertEqual(self.originals(source), [
+            "Before you start", "This prints the object referenced by the parameter."])
+
+    def test_code_and_fenced_lines_in_html_blocks_are_not_leaves(self):
+        source = ("<div>\n<pre><code>Show the current user and exit</code></pre>\n"
+                  "<p><code>whoami</code></p>\n</div>\n\n"
+                  "<details>\n<summary>True SQLi</summary>\n```\n-1 oR 1=1\nselect the admin user\n```\n</details>\n")
+        self.assertEqual(self.originals(source), ["True SQLi"])
+
+
+class WindowsPathAtomTests(unittest.TestCase):
+    # Main spoofing-llmnr...md: each "\S", "\P" in a registry path was masked
+    # alone, so the model saw "HKLM<x0/>OFTWARE<x1/>olicies" and ja was rejected.
+    SOURCE = ("- GPO/registry configuration under HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
+              "and ...\\WindowsUpdate\\AU:\n\n"
+              "Copy it to C:\\Windows\\Temp\\ as DOMAIN\\user from \\\\DC01\\share\\run.bat. Keep snake\\_case.\n")
+
+    def test_each_path_is_one_atom(self):
+        masked = [segment.masked for segment in plan_page(self.SOURCE).segments]
+        self.assertEqual(masked, [
+            "GPO/registry configuration under <x0/> and <x1/>:",
+            "Copy it to <x0/> as <x1/> from <x2/>. Keep <x3/>.",
+        ])
+
+    def test_hard_break_backslash_stays_a_line_break(self):
+        segment = plan_page("Copy it to C:\\Windows\\Temp\\\nthen run it.\n").segments[0]
+        self.assertEqual(segment.masked, "Copy it to <x0/><x1/>then run it.")
+        self.assertEqual(segment.protected[:2], ("C:\\Windows\\Temp", "\\\n"))
+
+    def test_translated_paths_are_restored_verbatim(self):
+        spanish = {
+            "GPO/registry configuration under <x0/> and <x1/>:": "Configuración de GPO/registro en <x0/> y <x1/>:",
+            "Copy it to <x0/> as <x1/> from <x2/>. Keep <x3/>.": "Cópialo en <x0/> como <x1/> desde <x2/>. Mantén <x3/>.",
+        }
+        completions = FakeCompletions(lambda _ident, text, _attempt: spanish[text])
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "es", "test-model", client)
+        self.assertEqual(output, (
+            "- Configuración de GPO/registro en HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
+            "y ...\\WindowsUpdate\\AU:\n\n"
+            "Cópialo en C:\\Windows\\Temp\\ como DOMAIN\\user desde \\\\DC01\\share\\run.bat. Mantén snake\\_case.\n"))
