@@ -382,6 +382,19 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("<b2>blind page CSS</b2>", system)
         self.assertIn("bold tags that wrap only punctuation", system)
 
+    def test_retry_requires_source_emphasis_nesting_to_be_preserved(self):
+        source = "The attacker can **append a *non-default* certificate extension**."
+        segment = plan_page(source).segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        request_segments(client, "test-model", "fr", [segment],
+                         feedback="changed Markdown emphasis, strikethrough, or hard line breaks",
+                         previous="L'attaquant peut <b0>ajouter une <i1>extension</i1></b0>.")
+        system = " ".join(message["content"] for message in completions.requests[0]["messages"]
+                          if message["role"] == "system")
+        self.assertIn("exact source nesting hierarchy", system)
+        self.assertIn("do not move a nested tag outside its source parent", system)
+
     def test_target_grammar_may_reorder_link_and_code_in_same_block(self):
         source = ("Look for **`Update application – Certificates and secrets management`** in "
                   "[Az - Entra ID Logs & Monitoring](../../az-services/az-entra-id-logs.md)."

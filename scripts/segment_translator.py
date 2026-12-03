@@ -1870,10 +1870,13 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "Keep technical names natural. Preserve every paired <b1>, <i1>, <s1>, <a1>, <img1> "
             "tag with its matching close tag and every self-closing <x1/> tag exactly once. "
             "A <c1>literal</c1> tag shows protected inline code: keep its numbered pair once; its content "
-            "is restored from the source. Reorder protected tags as target-language grammar requires. "
+            "is restored from the source. Reorder protected tags as target-language grammar requires, "
+            "but preserve the exact source nesting hierarchy of every paired tag; never move a nested "
+            "pair outside its source parent or make sibling pairs nested. "
             "A <soft1/> tag is an optional soft paragraph "
             "break: keep it or replace it with a space, except keep it after a callout marker. "
-            "You may reorder whole paired tagged phrases naturally, but keep tag nesting valid and add no Markdown. "
+            "You may reorder whole sibling tagged phrases naturally, but preserve the exact source tag "
+            "nesting hierarchy and add no Markdown. "
             "Preserve code and link targets with their original phrases. When the source has prose outside "
             "an <aN> link label, keep translated prose outside that label too; do not move the whole sentence "
             "inside a link. Do not introduce bold, lists, or headings. "
@@ -1917,8 +1920,10 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
         )
         messages.append({"role": "system", "content": (
             f"A previous translation failed validation: {feedback[:300]}. "
-            "Correct only that segment. Keep every protected tag and Markdown delimiter, "
-            "with inline code and link targets attached to their source phrases. "
+            "Correct only that segment. Keep every protected tag and Markdown delimiter, preserving the "
+            "exact source nesting hierarchy of paired tags even when you reorder sibling phrases; do not "
+            "move a nested tag outside its source parent or nest sibling pairs. Keep inline code and link "
+            "targets attached to their source phrases. "
             f"{missing_guidance}{link_guidance} "
             f"Previous response: {(previous or '')[:500]}"
         )})
