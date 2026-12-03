@@ -1329,9 +1329,19 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
 
         started = time.time()
         pending_updates = {}
+        token_usage = {"input": 0, "output": 0, "cached_input": 0, "requests": 0}
+
+        def capture_segment_usage(response):
+            log_translation_usage(response, language, file_path, model)
+            usage = response.usage
+            token_usage["input"] += usage.prompt_tokens
+            token_usage["output"] += usage.completion_tokens
+            token_usage["cached_input"] += getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
+            token_usage["requests"] += 1
+
         translated_content, stats = translate_segment_page(
             content, branch or language, model, client, fallback_model=fallback_model,
-            usage=lambda response: log_translation_usage(response, language, file_path, model),
+            usage=capture_segment_usage,
             memory=memory, pending_updates=pending_updates,
         )
         translated_content, problems = check_page_structure(content, translated_content, branch)
@@ -1346,6 +1356,13 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         if memory is not None:
             memory.record_updates(pending_updates)
         print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
+        if model == "gpt-6-luna":
+            uncached = token_usage["input"] - token_usage["cached_input"]
+            token_usage["estimated_usd"] = round(
+                (uncached * 0.10 + token_usage["cached_input"] * 0.01 + token_usage["output"] * 0.50) / 1_000_000,
+                6,
+            )
+        print(f"Segment translation cost {file_path}: {json.dumps(token_usage)}", flush=True)
         print(f"Page {file_path} translated in {file_dest_path} in {time.time() - started:.2f} seconds")
         return
 
