@@ -64,6 +64,10 @@ on:
         description: "Read-only model test of up to five source pages; requires validate_only, files, and one language"
         type: boolean
         default: false
+      segment_id:
+        description: "Optional segment ID for a one-leaf diagnostic canary"
+        type: string
+        default: ''
       audit_only:
         description: "Audit the selected languages or all languages if no selection is provided"
         type: boolean
@@ -189,11 +193,13 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           CANARY_FILES: ${{ inputs.files }}
           CANARY_LANGUAGE: ${{ inputs.only_language }}
+          CANARY_SEGMENT: ${{ inputs.segment_id }}
         run: |
           set -euo pipefail
           python scripts/segment_canary.py \
             --language "$CANARY_LANGUAGE" --files "$CANARY_FILES" \
             --model gpt-6-luna \
+            --segment-id "$CANARY_SEGMENT" \
             --output "$GITHUB_WORKSPACE/segment-canary-output/segment-canary.json"
       - uses: actions/upload-artifact@v7
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}

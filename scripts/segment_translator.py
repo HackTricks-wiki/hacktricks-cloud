@@ -527,9 +527,12 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
 
 
 def translate_page(source: str, language: str, model: str, client, *, fallback_model=None, usage=None,
-                   chunk_size=24, memory: TranslationMemory | None = None, pending_updates: dict[str, str] | None = None):
+                   chunk_size=24, memory: TranslationMemory | None = None, pending_updates: dict[str, str] | None = None,
+                   only_segment: str | None = None):
     """Translate leaf blocks and return the page with per-segment retry counts."""
     plan = plan_page(source)
+    if only_segment is not None and not any(item.ident == only_segment for item in plan.segments):
+        raise ValueError(f"No source segment {only_segment}")
     translated = {}
     retried = 0
     degraded = 0
@@ -537,6 +540,9 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
     for start in range(0, len(plan.segments), chunk_size):
         chunk = []
         for segment in plan.segments[start:start + chunk_size]:
+            if only_segment is not None and segment.ident != only_segment:
+                translated[segment.ident] = segment.original
+                continue
             cached = memory.get_valid(segment, language) if memory is not None else None
             if cached is None:
                 chunk.append(segment)
@@ -620,5 +626,5 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     pending_updates[segment_cache_key(segment)] = candidate
     output, replacements = plan.assemble(translated)
     assert plan.strip_segment_text(output, replacements) == plan.skeleton()
-    return output, {"segments": len(plan.segments), "retried": retried,
+    return output, {"segments": 1 if only_segment is not None else len(plan.segments), "retried": retried,
                     "degraded_to_plain": degraded, "cache_hits": cache_hits}

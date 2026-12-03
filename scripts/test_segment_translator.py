@@ -254,6 +254,15 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(completions.requests[0]["reasoning_effort"], "low")
         self.assertIn("previous translation failed", completions.requests[1]["messages"][1]["content"])
 
+    def test_one_leaf_diagnostic_keeps_other_leaves_exact(self):
+        source = "# Hello\n\nWorld is here.\n"
+        completions = FakeCompletions(lambda _ident, text, _attempt: text.replace("Hello", "Hallo"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "de", "test-model", client, only_segment="0000")
+        self.assertEqual(output, "# Hallo\n\nWorld is here.\n")
+        self.assertEqual(stats["segments"], 1)
+        self.assertEqual(completions.calls, [["0000"]])
+
 
 if __name__ == "__main__":
     unittest.main()

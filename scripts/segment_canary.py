@@ -29,6 +29,7 @@ def main() -> None:
     parser.add_argument("--files", required=True, help="Comma-separated English source paths")
     parser.add_argument("--output", required=True)
     parser.add_argument("--model")
+    parser.add_argument("--segment-id", default="", help="Optional one-leaf diagnostic mode")
     arguments = parser.parse_args()
     root = Path.cwd().resolve()
     paths = [Path(path.strip()) for path in arguments.files.split(",") if path.strip()]
@@ -55,6 +56,7 @@ def main() -> None:
         try:
             translated, stats = translate_page(
                 source, arguments.language, model, client, usage=capture_usage,
+                only_segment=arguments.segment_id or None,
             )
         except Exception as error:
             result = {
@@ -71,7 +73,7 @@ def main() -> None:
         candidate_path.parent.mkdir(parents=True, exist_ok=True)
         candidate_path.write_text(translated, encoding="utf-8")
         _checked, problems = check_page_structure(source, translated, arguments.language)
-        if english_segments(source) and (
+        if not arguments.segment_id and english_segments(source) and (
             copied_prose(source, translated) or copied_sentence(source, translated)
             or wrong_language(translated, arguments.language)
         ):
@@ -85,6 +87,8 @@ def main() -> None:
             "valid": not problems, "problems": problems, "segment_stats": stats,
             "usage": counts, "sample_diff": diff[:100], "candidate_path": str(candidate_path.relative_to(Path(arguments.output).parent)),
         }
+        if arguments.segment_id:
+            result["diagnostic_segment"] = arguments.segment_id
         if model == "gpt-6-luna":
             result["estimated_usd"] = estimated_luna_usd(counts)
         results.append(result)
