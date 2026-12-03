@@ -298,8 +298,16 @@ COMMON_ENGLISH_WORDS = frozenset(
 CLI_LITERAL_NAMES = frozenset("ls cd pwd cat echo grep find curl git kubectl aws az gcloud docker npm pip".split())
 
 
+# An HTTP method followed directly by a request path, such as "POST /api/v0/search".
+HTTP_REQUEST_LINE = re.compile(
+    r"(?<![A-Za-z])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+/[A-Za-z0-9_.~%{}:/?=&-]*"
+)
+
+
 def technical_literal_remainder(visible: str) -> str:
     """Leave ordinary reader words visible after removing technical atoms."""
+    visible = HTTP_REQUEST_LINE.sub(" ", visible)
+
     def strip_atom(match):
         atom = match[0]
         if "/" in atom:
@@ -316,6 +324,32 @@ def technical_literal_remainder(visible: str) -> str:
         return " "
 
     return TECHNICAL_LITERAL_ATOM.sub(strip_atom, visible)
+
+
+REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
+FILE_NAME = re.compile(r"(?<![\w.])[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w.])")
+
+
+def source_file_reference(segment: Segment) -> bool:
+    """Accept a reference that names a source file and the project it comes from.
+
+    Example: "[2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/...)".
+    The label must contain the file name that ends the link URL. At most two
+    other words may remain, and each must be a capitalized project name: a part of the
+    host or of the first two path parts (the owner and repository), such as
+    "jenkins". Article slugs later in the URL do not count, because they
+    repeat the words of English titles that need translation.
+    """
+    match = REFERENCE_LEAF.fullmatch(segment.original.strip())
+    if not match:
+        return False
+    host, _, path = match["url"].split("://", 1)[1].partition("/")
+    parts = path.split("#", 1)[0].split("?", 1)[0].split("/")
+    if not parts[-1] or not any(name == parts[-1] for name in FILE_NAME.findall(match["label"])):
+        return False
+    project = {piece.casefold() for text in (host, *parts[:2]) for piece in re.split(r"[.:_-]+", text) if piece}
+    words = re.findall(r"[A-Za-z]+", technical_literal_remainder(match["label"]))
+    return len(words) <= 2 and all(word[0].isupper() and word.casefold() in project for word in words)
 
 
 def technical_literal_copy(segment: Segment) -> bool:
@@ -1017,7 +1051,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     syntax = TAG_TOKEN if segment.tagged else MARKER
     original = syntax.sub("", segment.masked)
     translated = syntax.sub("", masked)
-    if original.strip() == translated.strip() and technical_literal_copy(segment):
+    if original.strip() == translated.strip() and (technical_literal_copy(segment)
+                                                   or source_file_reference(segment)):
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\([^)]+\)", segment.original)
     technical_reference_title = bool(reference and len(reference[1].split()) == 1)

@@ -494,6 +494,41 @@ class SegmentTranslatorTests(unittest.TestCase):
         cited = plan_page(f"- {self.SPANISH_CITED_TITLE}\n").segments[0]
         self.assertEqual(validate_segment(cited, cited.masked, "en"), (False, "English prose copied"))
 
+    # Exact leaves rejected in Cloud Spanish run 47093269414 (segments 0014, 0041, 0088).
+    TECHNICAL_LITERAL_LEAVES = (
+        "  - POST /api/v0/compliance/profiles/search<sup>[[1]](#references)[[7]](#references)</sup>\n",
+        "- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://github.com/jenkinsci/jenkins/blob/"
+        "jenkins-2.470/core/src/main/java/hudson/security/TokenBasedRememberMeServices2.java)\n",
+        "- [5] [Chromium password_recovery_manager.cc (21ab65a)](https://github.com/chromium/chromium/blob/"
+        "21ab65accce03fd01050a096f536ca14c6040454/chrome/credential_provider/gaiacp/password_recovery_manager.cc)\n",
+    )
+
+    def test_unchanged_endpoint_and_cited_source_file_are_accepted(self):
+        for source in self.TECHNICAL_LITERAL_LEAVES:
+            with self.subTest(source=source[:50]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+
+    def test_prose_around_endpoints_and_source_files_is_still_rejected(self):
+        jenkins = "https://github.com/jenkinsci/jenkins/blob/jenkins-2.470/core/src/main/java/hudson/security/"
+        for source in (
+            "- Affected endpoint: POST /api/v0/compliance/profiles/search<sup>[[1]](#references)</sup>\n",
+            "- POST /api/v0/compliance/profiles/search to list every profile\n",
+            "- Send a POST request to /api/v0/compliance/profiles/search\n",
+            # The file name must be the file that the URL opens.
+            f"- [2] [How TokenBasedRememberMeServices2.java works]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            f"- [2] [TokenBasedRememberMeServices2.java (Jenkins security fix)]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            f"- [2] [Jenkins Security Advisory]({jenkins}TokenBasedRememberMeServices2.java)\n",
+            "- [2] [TokenBasedRememberMeServices2.java (Jenkins 2.470)](https://www.jenkins.io/security/advisory/)\n",
+            # Domain names are not file names, and article slugs are not project names.
+            "- [3] [medium.com - Introduction To Frida](https://medium.com/infosec-adventures/introduction-to-frida-5a3f51595ca1)\n",
+            "- [22] [Horizon3.ai - Unsafe at Any Speed](https://horizon3.ai/attack-research/disclosures/unsafe-at-any-speed/)\n",
+        ):
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, "es"),
+                                 (False, "English prose copied"))
+
     QUOTED_SPANISH_TITLE = ("- [**HackOn CTF 2024 “La casa de papel” challenge**]"
                             "(https://7rocky.github.io/en/ctf/other/hackon-ctf/la-casa-de-papel/)"
                             "<sup>[[3]](#references)</sup>\n")
