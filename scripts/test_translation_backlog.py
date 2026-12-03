@@ -1867,6 +1867,18 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "remove translation")
         self.assertIn("src/old.md", backlog.pending("af", self.baseline, set()))
 
+    def test_chapter_validation_allows_code_reorder_inside_one_link_label(self):
+        # zh macos-apps-inspecting-debugging-and-fuzzing reference [11] in main wave 47147961975.
+        moved = "moved Markdown links, images, or inline code"
+        source = ("## References\n\n- [11] [Apple XNU `ptrace` implementation in `mach_process.c`]"
+                  "(https://example.test/mach_process.c)\n- [12] [`lldb` and `debugserver`](https://example.test/lldb)\n")
+        localized = ("## 参考资料\n\n- [11] [Apple XNU 在 `mach_process.c` 中的 `ptrace` 实现]"
+                     "(https://example.test/mach_process.c)\n- [12] [`lldb` 和 `debugserver`](https://example.test/lldb)\n")
+        self.assertNotIn(moved, translator.chapter_validation_problems(source, localized, "zh"))
+        inline = ("Use [`a` with `x`](https://example.test/1) and [`b`](https://example.test/2).\n")
+        swapped_between_links = ("使用 [`b` 与 `x`](https://example.test/1) 和 [`a`](https://example.test/2)。\n")
+        self.assertIn(moved, translator.chapter_validation_problems(inline, swapped_between_links, "zh"))
+
     def test_chapter_validation_allows_inline_code_reorder_only_inside_its_block(self):
         moved = "moved Markdown links, images, or inline code"
         source = (

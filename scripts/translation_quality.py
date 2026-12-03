@@ -1734,9 +1734,17 @@ def inline_positions_changed(original, localized, *, allow_inline_reorder=False,
         # can move to another link without changing the link counts. Only
         # inline code may change order, and only inside its own block (German
         # may write "`mmap()` auf `/dev/vpu`" for "`/dev/vpu` with `mmap()`").
-        # Links, images, and footnotes keep their source order.
+        # Links, images, and footnotes keep their source order. Code inside
+        # one link label may change order too ("Apple XNU `ptrace`
+        # implementation in `mach_process.c`" becomes "在 `mach_process.c`
+        # 中的 `ptrace` 实现"): its entries directly follow their own link, so
+        # sorting each consecutive run never moves code to another link.
         def anchored(positions):
-            return [entry for entry in positions if entry[1] != "inline code"]
+            entries = [entry for entry in positions if entry[1] != "inline code"]
+            ordered = []
+            for linked, run in groupby(entries, key=lambda entry: (entry[0], entry[1] == "linked inline code")):
+                ordered.extend(sorted(run) if linked[1] else run)
+            return ordered
 
         return (Counter(original.inline_positions) != Counter(localized.inline_positions)
                 or anchored(original.inline_positions) != anchored(localized.inline_positions))
