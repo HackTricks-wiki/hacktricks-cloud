@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from segment_translator import (
     TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
-    tag_inline, translate_page, unmask_inline,
+    normalize_edge_whitespace, restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
 )
 from translation_quality import markdown_problems
 
@@ -262,6 +262,20 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(output, "# Hallo\n\nWorld is here.\n")
         self.assertEqual(stats["segments"], 1)
         self.assertEqual(completions.calls, [["0000"]])
+
+    def test_model_edge_whitespace_is_replaced_with_source_spacing(self):
+        segment = plan_page("> Read the `tool` output.\n").segments[0]
+        candidate = "  Lies die <x0/> Ausgabe.  "
+        normalized = normalize_edge_whitespace(segment, candidate)
+        self.assertEqual(normalized, "Lies die <x0/> Ausgabe.")
+        self.assertEqual(unmask_inline(segment, normalized), "Lies die `tool` Ausgabe.")
+
+    def test_source_space_after_bold_is_kept_for_cjk_text(self):
+        segment = plan_page("**Scope caveat:** the default applies.\n").segments[0]
+        candidate = segment.masked.replace("Scope caveat:", "范围说明：").replace("the default applies.", "默认生效。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0> 默认生效。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
 
 if __name__ == "__main__":

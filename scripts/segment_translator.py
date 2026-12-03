@@ -454,6 +454,30 @@ def escape_new_block_marker(segment: Segment, masked: str) -> str:
     return masked[:offset] + "\\" + masked[offset:]
 
 
+def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
+    """Use the source leaf's edge spacing, not the model's extra spacing."""
+    leading = re.match(r"\A\s*", segment.original)[0]
+    trailing = re.search(r"\s*\Z", segment.original)[0]
+    return leading + masked.strip() + trailing
+
+
+def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
+    """Keep source spaces after formatting tags when CJK prose omits them."""
+    if not segment.tagged or not segment.tag_pairs:
+        return masked
+    original_mask, _ = mask_inline(segment.original)
+    for kind, opener, closer, _bang in segment.tag_pairs:
+        if kind not in {"b", "i", "s"}:
+            continue
+        marker = f"__HTC_SEG_P_{closer:04d}__"
+        position = original_mask.find(marker)
+        if position < 0 or not original_mask[position + len(marker):].startswith((" ", "\t")):
+            continue
+        close_tag = f"</{kind}{opener}>"
+        masked = re.sub(re.escape(close_tag) + r"(?=\w)", close_tag + " ", masked)
+    return masked
+
+
 def _schema():
     item = {
         "type": "object", "properties": {"id": {"type": "string"}, "text": {"type": "string"}},
@@ -564,6 +588,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
             reason = "missing segment"
             attempts = []
             if candidate is not None:
+                candidate = normalize_edge_whitespace(segment, candidate)
+                candidate = restore_tag_boundary_spaces(segment, candidate)
                 candidate = escape_new_block_marker(segment, candidate)
                 valid, reason = validate_segment(segment, candidate, language)
                 if not valid:
@@ -576,6 +602,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                             client, model, language, [segment], usage=usage,
                             feedback=reason, previous=candidate,
                         )[segment.ident]
+                        candidate = normalize_edge_whitespace(segment, candidate)
+                        candidate = restore_tag_boundary_spaces(segment, candidate)
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
@@ -593,6 +621,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                             client, alternate, language, [segment], usage=usage,
                             feedback=reason, previous=candidate,
                         )[segment.ident]
+                        candidate = normalize_edge_whitespace(segment, candidate)
+                        candidate = restore_tag_boundary_spaces(segment, candidate)
                         candidate = escape_new_block_marker(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
@@ -608,6 +638,8 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         client, model, language, [plain_segment], usage=usage,
                         feedback=reason, previous=candidate,
                     )[segment.ident]
+                    candidate = normalize_edge_whitespace(plain_segment, candidate)
+                    candidate = restore_tag_boundary_spaces(plain_segment, candidate)
                     candidate = escape_new_block_marker(plain_segment, candidate)
                     valid, reason = validate_segment(plain_segment, candidate, language)
                 except (ValueError, KeyError) as error:
