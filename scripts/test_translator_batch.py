@@ -2504,7 +2504,12 @@ class TranslationBatchTests(unittest.TestCase):
             page.write_text(layout.format(heading.format("")), encoding="utf-8")
             check_rendered_anchor_collisions(Path(directory))
 
-        theme = Path(__file__).resolve().parents[1] / "theme" / "index.hbs"
+        # Main CI runs a copy of these tests from a temporary directory, with the
+        # book checkout as the working directory.
+        themes = (Path(__file__).resolve().parents[1] / "theme" / "index.hbs", Path.cwd() / "theme" / "index.hbs")
+        theme = next((path for path in themes if path.is_file()), None)
+        if theme is None:
+            self.skipTest("theme/index.hbs is not next to the scripts or in the working directory")
         rendered = set(re.findall(r'\sid="([^"{}]+)"', theme.read_text(encoding="utf-8")))
         missing = {ident for ident in rendered - PAGE_TEMPLATE_IDS if not ident.startswith("bsa-zone_")}
         self.assertEqual(missing, set(), "Add new theme/index.hbs IDs to PAGE_TEMPLATE_IDS")
