@@ -831,10 +831,35 @@ def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> t
     return (first, last) if first is not None else None
 
 
+# Real HTML element tags. Placeholders such as <user> may be localized, so
+# only known element names count as markup that a translation must not add.
+RAW_HTML_TAG = re.compile(
+    r"</?(a|b|br|code|del|details|div|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|s|small|span"
+    r"|strong|sub|summary|sup|table|tbody|td|th|thead|tr|u|ul)\b[^<>]*>", re.I)
+# Text of a raw HTML table cell that holds no nested tags, e.g. <td>Text</td>.
+HTML_TABLE_CELL_TEXT = re.compile(r"<(t[dh])\b[^>]*>([^<]*[^\W\d_][^<]*)</\1\s*>", re.I)
+
+
+def _html_table_cell_spans(markup: str, base: int) -> list[tuple[int, int]]:
+    """Find reader text in raw HTML table cells outside pre/code/script/style."""
+    hidden = [match.span() for match in re.finditer(
+        r"<(pre|code|script|style)\b.*?</\1\s*>", markup, re.I | re.S)]
+    spans = []
+    for match in HTML_TABLE_CELL_TEXT.finditer(markup):
+        if any(left <= match.start() < right for left, right in hidden):
+            continue
+        text = match[2]
+        start = match.start(2) + len(text) - len(text.lstrip())
+        end = match.end(2) - (len(text) - len(text.rstrip()))
+        spans.append((base + start, base + end))
+    return spans
+
+
 def _html_block_spans(markup: str, base: int) -> list[tuple[int, int]]:
-    """Find summary and details-body text hidden inside html_block tokens."""
+    """Find summary, details-body, and table-cell text hidden inside html_block tokens."""
     spans = [(base + match.start(1), base + match.end(1))
              for match in SUMMARY_TEXT.finditer(markup) if match[1].strip()]
+    spans.extend(_html_table_cell_spans(markup, base))
     inside_details = False
     inside_pre = False
     fence = None
@@ -1139,6 +1164,9 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
                 return False, "bold phrase reduced to punctuation"
     if problems := markdown_problems(segment.original, candidate, allow_inline_reorder=segment.tagged):
         return False, "; ".join(problems)
+    if ({tag.lower() for tag in RAW_HTML_TAG.findall(candidate)}
+            - {tag.lower() for tag in RAW_HTML_TAG.findall(segment.original)}):
+        return False, "raw HTML tag added"
     if source_reference := REFERENCE_SEGMENT.fullmatch(segment.original.strip()):
         translated_reference = REFERENCE_SEGMENT.fullmatch(candidate.strip())
         if (not translated_reference

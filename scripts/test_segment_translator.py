@@ -1232,3 +1232,46 @@ class ProtocolMessageLabelTests(unittest.TestCase):
         for label in ("**AS-IS**", "**TGT / AS-REQ ↔ REP explained**", "**READ-ONLY / WRITE-ONLY**"):
             segment = plan_page(label + "\n").segments[0]
             self.assertFalse(technical_literal_copy(segment), label)
+
+
+class RawHtmlTableCellTests(unittest.TestCase):
+    # Shape of the PCR table in aws-nitro-enum.md. Its cells were never
+    # planned, so the Japanese chapter kept them in English and failed
+    # chapter validation as copied prose.
+    SOURCE = (
+        "Intro text for the table.\n\n"
+        '<table><thead><tr><th width="97">PCR</th><th>Description</th></tr></thead><tbody>'
+        "<tr><td>PCR3</td><td>A contiguous measurement of the IAM role assigned to the parent instance.</td></tr>"
+        "</tbody></table>\n\nAfter the table.\n"
+    )
+
+    def test_cells_become_segments(self):
+        originals = [segment.original for segment in plan_page(self.SOURCE).segments]
+        self.assertEqual(originals, ["Intro text for the table.", "PCR", "Description", "PCR3",
+                                     "A contiguous measurement of the IAM role assigned to the parent instance.",
+                                     "After the table."])
+
+    def test_cells_are_translated_in_place(self):
+        words = {"Intro text for the table.": "表の前の文章。", "Description": "説明",
+                 "A contiguous measurement of the IAM role assigned to the parent instance.":
+                     "親インスタンスに割り当てられた IAM ロールの連続した測定値。",
+                 "After the table.": "表の後の文章。"}
+        completions = FakeCompletions(lambda _ident, text, _attempt: words.get(text, text))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "ja", "test-model", client)
+        self.assertIn('<th width="97">PCR</th><th>説明</th>', output)
+        self.assertIn("<td>PCR3</td><td>親インスタンスに割り当てられた IAM ロールの連続した測定値。</td>", output)
+        self.assertNotIn("contiguous", output)
+
+    def test_cells_inside_code_are_not_planned(self):
+        source = "<pre><code><table><tr><td>Keep this text</td></tr></table></code></pre>\n"
+        self.assertEqual(plan_page(source).segments, ())
+
+    def test_added_markup_in_a_cell_is_rejected(self):
+        segment = next(item for item in plan_page(self.SOURCE).segments if item.original == "Description")
+        self.assertFalse(validate_segment(segment, "<b>説明</b>", "ja")[0])
+
+    def test_localized_placeholder_is_not_html(self):
+        segment = plan_page("Replace <user> with the target name.\n").segments[0]
+        candidate = segment.masked.replace("Replace", "Sustituye").replace("with the target name.", "por el nombre del objetivo.")
+        self.assertEqual(validate_segment(segment, candidate.replace("<user>", "<usuario>"), "es"), (True, ""))
