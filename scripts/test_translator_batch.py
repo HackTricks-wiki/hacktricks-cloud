@@ -2482,6 +2482,33 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertNotIn('id="introduction"', preserved)
         self.assertIn('id="details"', preserved)
 
+    def test_translation_does_not_add_a_bookmark_that_repeats_a_page_layout_id(self):
+        # Cloud Translate All 47119416254 (pt) translated "## container" to
+        # "## contêiner"; the bookmark "container" repeated the theme's
+        # <div id="container"> and the rendered-page check failed.
+        import re
+        from translation_quality import PAGE_TEMPLATE_IDS, check_rendered_anchor_collisions
+        source = "# GCP - Container Privesc\n\n## container\n\n## Reading room\n"
+        localized = "# GCP - Container Privesc\n\n## contêiner\n\n## Sala de leitura\n"
+        preserved = preserve_source_heading_anchors(source, localized)
+        self.assertNotIn('id="container"', preserved)
+        self.assertIn('<span class="translation-source-anchor" id="reading-room"></span>Sala de leitura', preserved)
+        with tempfile.TemporaryDirectory() as directory:
+            page = Path(directory, "guide.html")
+            layout = '<div id="container" class="container"><main>{}</main></div>'
+            heading = '<h2 id="contêiner">{}contêiner</h2>'
+            page.write_text(layout.format(heading.format(
+                '<span class="translation-source-anchor" id="container"></span>')), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "bookmark 'container' duplicates a rendered ID"):
+                check_rendered_anchor_collisions(Path(directory))
+            page.write_text(layout.format(heading.format("")), encoding="utf-8")
+            check_rendered_anchor_collisions(Path(directory))
+
+        theme = Path(__file__).resolve().parents[1] / "theme" / "index.hbs"
+        rendered = set(re.findall(r'\sid="([^"{}]+)"', theme.read_text(encoding="utf-8")))
+        missing = {ident for ident in rendered - PAGE_TEMPLATE_IDS if not ident.startswith("bsa-zone_")}
+        self.assertEqual(missing, set(), "Add new theme/index.hbs IDs to PAGE_TEMPLATE_IDS")
+
     @unittest.skipUnless(shutil.which("mdbook"), "mdBook is required to verify heading IDs")
     def test_translation_matches_mdbook_ids_with_unicode_alphabetic_marks(self):
         source = "# कतब\n\n## Reading room\n\n## Reading area\n\n## Reading area again\n"

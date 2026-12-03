@@ -2370,6 +2370,23 @@ def rendered_chapter_bookmarks(markup):
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
 SETEXT_HEADING_INDENT = re.compile(r"^ {0,3}")
 HEADING_ALIAS = re.compile(rf'<span class="{SOURCE_ANCHOR_CLASS}" id="([^"]+)"></span>')
+# IDs that theme/index.hbs renders on every page. mdBook does not know about
+# them, so an English heading slug such as "container" can already repeat one
+# of them. A source bookmark added to a translated heading must not repeat them:
+# the rendered-page check rejects the duplicate, and the bookmark would point
+# at the page layout instead of the heading anyway.
+PAGE_TEMPLATE_IDS = frozenset({
+    "body-container", "container", "content", "default_theme", "git-edit-button",
+    "git-repository-button", "hacktricks-dark", "hacktricks-light", "menu-bar",
+    "menu-bar-hover-placeholder", "menubar-collapse", "menubar-collapse-popup",
+    "menubar-collapse-toggle", "menubar-languages-popup", "menubar-languages-toggle",
+    "mobile-toc-toggle", "page-wrapper", "print-button", "search-modal", "search-toggle",
+    "search-wrapper", "searchbar", "searchbar-outer", "searchresults", "searchresults-header",
+    "searchresults-outer", "sidebar", "sidebar-float-toggle", "sidebar-toggle",
+    "sidebar-toggle-anchor", "sidetoc-toggle", "sidetoc-wrapper", "theme-btns", "theme-wrapper",
+    "af", "de", "el", "en", "es", "fr", "hi", "it", "ja", "ko", "pl", "pt", "sr", "sw", "tr",
+    "uk", "vi", "zh",
+})
 HEADING_SAFE_TAGS = re.compile(
     r"""(?:(?:<a(?:\s+(?:id|name|href)=(?:"[^"]*"|'[^']*'))+\s*></a>)|(?:<code></code>))*""",
     re.I,
@@ -2567,7 +2584,7 @@ def preserve_source_heading_anchors(source, localized, *, carry_aliases=False, t
     else:
         return localized
 
-    used = {heading.anchor for heading in target_headings}
+    used = {heading.anchor for heading in target_headings} | PAGE_TEMPLATE_IDS
     # Markdown inventory tracks link destinations, but generated heading spans
     # are HTML targets. Include them so a second restore does not duplicate IDs.
     used.update(HEADING_ALIAS.findall(localized))
