@@ -2023,8 +2023,11 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     # Whitespace immediately inside emphasis delimiters prevents CommonMark
     # from recognizing the emphasis. Move it outside the same paired tag.
     while True:
-        shifted = re.sub(r"(<(?:b|i|s)[0-9]+>)([ \t]+)", r"\2\1", masked)
-        shifted = re.sub(r"([ \t]+)(</(?:b|i|s)[0-9]+>)", r"\2\1", shifted)
+        # A space that is already outside is kept instead of doubled.
+        shifted = re.sub(r"([ \t]*)(<(?:b|i|s)[0-9]+>)([ \t]+)",
+                         lambda match: (match[1] or match[3]) + match[2], masked)
+        shifted = re.sub(r"([ \t]+)(</(?:b|i|s)[0-9]+>)([ \t]*)",
+                         lambda match: match[2] + (match[3] or match[1]), shifted)
         if shifted == masked:
             break
         masked = shifted
@@ -2054,7 +2057,10 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         for closing in reversed(list(re.finditer(re.escape(close_tag), masked))):
             following = masked[closing.end():closing.end() + 1]
             preceding = masked[closing.start() - 1:closing.start()]
-            needs_space = ((source_space and (following == "<" or following.isascii())) or
+            # "<i1>firmado</i1></b0>" closes both; a space before "</b0>"
+            # would leave its "**" visible.
+            closes_outer = re.match(r"</(?:b|i|s)[0-9]+>", masked[closing.end():]) is not None
+            needs_space = ((source_space and not closes_outer and (following == "<" or following.isascii())) or
                            (following and following.isalnum() and
                             (delimiter == "_" or
                              (preceding and markdown_punctuation(preceding)))))

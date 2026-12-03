@@ -808,6 +808,16 @@ class SegmentTranslatorTests(unittest.TestCase):
                 segment = plan_page(source).segments[0]
                 self.assertFalse(validate_segment(segment, segment.masked, "es")[0], source)
 
+    def test_space_before_an_outer_closing_tag_moves_outside_both_tags(self):
+        # The model often writes "<i1>firmado</i1> </b0>"; "* **" cannot close the bold.
+        source = "The tool brings its **own vulnerable but *signed* driver** and abuses it.\n"
+        segment = plan_page(source).segments[0]
+        candidate = restore_tag_boundary_spaces(
+            segment, "La herramienta trae su <b0>propio controlador vulnerable pero <i1>firmado</i1> </b0> y lo abusa.")
+        self.assertEqual(validate_segment(segment, candidate, "es"), (True, ""))
+        self.assertEqual(render_translated_segment(segment, candidate),
+                         "La herramienta trae su **propio controlador vulnerable pero *firmado*** y lo abusa.")
+
     def test_technical_english_words_in_chinese_are_allowed(self):
         source = "Read every secret stored in the vault."
         segment = plan_page(source).segments[0]
