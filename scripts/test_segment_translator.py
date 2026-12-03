@@ -11,7 +11,7 @@ from unittest.mock import patch
 from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
-    restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
+    restore_tag_boundary_spaces, url_identifier_title, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
     SPANISH_LEAF, spanish_leaf,
 )
@@ -1379,6 +1379,92 @@ class ProtocolMessageLabelTests(unittest.TestCase):
             self.assertFalse(technical_literal_copy(segment), label)
 
 
+class CodeLikeLeafCopyTests(unittest.TestCase):
+    # Leaves rejected as "English prose copied" in main wave 47147961975
+    # (uk/el stack-shellcode segment 0051, hi electron snapshot segment 0038).
+    def test_register_assignment_and_command_line_may_stay_unchanged(self):
+        for source in ("R9  = flProtect = PAGE_EXECUTE_READWRITE (0x40)",
+                       'npx -y electron-mksnapshot@37.2.6 "/abs/path/to/payload.js"',
+                       "sudo docker run --rm -it alpine sh",
+                       "RDX = dwSize"):
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertTrue(technical_literal_copy(segment))
+                self.assertEqual(validate_segment(segment, segment.masked, "uk"), (True, ""))
+
+    def test_prose_around_identifiers_and_flags_still_needs_translation(self):
+        for source in ("curl -s is used to hide progress", "npm -g install of the tool",
+                       "Set lpAddress to NULL", "iPhone backups contain data", "Use ls to list files"):
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertFalse(technical_literal_copy(segment))
+                self.assertFalse(validate_segment(segment, segment.masked, "uk")[0])
+
+
+class TerminalHardBreakTests(unittest.TestCase):
+    # hi local-cloud-storage segment 0022 in main wave 47147961975: a
+    # verb-final translation moved the closing hard break mid-sentence.
+    SOURCE = ("Intro sentence that is long enough to make this paragraph split at its hard break. " * 3
+              + "In Windows, you can find the folder in `\\Users\\<username>\\Drive`\\\n"
+              + "This folder contains a file called Sync_log.log that records everything the client does.\n")
+
+    def test_moved_terminal_hard_break_returns_to_the_end(self):
+        segment = next(s for s in plan_page(self.SOURCE).segments if "Windows" in s.original)
+        self.assertTrue(segment.original.endswith("\\\n"))
+        code, brk = re.findall(r"<x[0-9]+/>", segment.masked)[-2:]
+        raw = f"Windows में, आप फ़ोल्डर {code}{brk} में पा सकते हैं"
+        self.assertFalse(validate_segment(segment, raw, "hi")[0])
+        fixed = restore_tag_boundary_spaces(segment, raw)
+        self.assertEqual(fixed, f"Windows में, आप फ़ोल्डर {code} में पा सकते हैं{brk}")
+        self.assertEqual(validate_segment(segment, fixed, "hi"), (True, ""))
+
+    def test_inner_hard_break_is_not_moved(self):
+        segment = plan_page("First line\\\nsecond line\n").segments[0]
+        self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
+
+
+class WaveRejectShapeTests(unittest.TestCase):
+    # Rejected leaves from main wave 47147961975.
+    def test_bold_ending_in_ascii_symbol_before_hangul_particle_gets_a_space(self):
+        source = ("On **glibc 2.32+**, if you finish with tcache poisoning, remember that "
+                  "**safe-linking** protects the singly linked freelist pointer:\n")
+        segment = plan_page(source).segments[0]
+        raw = ("<b0>glibc 2.32+</b0>에서 tcache poisoning으로 마무리한다면, <b2>safe-linking</b2>이 "
+               "단일 연결 프리리스트 포인터를 보호한다는 점을 기억하세요:")
+        self.assertFalse(validate_segment(segment, raw, "ko")[0])
+        fixed = restore_tag_boundary_spaces(segment, raw)
+        self.assertIn("</b0> 에서", fixed)
+        self.assertIn("</b2>이", fixed)
+        self.assertEqual(validate_segment(segment, fixed, "ko"), (True, ""))
+
+    def test_citation_title_that_spells_its_url_identifiers_may_stay_unchanged(self):
+        segment = plan_page("[3] [Jonathan Salwan — ROPgadget](https://github.com/JonathanSalwan/ROPgadget)\n").segments[0]
+        self.assertEqual(validate_segment(segment, segment.masked, "tr"), (True, ""))
+        for title, url in (("Managing protected branches", "https://docs.github.com/x/managing-protected-branches"),
+                           ("Exploitation — Tutorial", "https://x.com/Exploitation/Tutorial"),
+                           ("Notes on the ROPgadget tool", "https://github.com/JonathanSalwan/ROPgadget")):
+            self.assertFalse(url_identifier_title(title, url), title)
+
+    def test_admin_command_name_in_a_citation_is_not_a_copied_phrase(self):
+        source = ("[24] [Microsoft netsh interface portproxy command](https://learn.microsoft.com/en-us/"
+                  "windows-server/administration/windows-commands/netsh-interface)\n")
+        segment = plan_page(source).segments[0]
+        label = re.search(r"<a([0-9]+)>", segment.masked)[1]
+        translated = re.sub(r"<a[0-9]+>.*</a[0-9]+>", f"<a{label}>Microsoft команда netsh interface portproxy</a{label}>",
+                            segment.masked)
+        self.assertEqual(validate_segment(segment, translated, "sr"), (True, ""))
+        self.assertFalse(validate_segment(segment, segment.masked, "sr")[0])
+        prose = plan_page("Use netsh to open the firewall port for the service now and check it again\n").segments[0]
+        self.assertFalse(validate_segment(prose, "Користите netsh to open the firewall port for the service", "sr")[0])
+
+    def test_bold_absolute_path_may_stay_unchanged(self):
+        segment = plan_page("**/etc/postfix/transport**\n").segments[0]
+        self.assertTrue(technical_literal_copy(segment))
+        self.assertEqual(validate_segment(segment, segment.masked, "es"), (True, ""))
+        for source in ("Edit /etc/postfix/transport to route mail", "**/etc/passwd file**"):
+            self.assertFalse(technical_literal_copy(plan_page(source + "\n").segments[0]), source)
+
+
 class RawHtmlTableCellTests(unittest.TestCase):
     # Shape of the PCR table in aws-nitro-enum.md. Its cells were never
     # planned, so the Japanese chapter kept them in English and failed
@@ -1572,3 +1658,45 @@ class WindowsPathAtomTests(unittest.TestCase):
             "- Configuración de GPO/registro en HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate "
             "y ...\\WindowsUpdate\\AU:\n\n"
             "Cópialo en C:\\Windows\\Temp\\ como DOMAIN\\user desde \\\\DC01\\share\\run.bat. Mantén snake\\_case.\n"))
+
+
+class EmphasizedWindowsPathTests(unittest.TestCase):
+    # Main windows-local-privilege-escalation README, ko segment 0413: the path
+    # atoms swallowed the "_" delimiters, the Korean particle glued to the
+    # closing "_" ("<x2/>의"), and the italics stopped rendering on every retry.
+    SOURCE = "For example, for the path _C:\\Program Files\\Some Folder\\Service.exe_ Windows will try to execute:\n"
+
+    def test_emphasis_delimiters_stay_outside_the_path_atoms(self):
+        segment = plan_page(self.SOURCE).segments[0]
+        self.assertEqual(segment.masked, "For example, for the path <i0><x1/></i0> Windows will try to execute:")
+        self.assertEqual(segment.protected[1], "C:\\Program Files\\Some Folder\\Service.exe")
+
+    def test_path_parts_may_end_with_an_underscore(self):
+        # Underscores are valid at the end of file and directory names. Only
+        # an italic opener before the path moves the final "_" out of the atom.
+        cases = (
+            ("Check C:\\Users\\some_user_\\config_ for leftovers.", "Check <x0/> for leftovers.",
+             "C:\\Users\\some_user_\\config_"),
+            ("The share \\\\DC01\\backup_\\data_ is readable.", "The share <x0/> is readable.",
+             "\\\\DC01\\backup_\\data_"),
+            ("Read C:\\temp\\__init__\\x for the module.", "Read <x0/> for the module.", "C:\\temp\\__init__\\x"),
+            ("Open _C:\\Users\\some_user_\\config_ now.", "Open <i0><x1/></i0> now.", "C:\\Users\\some_user_\\config"),
+            ("Copy to _\\\\DC01\\share_ then.", "Copy to <i0><x1/></i0> then.", "\\\\DC01\\share"),
+        )
+        for source, masked, atom in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source + "\n").segments[0]
+                self.assertEqual(segment.masked, masked)
+                self.assertIn(atom, segment.protected)
+
+    def test_italic_words_after_a_path_stay_translatable(self):
+        segment = plan_page("See _C:\\Windows is the folder_ here.\n").segments[0]
+        self.assertEqual(segment.masked, "See <i0><x1/> is the folder</i0> here.")
+
+    def test_korean_particle_after_the_italic_path_keeps_the_emphasis(self):
+        korean = "예를 들어 경로 <i0><x1/></i0>의 경우 Windows는 다음을 실행하려고 합니다:"
+        completions = FakeCompletions(lambda _ident, _text, _attempt: korean)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(self.SOURCE, "ko", "test-model", client)
+        self.assertIn("C:\\Program Files\\Some Folder\\Service.exe", output)
+        self.assertEqual(markdown_problems(self.SOURCE, output), [])

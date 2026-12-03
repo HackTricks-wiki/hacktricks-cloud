@@ -12,6 +12,7 @@ import hashlib
 import gzip
 import os
 import re
+import string
 import threading
 import tempfile
 import unicodedata
@@ -43,9 +44,24 @@ INLINE_HTML_PATTERN = (
 # C:\Windows\System32, ...\WindowsUpdate\AU, DOMAIN\user or \\DC01\share is one
 # atom. Masking each backslash escape alone would split it into fragments
 # such as "OFTWARE<x1/>olicies" that the model cannot read or keep intact.
+# Path parts may start or end with "_" (some_user_, __init__). A path never
+# starts with "_", and when "_" directly precedes the path it opens italics
+# (_C:\Program Files\x.exe_), so the last part then leaves its trailing "_"
+# outside the atom and the italics still render.
 _WINDOWS_PATH_PART = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9_$%{}-]"
-WINDOWS_PATH_PATTERN = (rf"(?:\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
-                        rf"|(?<![\w$%.:\\-])[A-Za-z0-9_$%.:-]+(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
+_WINDOWS_PATH_LAST_IN_ITALICS = r"[A-Za-z0-9_$%.{}-]*[A-Za-z0-9$%{}-]"
+_WINDOWS_DRIVE_OR_ROOT = r"[A-Za-z0-9$%.:-][A-Za-z0-9_$%.:-]*"
+# An italic path with spaces (_C:\Program Files\Some Folder\Service.exe_) is
+# one atom only when its last part follows a backslash and the closing "_"
+# comes right after it, so "_C:\Windows is the folder_" is not a path.
+_WINDOWS_SPACED_WORD = r"[^\s_\\][^\s\\]*"
+WINDOWS_PATH_PATTERN = (
+    rf"(?:(?<=_){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART}|[ ]{_WINDOWS_SPACED_WORD})*"
+    rf"\\{_WINDOWS_PATH_LAST_IN_ITALICS}(?=_(?![A-Za-z0-9]))"
+    rf"|(?<=_)\\\\(?:{_WINDOWS_PATH_PART}\\)*{_WINDOWS_PATH_LAST_IN_ITALICS}"
+    rf"|(?<!_)\\\\{_WINDOWS_PATH_PART}(?:\\{_WINDOWS_PATH_PART})*"
+    rf"|(?<=_){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART})*\\{_WINDOWS_PATH_LAST_IN_ITALICS}"
+    rf"|(?<![A-Za-z0-9_$%.:\\-]){_WINDOWS_DRIVE_OR_ROOT}(?:\\{_WINDOWS_PATH_PART})+)(?:\\(?![\r\n]))?")
 PROTECTED = re.compile(
     r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
     r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
@@ -316,9 +332,15 @@ HTTP_REQUEST_LINE = re.compile(
 )
 
 
+# An absolute file path with at least two parts, such as /etc/postfix/transport.
+# Its last part ("transport") is a file name, not a reader word.
+UNIX_ABSOLUTE_PATH = re.compile(r"(?<![\w/.~-])~?/[A-Za-z0-9_.+@%-]+(?:/[A-Za-z0-9_.+@%-]+)+/?")
+
+
 def technical_literal_remainder(visible: str) -> str:
     """Leave ordinary reader words visible after removing technical atoms."""
     visible = HTTP_REQUEST_LINE.sub(" ", visible)
+    visible = UNIX_ABSOLUTE_PATH.sub(" ", visible)
 
     def strip_atom(match):
         atom = match[0]
@@ -337,10 +359,35 @@ def technical_literal_remainder(visible: str) -> str:
         if atom.isalpha():
             if atom.isupper():
                 return atom if atom.lower() in COMMON_ENGLISH_WORDS else " "
+            if LOWER_CAMEL_IDENTIFIER.fullmatch(atom):
+                # flProtect, lpAddress, dwSize: an API parameter name, not a word.
+                return " "
             return " " if atom.islower() and atom in CLI_LITERAL_NAMES else atom
         return " "
 
     return TECHNICAL_LITERAL_ATOM.sub(strip_atom, visible)
+
+
+LOWER_CAMEL_IDENTIFIER = re.compile(r"[a-z]+[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]*)*")
+COMMAND_OPTION = re.compile(r"--?[A-Za-z0-9][A-Za-z0-9_-]*(?:=\S*)?")
+
+
+def command_line_copy(visible: str) -> bool:
+    """Accept a leaf that is one shell command, such as a list item showing
+    'npx -y electron-mksnapshot@37.2.6 "/abs/path/to/payload.js"'.
+
+    It must start with a known CLI program (optionally after sudo), pass at
+    least one option flag, and have no English function word among its bare
+    arguments, so "curl -s is used to hide progress" still needs a translation.
+    """
+    tokens = re.findall(r"\"[^\"\n]*\"|'[^'\n]*'|\S+", visible.strip())
+    if tokens[:1] == ["sudo"]:
+        tokens = tokens[1:]
+    if len(tokens) < 2 or not re.fullmatch(rf"(?:{CLI_PROGRAMS}|{'|'.join(sorted(CLI_LITERAL_NAMES))})", tokens[0]):
+        return False
+    if not any(COMMAND_OPTION.fullmatch(token) for token in tokens[1:]):
+        return False
+    return not any(token.casefold() in ENGLISH_FUNCTION_WORDS for token in tokens[1:] if token.isalpha())
 
 
 REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
@@ -408,6 +455,8 @@ def technical_literal_copy(segment: Segment) -> bool:
     """Exempt an unchanged leaf only when its visible text has no reader words."""
     syntax = TAG_TOKEN if segment.tagged else MARKER
     visible = syntax.sub(" ", segment.masked)
+    if command_line_copy(visible):
+        return True
     remainder = technical_literal_remainder(visible)
     return bool(re.search(r"[A-Za-z]", visible) and not re.search(r"[A-Za-z]", remainder))
 
@@ -1120,11 +1169,33 @@ def plan_page(source: str) -> PagePlan:
     return PagePlan(source, tuple(segments))
 
 
+# Administration programs whose names are not English words. Their
+# subcommands ("netsh interface portproxy") are command syntax that every
+# translation keeps, so they are not a copied English phrase.
+ADMIN_COMMAND = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:netsh|wmic|schtasks|certutil|bitsadmin|vssadmin|icacls|wevtutil|bcdedit"
+    r"|dsquery|nltest|klist|setspn|cmdkey|systemctl|journalctl|launchctl|iptables|nft|ufw|sysctl)"
+    r"((?:[ \t]+[a-z][a-z0-9-]*){1,4})(?![A-Za-z0-9-])",
+    re.I,
+)
+
+
+def admin_command_phrase(match: re.Match) -> str:
+    """Mask the program and its subcommands up to the first common English word."""
+    end = match.start(1)
+    for word in re.finditer(r"[A-Za-z][A-Za-z0-9-]*", match[1]):
+        if word[0].casefold() in COMMON_ENGLISH_WORDS or word[0].casefold() in ENGLISH_FUNCTION_WORDS:
+            break
+        end = match.start(1) + word.end()
+    return " § " + match.string[end:match.end()]
+
+
 def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
     """Find lowercase English word runs separated only by ordinary spaces."""
     text = (TAG_TOKEN if tagged else MARKER).sub(" § ", masked)
     text = re.sub(r"https?://\S+", " § ", text)
     text = CLI_COMMAND.sub(" § ", text)
+    text = ADMIN_COMMAND.sub(admin_command_phrase, text)
     text = TECHNICAL_TOKEN.sub(" § ", text)
     words = list(re.finditer(r"(?<![A-Za-z])[a-z]+(?![A-Za-z])", text))
     runs = []
@@ -1235,6 +1306,33 @@ CITED_TITLE_LEAF = re.compile(
     r"\[(?P<emphasis>\*\*|\*|__|_|)(?P<title>[^\[\]*_\r\n]+)(?P=emphasis)\]\(https?://[^\s()]+\)"
     r"<sup>\[\[[0-9]+\]\]\(#references\)</sup>"
 )
+
+
+def url_identifier_title(title: str, url: str) -> bool:
+    """Accept a citation title made only of identifiers spelled in its URL.
+
+    "[3] [Jonathan Salwan — ROPgadget](https://github.com/JonathanSalwan/ROPgadget)"
+    names an author and a repository. Split at separators such as "—", ":" or
+    ",", every part must equal one URL host label or path part written without
+    "-" or "_" (a joined name such as "JonathanSalwan", not a slug such as
+    "managing-protected-branches"). A one-word part must also look like a name
+    (mixed case or a digit), and no word may be an English function word.
+    """
+    url_parts = {part.casefold() for part in re.split(r"[/.?#=&:]+", url.split("://", 1)[-1])
+                 if part and re.fullmatch(r"[A-Za-z0-9]+", part)}
+    groups = [group.split() for group in re.split(r"\s+[—–|:,/-]\s+|[,:]\s+", title.strip()) if group.strip()]
+    if len(groups) < 2:
+        return False
+    for words in groups:
+        if not all(re.fullmatch(r"[A-Za-z0-9]+", word) for word in words):
+            return False
+        if any(word.casefold() in ENGLISH_FUNCTION_WORDS for word in words):
+            return False
+        if "".join(words).casefold() not in url_parts:
+            return False
+        if len(words) == 1 and not NAME_SHAPE.search(words[0][1:]):
+            return False
+    return True
 
 
 def localized_cited_title(segment: Segment, language: str) -> bool:
@@ -1354,7 +1452,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return True, ""
     reference = re.fullmatch(r"\[[0-9]+\] \[([^\]]+)\]\(([^)]+)\)", segment.original)
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
-                                                    or cited_identifier_title(reference[1], reference[2])))
+                                                    or cited_identifier_title(reference[1], reference[2])
+                                                    or url_identifier_title(reference[1], reference[2])))
     if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
             and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
@@ -1396,6 +1495,27 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     return leading + masked.strip() + trailing
 
 
+def keep_terminal_hard_break(segment: Segment, masked: str) -> str:
+    """Put a leaf's closing hard break back at the end of the translation.
+
+    "... folder in `C:\\Drive`\\" + newline masks as "... folder in <x0/><x1/>".
+    A verb-final language writes "... <x0/><x1/> में पा सकते हैं", which moves
+    the line break into the middle of the sentence. The break ends the line in
+    every language, so its position is not a translation choice.
+    """
+    edge = re.search(r"(<x[0-9]+/>|__HTC_SEG_P_[0-9]{4}__)\s*\Z", segment.masked)
+    if not edge:
+        return masked
+    token = edge[1]
+    index = int(re.search(r"[0-9]+", token)[0])
+    if (index >= len(segment.protected)
+            or not re.fullmatch(r"(?:\\| {2,})\r?\n[ \t]*", segment.protected[index])
+            or masked.count(token) != 1 or re.search(re.escape(token) + r"\s*\Z", masked)):
+        return masked
+    moved = re.sub(r"(?<=\s)" + re.escape(token) + r"[ \t]+|[ \t]*" + re.escape(token), "", masked, count=1)
+    return moved.rstrip() + token
+
+
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     """Insert only spaces needed to keep emphasis delimiters structural.
 
@@ -1404,7 +1524,15 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     restored afterwards: an extra space after "1. " moves the item's content
     column, so the sub-list below it is no longer nested.
     """
+    masked = keep_terminal_hard_break(segment, masked)
     return normalize_edge_whitespace(segment, _restore_tag_boundary_spaces(segment, masked))
+
+
+def markdown_punctuation(char: str) -> bool:
+    """CommonMark's punctuation for delimiter flanking: ASCII punctuation such
+    as "+" or "$", or any Unicode P or S character. "**glibc 2.32+**에서" does
+    not close the bold, because "+" precedes the delimiter and a letter follows."""
+    return char in string.punctuation or unicodedata.category(char)[0] in "PS"
 
 
 def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
@@ -1524,7 +1652,7 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             needs_space = ((source_space and (following == "<" or following.isascii())) or
                            (following and following.isalnum() and
                             (delimiter == "_" or
-                             (preceding and unicodedata.category(preceding).startswith("P")))))
+                             (preceding and markdown_punctuation(preceding)))))
             if needs_space and following and not following.isspace():
                 masked = masked[:closing.end()] + " " + masked[closing.end():]
     # CommonMark cannot close emphasis after punctuation or code directly
@@ -1533,13 +1661,13 @@ def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         before = masked[match.start() - 1:match.start()]
         after = masked[match.end():match.end() + 1]
         if (after and re.fullmatch(CJK_CHARACTER, after) and after.isalpha()
-                and before and (before == ">" or unicodedata.category(before).startswith("P"))):
+                and before and (before == ">" or markdown_punctuation(before))):
             masked = masked[:match.end()] + " " + masked[match.end():]
     for match in reversed(list(re.finditer(r"<(?:b|i|s)[0-9]+>", masked))):
         before = masked[match.start() - 1:match.start()]
         after = masked[match.end():match.end() + 1]
         if (before and re.fullmatch(CJK_CHARACTER, before) and before.isalpha()
-                and after and (after == "<" or unicodedata.category(after).startswith("P"))):
+                and after and (after == "<" or markdown_punctuation(after))):
             masked = masked[:match.start()] + " " + masked[match.start():]
     # A standalone bold math symbol such as **+** needs the source's word
     # boundaries to remain visible when CJK prose moves next to it.
