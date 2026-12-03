@@ -510,19 +510,24 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
 
 
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
-    """Keep source spaces after formatting tags when CJK prose omits them."""
+    """Keep source spaces around formatting tags when CJK prose omits them."""
     if not segment.tagged or not segment.tag_pairs:
         return masked
     original_mask, _ = mask_inline(segment.original)
     for kind, opener, closer, _bang in segment.tag_pairs:
         if kind not in {"b", "i", "s"}:
             continue
-        marker = f"__HTC_SEG_P_{closer:04d}__"
-        position = original_mask.find(marker)
-        if position < 0 or not original_mask[position + len(marker):].startswith((" ", "\t")):
+        open_marker = f"__HTC_SEG_P_{opener:04d}__"
+        open_position = original_mask.find(open_marker)
+        if open_position > 0 and original_mask[open_position - 1] in " \t":
+            open_tag = f"<{kind}{opener}>"
+            masked = re.sub(r"(?<=\S)" + re.escape(open_tag), " " + open_tag, masked)
+        close_marker = f"__HTC_SEG_P_{closer:04d}__"
+        close_position = original_mask.find(close_marker)
+        if close_position < 0 or not original_mask[close_position + len(close_marker):].startswith((" ", "\t")):
             continue
         close_tag = f"</{kind}{opener}>"
-        masked = re.sub(re.escape(close_tag) + r"(?=\w)", close_tag + " ", masked)
+        masked = re.sub(re.escape(close_tag) + r"(?=\S)", close_tag + " ", masked)
     return masked
 
 

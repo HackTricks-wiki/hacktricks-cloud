@@ -319,6 +319,16 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn("</b0> 默认生效。", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
+    def test_source_spaces_between_formatting_tags_are_kept(self):
+        segment = plan_page("**Potential impact:** discloses **private data** to users.\n").segments[0]
+        candidate = segment.masked.replace("Potential impact:", "想定される影響：")
+        candidate = candidate.replace(" discloses ", "").replace("private data", "非公開データ")
+        candidate = candidate.replace(" to users.", "が漏えいします。")
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0> <b2>", repaired)
+        self.assertIn("</b2> が", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
