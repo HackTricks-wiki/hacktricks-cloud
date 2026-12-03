@@ -1721,7 +1721,7 @@ def emptied_html_prose(original, localized):
     return bool(original_populated - localized_populated)
 
 
-def inline_positions_changed(original, localized, *, allow_inline_reorder=False):
+def inline_positions_changed(original, localized, *, allow_inline_reorder=False, allow_code_reorder=False):
     if original.inline_positions == localized.inline_positions:
         return False
     if allow_inline_reorder:
@@ -1729,6 +1729,17 @@ def inline_positions_changed(original, localized, *, allow_inline_reorder=False)
         # Target grammar may reorder spans within one Markdown block, while
         # their block, kind, literal, and link destination stay unchanged.
         return Counter(original.inline_positions) != Counter(localized.inline_positions)
+    if allow_code_reorder:
+        # Final chapters can come from whole-page model output, where a label
+        # can move to another link without changing the link counts. Only
+        # inline code may change order, and only inside its own block (German
+        # may write "`mmap()` auf `/dev/vpu`" for "`/dev/vpu` with `mmap()`").
+        # Links, images, and footnotes keep their source order.
+        def anchored(positions):
+            return [entry for entry in positions if entry[1] != "inline code"]
+
+        return (Counter(original.inline_positions) != Counter(localized.inline_positions)
+                or anchored(original.inline_positions) != anchored(localized.inline_positions))
     shared_prose = original.prose_blocks & localized.prose_blocks
 
     def normalize(positions):
@@ -1853,7 +1864,8 @@ def emphasis_nesting_changed(source, translated, *, allow_inline_reorder=False):
     return sum(before, Counter()) != sum(after, Counter())
 
 
-def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False):
+def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False,
+                      allow_code_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
     localized = markdown_inventory(translated)
@@ -1908,7 +1920,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False, allow_i
         ):
             problems.append(MOVED_RENDERED_FENCES)
     if (old_targets == new_targets and original.literals == localized.literals
-            and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder)):
+            and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder,
+                                         allow_code_reorder=allow_code_reorder)):
         problems.append("moved Markdown links, images, or inline code")
     if (inline_formatting_mismatches(original, localized)
             or (localized.visible_bold_markers <= original.visible_bold_markers

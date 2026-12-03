@@ -1571,6 +1571,45 @@ class TranslationBacklogTests(unittest.TestCase):
         self.git("commit", "-m", "remove translation")
         self.assertIn("src/old.md", backlog.pending("af", self.baseline, set()))
 
+    def test_chapter_validation_allows_inline_code_reorder_only_inside_its_block(self):
+        moved = "moved Markdown links, images, or inline code"
+        source = (
+            "# Driver\n\n"
+            "Open `/dev/vpu` with `mmap()` and read the [driver notes](https://example.test/driver) "
+            "before you map the shared job memory.\n\n"
+            "The kernel then frees the job object while the timeout handler still uses it.\n"
+        )
+        localized = (
+            "# Treiber\n\n"
+            "Rufe `mmap()` auf `/dev/vpu` auf und lies die [Treiberhinweise](https://example.test/driver), "
+            "bevor du den gemeinsamen Speicher des Auftrags einbindest.\n\n"
+            "Der Kernel gibt danach das Auftragsobjekt frei, während der Timeout-Handler es noch verwendet.\n"
+        )
+        self.assertNotIn(moved, translator.chapter_validation_problems(source, localized, "de"))
+        # Code may also move past a link in the same block, but the link stays in place relative to other links.
+        code_before_link = localized.replace(
+            "Rufe `mmap()` auf `/dev/vpu` auf und lies die [Treiberhinweise](https://example.test/driver)",
+            "Lies die [Treiberhinweise](https://example.test/driver) und rufe `mmap()` auf `/dev/vpu` auf",
+        )
+        self.assertNotIn(moved, translator.chapter_validation_problems(source, code_before_link, "de"))
+
+        cross_block = localized.replace("Rufe `mmap()` auf `/dev/vpu` auf", "Rufe die Funktion auf `/dev/vpu` auf").replace(
+            "Der Kernel gibt", "Der Kernel (`mmap()`) gibt")
+        self.assertIn(moved, translator.chapter_validation_problems(source, cross_block, "de"))
+        changed_target = localized.replace("https://example.test/driver", "https://example.test/other")
+        self.assertIn("changed link, image, or HTML anchor targets",
+                      translator.chapter_validation_problems(source, changed_target, "de"))
+
+        two_links = (
+            "Read the [setup guide](https://example.test/setup) and the "
+            "[cleanup guide](https://example.test/cleanup) before you start the lab.\n"
+        )
+        swapped_labels = (
+            "Lies die [Einrichtungsanleitung](https://example.test/cleanup) und die "
+            "[Aufräumanleitung](https://example.test/setup), bevor du mit der Übung beginnst.\n"
+        )
+        self.assertIn(moved, translator.chapter_validation_problems(two_links, swapped_labels, "de"))
+
 
 if __name__ == "__main__":
     unittest.main()
