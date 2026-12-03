@@ -494,7 +494,80 @@ class TranslationBacklogTests(unittest.TestCase):
             "```text\n这里的 подготовка 来自参考示例。\n```\n"
         )
         self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [{"line": 3, "end_line": 4}])
-        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "uk"), [])
+        # Ukrainian prose is native on uk, but Chinese prose there is a leak.
+        self.assertEqual(backlog.cyrillic_prose_locations(source, "Проєкт називається бібліотека. Спочатку прочитайте посібник.\n", "uk"), [])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "uk")[0], {"line": 1, "end_line": 1})
+
+    def test_foreign_script_prose_is_flagged_in_every_branch_that_does_not_write_it(self):
+        # Real Cloud leaks from production: the it branch got Ukrainian and
+        # Russian paragraphs (aws-gamelift, aws-ecs, aws-iam, aws-iot-core), a
+        # Hebrew paragraph (aws-sagemaker) and the tr branch a Russian
+        # "Logs generated" label. A few mixed paragraphs are too short for
+        # whole-page language identification.
+        source = (
+            "# AWS - GameLift Servers Post Exploitation\n\n"
+            "For more information about GameLift Servers access:\n\n"
+            "The action can create the credential that is used to impersonate a process.\n\n"
+            "<details>\n<summary>Logs generated</summary>\n\n| Event | Logged |\n| --- | --- |\n| `Run` | Yes |\n\n</details>\n"
+        )
+        italian = (
+            "# AWS - GameLift Servers після експлуатації\n\n"
+            "Докладніше про доступ до GameLift Servers:\n\n"
+            "L'azione può creare la credenziale usata per spacciarsi per un processo.\n\n"
+            "<details>\n<summary>Log generati</summary>\n\n| Evento | Registrato |\n| --- | --- |\n| `Run` | Sì |\n\n</details>\n"
+        )
+        cases = {
+            "it": (italian, [1, 3]),
+            "pl": (italian.replace("Докладніше", "Подробнее, полностью"), [1, 3]),
+            "tr": (italian.replace("Докладніше про доступ до GameLift Servers:", "Daha fazla bilgi:")
+                   .replace("# AWS - GameLift Servers після експлуатації", "# AWS - GameLift Servers")
+                   .replace("<summary>Log generati</summary>", "<summary>Создаваемые журналы</summary>"), [7]),
+            "de": ("# GameLift\n\nMehr Informationen:\n\nDie Aktion kann die Anmeldedaten erzeugen.黑大战\n", [5]),
+            "fr": ("# GameLift\n\nהרשאת הביצוע הקיימת של SageMaker עבור נקודת הקצה\n", [3]),
+            "ko": ("# GameLift\n\n이벤트는 いいえ — S3 データイベントが有効な場合のみ 기록됩니다\n", [3]),
+        }
+        for branch, (localized, lines) in cases.items():
+            with self.subTest(branch=branch):
+                found = backlog.cyrillic_prose_locations(source, localized, branch)
+                self.assertEqual([item["line"] for item in found], lines)
+                self.assertIn("unfamiliar Cyrillic or other foreign-script text in reader prose",
+                              backlog.chapter_validation_problems(source, localized, branch))
+        # The branches that write these scripts keep them.
+        self.assertEqual(backlog.cyrillic_prose_locations(source, italian, "uk"), [])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, "# Γενικά\n\nΠερισσότερες πληροφορίες για πρόσβαση\n", "el"), [])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, "# 概要\n\n詳細については、アクセスの説明を参照してください\n", "ja"), [])
+
+    def test_chinese_han_text_is_flagged_on_japanese_and_korean_pages(self):
+        # Production ja gcp-logging-post-exploitation: a heading came back in
+        # Chinese. Han is native in ja and ko, so only missing kana or Hangul
+        # plus Chinese-only characters can reveal it.
+        source = ("# Logging\n\n### Poison defaults to affect future projects and folders\n\n"
+                  "Read the settings before you change them.\n")
+        japanese = ("# ログ\n\n### 将默认值投毒以影响未来的 project 和 folder\n\n"
+                    "変更する前に設定を読み取ります。\n")
+        self.assertEqual(backlog.cyrillic_prose_locations(source, japanese, "ja"), [{"line": 3, "end_line": 3}])
+        korean = "# 로깅\n\n### 将默认值投毒以影响未来的项目和文件夹\n\n변경하기 전에 설정을 읽습니다.\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, korean, "ko"), [{"line": 3, "end_line": 3}])
+        # Valid Japanese kanji headings and Korean Hanja inside Hangul prose stay valid.
+        valid_japanese = "# ログ\n\n### 権限昇格手法概要\n\n変更する前に設定を読み取ります。\n"
+        valid_korean = "# 로깅\n\n### 권한 상승(權限上昇) 기법\n\n변경하기 전에 설정을 읽습니다.\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, valid_japanese, "ja"), [])
+        self.assertEqual(backlog.cyrillic_prose_locations(source, valid_korean, "ko"), [])
+        # Chinese is native on zh.
+        chinese = "# 日志\n\n### 将默认值投毒以影响未来的 project 和 folder\n\n更改之前请先读取设置。\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(source, chinese, "zh"), [])
+        # Japanese kana on a zh page is a foreign script.
+        self.assertEqual(backlog.cyrillic_prose_locations(source, japanese.replace("ログ", "日志"), "zh"), [{"line": 5, "end_line": 5}])
+
+    def test_foreign_script_words_in_code_quotes_or_the_source_are_allowed(self):
+        source = ("The Ukrainian group calls the tool Шпигунство. A Greek letter λ is a symbol.\n\n"
+                  "> Цитата из отчёта остаётся без перевода.\n")
+        italian = ("Il gruppo ucraino chiama lo strumento Шпигунство. La lettera greca λ è un simbolo.\n\n"
+                   "> Цитата из отчёта остаётся без перевода.\n\n"
+                   "Esegui `echo Привеееет` per provare.\n\n```text\nВідповідь сервера\n```\n")
+        self.assertEqual(backlog.cyrillic_prose_locations(source, italian, "it"), [])
+        self.assertNotIn("unfamiliar Cyrillic or other foreign-script text in reader prose",
+                         backlog.chapter_validation_problems(source, italian, "it"))
 
     def test_reviewed_chapter_cannot_publish_unfamiliar_cyrillic_prose(self):
         self.git("checkout", "-b", "zh", "master")
@@ -506,7 +579,7 @@ class TranslationBacklogTests(unittest.TestCase):
         localized = chapter.read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as diagnostics, \
                 patch.dict(os.environ, {"TRANSLATION_DIAGNOSTIC_DIR": diagnostics}):
-            with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic text in reader prose"):
+            with self.assertRaisesRegex(SystemExit, "unfamiliar Cyrillic or other foreign-script text in reader prose"):
                 backlog.verify_requested_translations("zh", "master", {str(chapter)})
             # The artifact keeps the rejected translation, not the English source.
             saved = Path(diagnostics, "zh", "src", "old.md")

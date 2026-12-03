@@ -21,8 +21,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from translation_quality import (
-    ENGLISH_FUNCTION_WORDS, copied_prose, copied_sentence, english_segments, language_identifier,
-    markdown_line_offsets, markdown_problems, parsed_markdown, wrong_language,
+    ENGLISH_FUNCTION_WORDS, chinese_han_text, copied_prose, copied_sentence, english_segments, foreign_script_words,
+    language_identifier, markdown_line_offsets, markdown_problems, parsed_markdown, source_script_words, wrong_language,
 )
 
 
@@ -330,6 +330,14 @@ CLI_LITERAL_NAMES = frozenset("ls cd pwd cat echo grep find curl git kubectl aws
 HTTP_REQUEST_LINE = re.compile(
     r"(?<![A-Za-z])(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+/[A-Za-z0-9_.~%{}:/?=&-]*"
 )
+
+
+def unfamiliar_cyrillic(original: str, translated: str, language: str) -> bool:
+    """A leaf is too short for language identification, so an Italian request
+    answered in Ukrainian or Russian shows up only as words in a script that
+    the branch does not write and the English leaf does not contain."""
+    return (bool(foreign_script_words(translated, language, source_script_words(original)))
+            or chinese_han_text(translated, language, original))
 
 
 # An absolute file path with at least two parts, such as /etc/postfix/transport.
@@ -1574,6 +1582,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
         return False, "English phrase copied"
     if language != "es" and spanish_leaf(translated) and not spanish_leaf(original):
         return False, SPANISH_LEAF
+    if unfamiliar_cyrillic(original, translated, language):
+        return False, "wrong language"
     linguistic = re.sub(r"https?://\S+", " ", translated)
     linguistic = TECHNICAL_TOKEN.sub(" ", linguistic)
     if english_segments(original) and wrong_language(linguistic, language):

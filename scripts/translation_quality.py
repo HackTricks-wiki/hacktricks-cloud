@@ -522,17 +522,91 @@ def copied_english_prose_locations(source, localized):
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
 
+# Words in a script that a branch does not write. A run must be long enough to
+# be a word, so one Greek letter used as a symbol (λ, μ) is not counted. Each
+# script lists the branches that write it; Korean may use Han characters.
+FOREIGN_SCRIPT_WORDS = (
+    ("Cyrillic", re.compile(r"[\u0400-\u052f]{7,}"), frozenset({"uk", "sr"})),
+    ("Greek", re.compile(r"[\u0370-\u03ff\u1f00-\u1fff]{7,}"), frozenset({"el"})),
+    ("Devanagari", re.compile(r"[\u0900-\u097f]{5,}"), frozenset({"hi"})),
+    ("Hangul", re.compile(r"[\uac00-\ud7af]{3,}"), frozenset({"ko"})),
+    ("Japanese kana", re.compile(r"[\u3040-\u30ff]{3,}"), frozenset({"ja"})),
+    ("Han", re.compile(r"[\u3400-\u9fff]{3,}"), frozenset({"ja", "ko", "zh"})),
+    ("Arabic", re.compile(r"[\u0600-\u06ff]{5,}"), frozenset()),
+    ("Hebrew", re.compile(r"[\u0590-\u05ff]{5,}"), frozenset()),
+    ("Thai", re.compile(r"[\u0e00-\u0e7f]{5,}"), frozenset()),
+)
+CYRILLIC_BRANCHES = FOREIGN_SCRIPT_WORDS[0][2]
+
+
+def foreign_script_words(text, branch, known=frozenset()):
+    """Return words in scripts that the branch does not write and the source does not contain."""
+    if branch not in LANGUAGE_CODES:
+        return set()
+    words = set()
+    for _name, pattern, branches in FOREIGN_SCRIPT_WORDS:
+        if branch not in branches:
+            words.update(word for word in pattern.findall(text.casefold()) if word not in known)
+    return words
+
+
+# Simplified Chinese characters (and Chinese function characters) that Japanese
+# does not write. Japanese prose almost always contains kana, and modern Korean
+# prose contains Hangul, so Han text without them is a Chinese answer.
+CHINESE_ONLY_HAN = re.compile(r"[这们说为时对从该请吗么个认设让应进过还开关发现实务权访问储户证书钥览创删读录项详则规类络错误给见默响将的]")
+HAN_CHARACTER = re.compile(r"[\u3400-\u9fff]")
+KANA_CHARACTER = re.compile(r"[\u3040-\u30ff]")
+HANGUL_CHARACTER = re.compile(r"[\uac00-\ud7af]")
+
+
+def chinese_han_text(text, branch, source=""):
+    """Han text without kana (ja) or Hangul (ko) that the source does not contain.
+
+    Han characters are native in Japanese and Korean, so a per-word script check
+    cannot see a Chinese paragraph there. Japanese text also needs two
+    simplified or Chinese function characters, so a kanji-only heading such
+    as "権限昇格手法" stays valid.
+    """
+    if branch not in {"ja", "ko"} or HAN_CHARACTER.search(source):
+        return False
+    han = len(HAN_CHARACTER.findall(text))
+    if branch == "ja":
+        return han >= 6 and not KANA_CHARACTER.search(text) and len(CHINESE_ONLY_HAN.findall(text)) >= 2
+    return han >= 8 and not HANGUL_CHARACTER.search(text)
+
+
+def source_script_words(source):
+    """All foreign-script words of the English source, so names and quotations it cites stay allowed."""
+    return frozenset(word for _name, pattern, _branches in FOREIGN_SCRIPT_WORDS
+                     for word in pattern.findall(source.casefold()))
+
+
 def cyrillic_prose_locations(source, text, branch):
-    """Flag unfamiliar Cyrillic words embedded in an East Asian translation."""
-    if branch not in {"ja", "ko", "zh"} or not CYRILLIC_WORD.search(text):
+    """Flag reader prose written in a script that the branch does not use.
+
+    The model sometimes answers an Italian or Polish request in Ukrainian or
+    Russian, or adds Chinese to a Korean page. A few such paragraphs are too
+    short for language identification on the whole page, so any word in a
+    foreign script that the English source does not contain marks its block.
+    Code, quotations and identifiers the source already uses are not counted.
+    In an East Asian translation a Cyrillic block must also contain East Asian
+    text, so a block made only of a copied source name is not counted twice.
+    (The name is kept because reports and audits group results under it.)
+    """
+    known = source_script_words(source)
+    source_han = "".join(HAN_CHARACTER.findall(source))
+    if not foreign_script_words(text, branch, known) and not (branch in {"ja", "ko"} and not source_han):
         return []
-    known_words = set(CYRILLIC_WORD.findall(source.casefold()))
+    east_asian = branch in {"ja", "ko", "zh"}
 
     def unfamiliar_word(block):
         prose = reader_text(block, include_quotes=False)
-        return len(CJK_TEXT.findall(prose)) >= 8 and bool(set(CYRILLIC_WORD.findall(prose.casefold())) - known_words)
+        words = foreign_script_words(prose, branch, known)
+        if east_asian and len(CJK_TEXT.findall(prose)) < 8:
+            words = {word for word in words if not CYRILLIC_WORD.fullmatch(word)}
+        return bool(words) or chinese_han_text(prose, branch, source_han)
 
-    return prose_locations(text, unfamiliar_word)
+    return prose_locations(text, unfamiliar_word, include_headings=True, include_table_rows=True, include_html_labels=True)
 
 
 TRANSLATION_REQUESTS = frozenset(phrase.casefold() for phrase in (

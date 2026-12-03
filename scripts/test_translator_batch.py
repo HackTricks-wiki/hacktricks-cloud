@@ -38,6 +38,31 @@ class FailingClient:
                 raise RuntimeError("temporary translation error")
 
 
+class FreshRetryTests(unittest.TestCase):
+    def test_single_retry_of_a_rejected_page_skips_translation_memory(self):
+        # Every cached segment of a rejected page passed segment validation, so
+        # reusing them would rebuild the same rejected page on the retry.
+        seen = []
+
+        def fake_translate_page(content, language, model, client, **options):
+            seen.append(options["memory"])
+            raise RuntimeError("stop after recording the memory option")
+
+        memory = object()
+        env = {"TRANSLATOR_MODE": "segment", "TRANSLATION_PRIOR_REJECTS": "src/a.md,src/b.md"}
+        with tempfile.TemporaryDirectory() as root, chdir(root):
+            Path("src").mkdir()
+            Path("src/a.md").write_text("# A\n", encoding="utf-8")
+            Path("src/c.md").write_text("# C\n", encoding="utf-8")
+            with patch("segment_translator.translate_page", fake_translate_page):
+                for generation, path in (("1", "src/a.md"), ("1", "src/c.md"), ("0", "src/a.md")):
+                    with patch.dict(os.environ, {**env, "TRANSLATION_RETRY_GENERATION": generation}), \
+                            self.assertRaises(RuntimeError), patch("builtins.print"):
+                        translator.translate_file("Italian", path, os.path.join(root, "out", path), "model", None,
+                                                  branch="it", memory=memory)
+        self.assertEqual(seen, [None, memory, memory])
+
+
 class TranslationBatchTests(unittest.TestCase):
     def test_reject_summary_omits_source_prose_and_marks_second_attempt(self):
         error = RuntimeError(
