@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from segment_translator import (
     TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
+    validate_segment,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 
@@ -71,6 +72,21 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(len(plan.segments), 3)
         self.assertEqual(plan.assemble({})[0], source)
         self.assertTrue(all(unmask_inline(segment, segment.masked) == segment.original for segment in plan.segments))
+
+    def test_dense_protected_prose_splits_at_safe_clause_boundaries(self):
+        source = (
+            "**Basic `roles/editor` grants the complete toolkit.** "
+            "Despite the split above, `gcloud iam roles describe roles/editor` shows Editor includes "
+            "**all of** `compute.packetMirrorings.create/delete/get/list/update` **AND** "
+            "`compute.networks.mirror` **AND** `compute.subnetworks.mirror` — so an Editor "
+            "can create the policy *and* authorize the mirrored sources without a specialized "
+            "`packetMirroringUser` plus `packetMirroringAdmin` combination.\n"
+        )
+        plan = plan_page(source)
+        self.assertGreaterEqual(len(plan.segments), 2)
+        self.assertTrue(all(len(item.original) <= 300 for item in plan.segments))
+        self.assertEqual(plan.assemble({})[0], source)
+        self.assertTrue(all(unmask_inline(item, item.masked) == item.original for item in plan.segments))
 
     def test_inline_protection_round_trips_code_links_html_and_citations(self):
         source = ('Read `task_for_pid()` and [the guide](https://example.test/a) '
@@ -165,6 +181,21 @@ class SegmentTranslatorTests(unittest.TestCase):
         translated = "## 関連するヘルプ\n\n" + attachment
         self.assertNotIn("Server-Side", reader_text(translated))
         self.assertFalse(copied_prose(source, translated))
+
+    def test_chinese_clause_with_many_api_identifiers_is_accepted(self):
+        source = (
+            "Correlate AuditLogs, MicrosoftGraphActivityLogs (an `addPassword` request on the blueprint "
+            "application), and AADServicePrincipalSignInLogs (ServicePrincipalCredentialKeyId, "
+            "ClientCredentialType, Agent.agentType) via SignInActivityId / UniqueTokenIdentifier / IP / user-agent."
+        )
+        segment = plan_page(source).segments[0]
+        candidate = (
+            "通过 SignInActivityId / UniqueTokenIdentifier / IP / 用户代理，关联 AuditLogs、"
+            "MicrosoftGraphActivityLogs（针对蓝图应用的 <c0>addPassword</c0> 请求）和 "
+            "AADServicePrincipalSignInLogs（ServicePrincipalCredentialKeyId、ClientCredentialType、"
+            "Agent.agentType）。"
+        )
+        self.assertEqual(validate_segment(segment, candidate, "zh"), (True, ""))
 
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"

@@ -378,7 +378,31 @@ def split_long_leaf(raw: str, offset: int) -> list[tuple[int, int]]:
             continue
         boundaries.append(at)
     boundaries.append(len(raw))
-    return [(offset + start, offset + end) for start, end in zip(boundaries, boundaries[1:])]
+    spans = []
+    for sentence_start, sentence_end in zip(boundaries, boundaries[1:]):
+        start = sentence_start
+        while True:
+            protected_count = sum(start <= match.start() < sentence_end for match in protected)
+            if sentence_end - start <= 280 and protected_count <= 10:
+                break
+            choices = []
+            for gap in re.finditer(r"[ \t]+", raw[start:sentence_end]):
+                at = start + gap.end()
+                if (at - start < 65 or sentence_end - at < 50
+                        or any(left < at < right for left, right in blocked)):
+                    continue
+                choices.append((at, raw[start + gap.start() - 1:start + gap.start()]))
+            if not choices:
+                break
+            under_limit = [item for item in choices if item[0] - start <= 280]
+            pool = under_limit or choices
+            clauses = [item for item in pool if item[1] in ".!?;:,—"]
+            pool = clauses or pool
+            chosen = min(pool, key=lambda item: (abs(item[0] - (start + 220)), item[0]))[0]
+            spans.append((offset + start, offset + chosen))
+            start = chosen
+        spans.append((offset + start, offset + sentence_end))
+    return spans
 
 
 def _inline_range(source: str, token, offsets: list[int], lower_bound: int) -> tuple[int, int] | None:
@@ -563,7 +587,13 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
     if english_segments(original) and wrong_language(translated, language):
-        return False, "wrong language"
+        # A short Chinese/Japanese/Korean clause can carry many unchanged API
+        # identifiers. The page-level detector still checks the full output.
+        letters = [char for char in translated if char.isalpha()]
+        native = sum(bool(re.fullmatch(CJK_CHARACTER, char)) for char in letters)
+        if not (language in {"ja", "ko", "zh"} and native >= 12
+                and native >= 0.08 * len(letters)):
+            return False, "wrong language"
     return True, ""
 
 
