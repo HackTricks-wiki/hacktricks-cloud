@@ -1317,6 +1317,48 @@ class RawHtmlTableCellTests(unittest.TestCase):
         self.assertIn("<td>PCR3</td><td>親インスタンスに割り当てられた IAM ロールの連続した測定値。</td>", output)
         self.assertNotIn("contiguous", output)
 
+    def test_nested_cell_text_is_translated_and_markup_kept(self):
+        # Shape of the groups table in gcp-basic-information/README.md.
+        source = (
+            "<table><tbody><tr><td><strong>Group</strong></td><td><strong>Function</strong></td></tr>"
+            "<tr><td><strong><code>gcp-organization-admins</code></strong><br><em>(required for checklist)</em></td>"
+            '<td>Managing policies, including <a href="https://cloud.google.com/org-policy">organization constraint policies</a>.</td></tr>'
+            "<tr><td>\n<p>This prints the object.</p>\n<p><code>po $raw</code></p>\n</td><td><code>x/s</code></td></tr>"
+            "</tbody></table>\n"
+        )
+        segments = plan_page(source).segments
+        self.assertEqual([item.original for item in segments], [
+            "<strong>Group</strong>", "<strong>Function</strong>",
+            "<strong><code>gcp-organization-admins</code></strong><br><em>(required for checklist)</em>",
+            'Managing policies, including <a href="https://cloud.google.com/org-policy">organization constraint policies</a>.',
+            "<p>This prints the object.</p>\n<p><code>po $raw</code></p>",
+        ])
+        for segment in segments:
+            self.assertTrue(segment.tagged)
+            self.assertNotRegex(segment.masked, r"code|strong|https?:|<p>|<a ")
+        words = {"Group": "Grupo", "Function": "Función", "(required for checklist)": "(obligatorio para la lista)",
+                 "Managing policies, including ": "Gestión de políticas, incluidas ",
+                 "organization constraint policies": "políticas de restricciones de la organización",
+                 "This prints the object.": "Esto imprime el objeto."}
+        def transform(_ident, text, _attempt):
+            for english, spanish in words.items():
+                text = text.replace(english, spanish)
+            return text
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(source, "es", "test-model", client)
+        expected = source
+        for english, spanish in words.items():
+            expected = expected.replace(english, spanish)
+        self.assertEqual(output, expected)
+        self.assertIn('<a href="https://cloud.google.com/org-policy">', output)
+        self.assertIn("<code>gcp-organization-admins</code>", output)
+        self.assertIn("<code>po $raw</code>", output)
+
+    def test_cells_holding_a_nested_table_are_not_planned_whole(self):
+        source = "<table><tr><td><table><tr><td>Inner text here</td></tr></table></td></tr></table>\n"
+        self.assertEqual([item.original for item in plan_page(source).segments], ["Inner text here"])
+
     def test_cells_inside_code_are_not_planned(self):
         source = "<pre><code><table><tr><td>Keep this text</td></tr></table></code></pre>\n"
         self.assertEqual(plan_page(source).segments, ())
