@@ -1333,6 +1333,18 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn('id="old"', rendered)
         self.assertEqual(backlog.repair_missing_published_bookmarks(before, rendered, source), (source, rendered))
 
+    def test_included_heading_disables_ordinal_alignment(self):
+        before = '<main><h2 id="old">Old</h2></main>'
+        after = '<main><h2 id="banner">Included banner</h2><h2 id="neu">Neu</h2></main>'
+        source, rendered = backlog.repair_missing_published_bookmarks(before, after, "## Neu\n")
+        self.assertTrue(source.startswith('<span class="translation-source-anchor" id="old"></span>'))
+        self.assertIn('<main><span class="translation-source-anchor" id="old"></span><h2 id="banner">', rendered)
+
+    def test_current_heading_id_does_not_accumulate_an_alias(self):
+        before = '<main><h2 id="same">Old</h2></main>'
+        after = '<main><h2 id="same">New</h2></main>'
+        self.assertEqual(backlog.repair_missing_published_bookmarks(before, after, "## New\n"), ("## New\n", after))
+
     def test_scoped_publish_rejects_new_broken_same_page_links(self):
         page = Path("guide.html")
         before = ('<header id="outside-main"></header><nav><a href="#missing-theme-target">Menu</a></nav>'

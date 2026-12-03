@@ -627,13 +627,16 @@ def repair_missing_published_bookmarks(before, after, source):
         counts[heading.level] += 1
         if heading.alias_offset is not None:
             source_positions[(heading.level, counts[heading.level])] = (heading.line, heading.alias_offset)
-    first_heading = next(iter(source_positions), None)
+    rendered_counts = Counter(level for level, _ in rendered_positions)
     source_insertions = {}
     rendered_insertions = {}
     for ident in sorted(missing):
         key = old_ids.get(ident)
-        if key not in source_positions or key not in rendered_positions:
-            key = first_heading if first_heading in rendered_positions else None
+        # Includes can add rendered headings that are absent from this file's
+        # Markdown; their ordinals cannot safely identify a source heading.
+        if (key not in source_positions or key not in rendered_positions
+                or rendered_counts[key[0]] != counts[key[0]]):
+            key = None
         source_insertions.setdefault(key, []).append(ident)
         rendered_insertions.setdefault(key, []).append(ident)
 
@@ -728,10 +731,10 @@ class RejectedPublishedChapter(SystemExit):
 
 def publishable_chapter_paths(book_dir, chapters, pages, bucket, language, rejected_file=None):
     """Keep valid retry pages publishable when another page fails its guard."""
-    if rejected_file is None:
-        check_published_chapter_bookmarks(book_dir, pages, bucket, language)
-        return pages
     source_by_page = {chapter_html_path(chapter): chapter for chapter in chapters}
+    if rejected_file is None:
+        check_published_chapter_bookmarks(book_dir, pages, bucket, language, source_by_page)
+        return pages
     accepted = []
     rejected = []
     for page in pages:
