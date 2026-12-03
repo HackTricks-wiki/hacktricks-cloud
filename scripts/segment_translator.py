@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from translation_quality import (
-    copied_prose, copied_sentence, english_segments, markdown_line_offsets,
+    copied_prose, copied_sentence, english_segments, language_identifier, markdown_line_offsets,
     markdown_problems, parsed_markdown, wrong_language,
 )
 
@@ -652,8 +652,24 @@ def plain_english_runs(masked: str, tagged: bool) -> list[tuple[str, ...]]:
 
 def copied_plain_english_run(segment: Segment, masked: str, language: str) -> bool:
     minimum = 3 if language in NON_LATIN_TARGETS else 5
-    source = plain_english_runs(segment.masked, segment.tagged)
-    candidate = plain_english_runs(masked, segment.tagged)
+    source_masked, candidate_masked = segment.masked, masked
+    if segment.tagged:
+        for kind, opener, _closer, _bang in segment.tag_pairs:
+            if kind != "a":
+                continue
+            label = re.compile(rf"(<a{opener}>)(.*?)(</a{opener}>)", re.S)
+            match = label.search(segment.masked)
+            if match is None:
+                continue
+            prose = TAG_TOKEN.sub(" ", match[2])
+            if len(re.findall(r"[^\W\d_]+", prose)) < 6:
+                continue
+            source_language, confidence = language_identifier().classify(prose)
+            if source_language != "en" and confidence >= 0.99:
+                source_masked = label.sub(r"\1 § \3", source_masked)
+                candidate_masked = label.sub(r"\1 § \3", candidate_masked)
+    source = plain_english_runs(source_masked, segment.tagged)
+    candidate = plain_english_runs(candidate_masked, segment.tagged)
     ngrams = {run[index:index + minimum] for run in source
               for index in range(len(run) - minimum + 1)}
     return any(run[index:index + minimum] in ngrams for run in candidate

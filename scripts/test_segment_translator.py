@@ -355,6 +355,25 @@ class SegmentTranslatorTests(unittest.TestCase):
         candidate = "此权限 allows the attacker to read every secret in the vault and pivot."
         self.assertEqual(validate_segment(segment, candidate, "zh"), (False, "English phrase copied"))
 
+    def test_polish_article_title_is_not_english_copy_in_japanese(self):
+        source = ("**Reference:** [Wykradanie danych w świetnym stylu – czyli jak wykorzystać "
+                  "CSS-y do ataków na webaplikację]"
+                  "(https://sekurak.pl/wykradanie-danych-w-swietnym-stylu-czyli-jak-wykorzystac-css-y-do-atakow-na-webaplikacje/)"
+                  "<sup>[[17]](#references)</sup>")
+        segment = plan_page(source).segments[0]
+        candidate = ("<b0>参考：</b0> <a2>Wykradanie danych w świetnym stylu – czyli jak wykorzystać "
+                     "CSS-y do ataków na webaplikację</a2><x4/>")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (True, ""))
+
+    def test_polish_title_does_not_hide_copied_english_beside_link(self):
+        title = "Wykradanie danych w świetnym stylu – czyli jak wykorzystać CSS-y do ataków na webaplikację"
+        source = (f"See [{title}](https://sekurak.pl/article) because the attacker can read "
+                  "every secret in the vault.")
+        segment = plan_page(source).segments[0]
+        candidate = (f"<a0>{title}</a0> を参照してください。"
+                     "because the attacker can read every secret in the vault。")
+        self.assertEqual(validate_segment(segment, candidate, "ja"), (False, "English phrase copied"))
+
     def test_short_copied_english_clause_in_chinese_is_rejected(self):
         source = "This permission lets the attacker read every secret stored in the vault and pivot to other subscriptions."
         segment = plan_page(source).segments[0]
