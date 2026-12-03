@@ -738,6 +738,7 @@ class SegmentTranslatorTests(unittest.TestCase):
             "SharpPrintNightmare (C#) / Invoke-Nightmare (PowerShell)\n",
             "sudo gdb --core=\\<path/core> --quiet\n",
             "adb shell screencap \\<filename>\n",
+            "### adb shell screenrecord \\[options] \\<filename>\n",
             '\\<link rel="prerender" href=".."/>\n',
             '\\<form method="GET" action="...">\n',
             "Microsoft.ServiceBus/namespaces/[queues|topics]/authorizationRules/write\n",
@@ -747,6 +748,7 @@ class SegmentTranslatorTests(unittest.TestCase):
         rejected = (
             "Use application/xhtml+xml for the page\n",
             "adb shell screencap \\<filename> to take a screenshot\n",
+            "adb shell screenrecord \\[options] records the screen to \\<filename>\n",
             '\\<form method="GET"> sends the values in the URL\n',
             "See [az vm boot-diagnostics](https://learn.microsoft.com/en-us/cli/azure/vm/boot-diagnostics)\n",
             "- [3] [Azure CLI az sig image-definition command reference]"
