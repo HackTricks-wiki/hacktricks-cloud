@@ -585,6 +585,7 @@ class SegmentTranslatorTests(unittest.TestCase):
             'DO NOT USE THIS IN PRODUCTION',
             'WARNING THIS WILL DELETE ALL DATA',
             'Use ls to list files',
+            'CSP Violation/Detection',
         )
         for source in prose:
             with self.subTest(source=source[:60]):

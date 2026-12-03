@@ -286,6 +286,13 @@ def technical_literal_remainder(visible: str) -> str:
     """Leave ordinary reader words visible after removing technical atoms."""
     def strip_atom(match):
         atom = match[0]
+        if "/" in atom:
+            parts = atom.split("/")
+            is_acronym_pair = all(part.isupper() and part.lower() not in COMMON_ENGLISH_WORDS
+                                  for part in parts if part)
+            is_path = match.start() > 0 and visible[match.start() - 1] == "/"
+            if not (is_acronym_pair or is_path or re.search(r"[0-9._:-]", atom)):
+                return atom
         if atom.isalpha():
             if atom.isupper():
                 return atom if atom.lower() in COMMON_ENGLISH_WORDS else " "
