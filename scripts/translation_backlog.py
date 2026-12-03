@@ -496,7 +496,44 @@ def check_rendered_images(source, main, page, book_dir):
         raise ValueError(f"{missing_files} local images are missing from the rendered book")
 
 
-def rendered_chapter_paths(chapters, book_dir, branch):
+class RejectedRenderedChapter(SystemExit):
+    """One rendered chapter does not match its Markdown source."""
+
+
+def check_rendered_chapter(page, chapter, book_dir, language):
+    markup = (book_dir / page).read_text(encoding="utf-8")
+    try:
+        main = rendered_chapter_main(markup)
+    except ValueError as exc:
+        raise RejectedRenderedChapter(f"{page}: {exc}") from exc
+    if not main.strip():
+        raise RejectedRenderedChapter(f"{page}: rendered chapter has no main content")
+    html = ChapterHTML()
+    html.feed(markup)
+    html.close()
+    if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
+        raise RejectedRenderedChapter(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
+    source = Path(chapter).read_text(encoding="utf-8")
+    try:
+        check_rendered_code(source, main)
+        check_rendered_images(source, main, page, book_dir)
+    except ValueError as exc:
+        raise RejectedRenderedChapter(f"{page}: {exc}") from exc
+    title = chapter_title(source)
+    if title:
+        heading = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", main, re.I | re.S)
+        if not heading or heading_text(heading[1]) != heading_text(MARKDOWN.renderInline(title)):
+            raise RejectedRenderedChapter(f"{page}: rendered heading does not match {chapter}")
+
+
+def rendered_chapter_paths(chapters, book_dir, branch, rejected=None):
+    """Check rendered chapters against their Markdown.
+
+    Without ``rejected``, the first bad chapter stops the run. With a list,
+    each chapter whose own rendered page is wrong is added to it and left out
+    of the result, so a retry can publish the other chapters. Missing or
+    duplicate pages and anchor collisions between pages still stop the run.
+    """
     paths = {}
     for chapter in chapters:
         page = chapter_html_path(chapter)
@@ -509,31 +546,28 @@ def rendered_chapter_paths(chapters, book_dir, branch):
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     language = branch.rsplit("/", 1)[-1]
+    accepted = []
     for page, chapter in paths.items():
-        markup = (book_dir / page).read_text(encoding="utf-8")
         try:
-            main = rendered_chapter_main(markup)
-        except ValueError as exc:
-            raise SystemExit(f"{page}: {exc}") from exc
-        if not main.strip():
-            raise SystemExit(f"{page}: rendered chapter has no main content")
-        html = ChapterHTML()
-        html.feed(markup)
-        html.close()
-        if html.language not in {language, MENU_LANGUAGE_TAGS.get(language, language)}:
-            raise SystemExit(f"{page}: expected rendered chapter language {language}, got {html.language!r}")
-        source = Path(chapter).read_text(encoding="utf-8")
-        try:
-            check_rendered_code(source, main)
-            check_rendered_images(source, main, page, book_dir)
-        except ValueError as exc:
-            raise SystemExit(f"{page}: {exc}") from exc
-        title = chapter_title(source)
-        if title:
-            heading = re.search(r"<h1\b[^>]*>(.*?)</h1\s*>", main, re.I | re.S)
-            if not heading or heading_text(heading[1]) != heading_text(MARKDOWN.renderInline(title)):
-                raise SystemExit(f"{page}: rendered heading does not match {chapter}")
-    return list(paths)
+            check_rendered_chapter(page, chapter, book_dir, language)
+        except RejectedRenderedChapter as exc:
+            if rejected is None:
+                raise
+            print(exc, file=sys.stderr)
+            rejected.append(chapter)
+        else:
+            accepted.append(page)
+    return accepted
+
+
+def record_rejected_chapters(rejected_file, chapters):
+    """Append rejected chapter paths once, keeping earlier entries."""
+    existing = rejected_file.read_text(encoding="utf-8").splitlines() if rejected_file.is_file() else []
+    new = [chapter for chapter in dict.fromkeys(chapters) if chapter not in existing]
+    if new:
+        with rejected_file.open("a", encoding="utf-8") as report:
+            for chapter in new:
+                report.write(chapter + "\n")
 
 
 def heading_text(fragment):
@@ -745,10 +779,7 @@ def publishable_chapter_paths(book_dir, chapters, pages, bucket, language, rejec
             rejected.append(source_by_page[page])
         else:
             accepted.append(page)
-    if rejected:
-        with rejected_file.open("a", encoding="utf-8") as report:
-            for chapter in rejected:
-                report.write(chapter + "\n")
+    record_rejected_chapters(rejected_file, rejected)
     return accepted
 
 
@@ -1076,7 +1107,7 @@ def main() -> None:
     parser.add_argument("--book-dir", type=Path, default=Path("book"))
     parser.add_argument("--published-bucket", help="S3 bucket used to check existing chapter bookmarks")
     parser.add_argument("--rejected-file", type=Path,
-                        help="Append unsafe chapter paths while listing publishable rendered chapters")
+                        help="Append rejected chapter paths and list only the other rendered chapters")
     parser.add_argument("--toc", type=Path, help="Rendered mdBook sidebar, for verify-render")
     parser.add_argument("--toc-script", type=Path, help="Rendered sidebar JavaScript, for verify-render")
     parser.add_argument("--landing", action="store_true", help="Limit welcome-link localization to the landing page, or verify that it is the first chapter")
@@ -1160,13 +1191,15 @@ def main() -> None:
             print(f"{args.language}: verified {len(pages)} changed rendered chapters")
     elif args.action == "list-rendered-chapters":
         chapters = requested_chapter_paths(markdown_blobs(args.source_ref), requested)
-        pages = rendered_chapter_paths(chapters, args.book_dir, args.language)
+        rejected = [] if args.rejected_file else None
+        pages = rendered_chapter_paths(chapters, args.book_dir, args.language, rejected)
+        if rejected:
+            record_rejected_chapters(args.rejected_file, rejected)
+            chapters = [chapter for chapter in chapters if chapter not in rejected]
         if args.published_bucket:
             pages = publishable_chapter_paths(
                 args.book_dir, chapters, pages, args.published_bucket, args.language, args.rejected_file,
             )
-        elif args.rejected_file:
-            parser.error("--rejected-file requires --published-bucket")
         for page in pages:
             print(page.as_posix())
     elif args.action == "list-requested-local-images":
