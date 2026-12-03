@@ -103,7 +103,7 @@ on:
         type: boolean
         default: false
       retry_generation:
-        description: "Backlog attempt number: 0 first try, 1 single retry"
+        description: "Backlog attempt number: 0 first try, 1 single retry (prior_rejects pages skip translation memory)"
         type: choice
         options: ['0', '1']
         default: '0'

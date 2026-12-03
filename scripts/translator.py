@@ -1322,6 +1322,19 @@ def retry_inline_blocks(language, file_path, source, localized, model, client, b
     return localized if remaining_problems else checked
 
 
+def fresh_retry(file_path):
+    """Whether this run is the single retry of a page the first attempt rejected.
+
+    The first attempt fills the translation memory with segments that each
+    passed segment validation, even when the page as a whole was rejected.
+    Reusing them would rebuild the same rejected page, so the retry asks the
+    model again for every segment. The validators stay the same.
+    """
+    if os.environ.get("TRANSLATION_RETRY_GENERATION", "0") != "1":
+        return False
+    return file_path in set(os.environ.get("TRANSLATION_PRIOR_REJECTS", "").split(","))
+
+
 def translate_file(language, file_path, file_dest_path, model, client, branch=None, *, fallback_model=None, memory=None):
     with open(file_path, 'r', encoding='utf-8', newline='') as f:
         content = f.read()
@@ -1349,7 +1362,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             translated_content, stats = translate_segment_page(
                 content, branch or language, model, client, fallback_model=fallback_model,
                 usage=capture_segment_usage,
-                memory=memory, pending_updates=pending_updates,
+                memory=None if fresh_retry(file_path) else memory, pending_updates=pending_updates,
             )
             translated_content, problems = check_page_structure(
                 content, translated_content, branch, allow_inline_reorder=True)
