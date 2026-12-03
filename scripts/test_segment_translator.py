@@ -10,7 +10,7 @@ from segment_translator import (
     PagePlan, Segment, TranslationMemory, escape_new_block_marker, mask_inline, plan_page, segment_cache_key,
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, tag_inline, translate_page, unmask_inline,
-    validate_segment, request_segments,
+    validate_segment, request_segments, technical_literal_copy,
 )
 from translation_quality import copied_prose, markdown_problems, reader_text
 from translator import check_page_structure
@@ -561,6 +561,38 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertEqual(plan_page("roles/iam.serviceAccountTokenCreator\n").segments, ())
         self.assertEqual(plan_page("compute.instances.get\n").segments, ())
         self.assertTrue(plan_page("Metadata access\n").segments)
+
+    def test_unchanged_technical_literals_are_validated_without_skipping_prose(self):
+        technical = (
+            '**system("ls");**\\\n**`ls`;**\\\n**shell_exec("ls");**',
+            'director.lastName==Nolan;year=ge=2000;year=lt=2010',
+            '[19] [fl0mb/HTTP2-CONNECT-Tunnel](https://github.com/fl0mb/HTTP2-CONNECT-Tunnel)\n'
+            '{{#include ../../banners/hacktricks-training.md}}',
+            '[10] [MDN: image-set()](https://developer.mozilla.org/en-US/docs/Web/CSS/image/image-set)',
+            'NetNTLMv1 / NetNTLMv1+ESS',
+        )
+        for source in technical:
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertEqual(validate_segment(segment, segment.masked, 'ja'), (True, ''))
+        prose = (
+            '[Exfiltration](x.md)',
+            'Remediation(s)',
+            '[1] [CSP/WAF](u) - this article explains how attackers abuse the parser',
+            '[1] [Google Cloud / Mandiant: Zero-Day Exploitation of Vulnerability](u)',
+            'Note(this is english prose explaining the attack)\nfoo();',
+            'launchd Boot Tasks',
+            'DO NOT USE THIS IN PRODUCTION',
+            'WARNING THIS WILL DELETE ALL DATA',
+            'Use ls to list files',
+            'CSP Violation/Detection',
+        )
+        for source in prose:
+            with self.subTest(source=source[:60]):
+                segment = plan_page(source).segments[0]
+                self.assertFalse(technical_literal_copy(segment))
+                if source in prose[2:]:
+                    self.assertEqual(validate_segment(segment, segment.masked, 'ja')[0], False)
 
     def test_soft_break_can_be_replaced_with_space(self):
         source = "The first line\ncontinues on the second line.\n"
