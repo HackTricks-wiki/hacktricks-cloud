@@ -19,6 +19,16 @@ from translation_quality import (
     introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
 )
 
+# The main book CI copies these shared tests to a temporary folder and runs
+# them from its checkout. Look for the theme there, and also next to this
+# file for this repository's CI. Resolve it now, because some tests change
+# the working directory.
+THEME_TEMPLATE = next((
+    path for path in (Path.cwd() / "theme" / "index.hbs",
+                      Path(__file__).resolve().parents[1] / "theme" / "index.hbs")
+    if path.is_file()
+), None)
+
 
 class FailingClient:
     class chat:
@@ -2504,8 +2514,8 @@ class TranslationBatchTests(unittest.TestCase):
             page.write_text(layout.format(heading.format("")), encoding="utf-8")
             check_rendered_anchor_collisions(Path(directory))
 
-        theme = Path(__file__).resolve().parents[1] / "theme" / "index.hbs"
-        rendered = set(re.findall(r'\sid="([^"{}]+)"', theme.read_text(encoding="utf-8")))
+        self.assertIsNotNone(THEME_TEMPLATE, "Run the tests from the repository root, next to theme/index.hbs")
+        rendered = set(re.findall(r'\sid="([^"{}]+)"', THEME_TEMPLATE.read_text(encoding="utf-8")))
         missing = {ident for ident in rendered - PAGE_TEMPLATE_IDS if not ident.startswith("bsa-zone_")}
         self.assertEqual(missing, set(), "Add new theme/index.hbs IDs to PAGE_TEMPLATE_IDS")
 
