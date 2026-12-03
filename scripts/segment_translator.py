@@ -21,9 +21,11 @@ from translation_quality import (
 
 
 PROTECTED = re.compile(
-    r"<sup\b[^>]*>.*?</sup>"
+    r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
+    r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
+    r"|<sup\b[^>]*>.*?</sup>"
     r"|\[![A-Za-z]+\]"
-    r"|\{\{#[^{}\r\n]*\}\}"
+    r"|\{\{[/#][^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
     r"|\]\((?:\\.|[^)])*\)"
@@ -36,9 +38,11 @@ PROTECTED = re.compile(
     re.I | re.S,
 )
 PROTECTED_PLAIN = re.compile(
-    r"<sup\b[^>]*>.*?</sup>"
+    r"\{\{#ref\}\}[\s\S]*?\{\{#endref\}\}"
+    r"|\{\{#file\}\}[\s\S]*?\{\{#endfile\}\}"
+    r"|<sup\b[^>]*>.*?</sup>"
     r"|\[![A-Za-z]+\]"
-    r"|\{\{#[^{}\r\n]*\}\}"
+    r"|\{\{[/#][^{}\r\n]*\}\}"
     r"|\{#[^}\r\n]+\}"
     r"|(?P<ticks>`+).*?(?P=ticks)"
     r"|\]\((?:\\.|[^)])*\)"
@@ -364,7 +368,6 @@ def plan_page(source: str) -> PagePlan:
     """Find inline leaf text with markdown-it maps; leave code and syntax out."""
     offsets = markdown_line_offsets(source)
     front = FRONT_MATTER.match(source)
-    reference_blocks = tuple(match.span() for match in REF_BLOCK.finditer(source))
     spans = []
     lower_bound = 0
     for token in parsed_markdown(source).tokens:
@@ -377,7 +380,7 @@ def plan_page(source: str) -> PagePlan:
                 continue
             raw = source[start:end]
             line = source[offsets[token.map[0]]:offsets[token.map[0] + 1]].strip()
-            if line == "## References" or DIRECTIVE_LINE.match(raw):
+            if line == "## References":
                 continue
             spans.append((start, end))
             lower_bound = end
@@ -391,9 +394,6 @@ def plan_page(source: str) -> PagePlan:
         if start < previous_end:
             continue
         raw = source[start:end]
-        if any(start < protected_end and end > protected_start
-               for protected_start, protected_end in reference_blocks):
-            continue
         if TECHNICAL_REFERENCE.fullmatch(raw.strip()):
             continue
         masked, protected, pairs, soft_ids = tag_inline(raw)

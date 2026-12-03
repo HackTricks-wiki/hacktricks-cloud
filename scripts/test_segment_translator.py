@@ -141,6 +141,18 @@ class SegmentTranslatorTests(unittest.TestCase):
                                    for item in plan.segments})
         self.assertIn("{{#ref}}\n../english-target.md\n{{#endref}}", output)
 
+    def test_directive_sharing_inline_block_does_not_hide_prose(self):
+        source = (
+            '{{#tab name="Record"}}\nRecord a short video and save it locally.\n\n'
+            'Note: {{#ref}}\n../guide.md\n{{#endref}} Read the next guide.\n'
+        )
+        plan = plan_page(source)
+        self.assertTrue(any("Record a short video" in item.original for item in plan.segments))
+        self.assertTrue(any("Read the next guide" in item.original for item in plan.segments))
+        self.assertTrue(all("../guide.md" not in item.masked for item in plan.segments))
+        output, _ = plan.assemble({item.ident: item.original for item in plan.segments})
+        self.assertEqual(output, source)
+
     def test_references_heading_is_reserved_for_footer_localization(self):
         source = "# Guide\n\n## References\n\n- [1] [A useful reference](https://example.test/a)\n"
         plan = plan_page(source)
