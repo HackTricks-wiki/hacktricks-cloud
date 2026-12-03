@@ -113,6 +113,22 @@ class SegmentTranslatorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed protected Markdown placeholders"):
             unmask_inline(segment, changed.replace("<c1>", "<c0>").replace("</c1>", "</c0>"))
 
+    def test_restores_commonmark_boundaries_after_translated_emphasis(self):
+        cases = [
+            ("**Minimum permissions:** Microsoft Graph app roles.\n",
+             "<b0>最低权限：</b0>Microsoft Graph 应用角色。"),
+            ("Thymeleaf supports _expression inlining_ in templates.\n",
+             "Thymeleaf は <i0>式のインライン化</i0>がテンプレートで使えます。"),
+            ("The **important:** permission is required.\n",
+             "<b0>重要：</b0>Microsoft 権限が必要です。"),
+        ]
+        for source, candidate in cases:
+            with self.subTest(source=source):
+                segment = plan_page(source).segments[0]
+                repaired = restore_tag_boundary_spaces(segment, candidate)
+                translated = unmask_inline(segment, repaired)
+                self.assertEqual(markdown_problems(segment.original, translated), [])
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)

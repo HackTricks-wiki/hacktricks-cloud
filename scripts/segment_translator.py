@@ -588,12 +588,23 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
             masked = re.sub(r"(?<=>)" + re.escape(open_tag), " " + open_tag, masked)
         close_marker = f"__HTC_SEG_P_{closer:04d}__"
         close_position = original_mask.find(close_marker)
-        if close_position < 0 or not original_mask[close_position + len(close_marker):].startswith((" ", "\t")):
-            continue
         close_tag = f"</{kind}{opener}>"
-        masked = re.sub(re.escape(close_tag) + r"(?=<)", close_tag + " ", masked)
+        source_space = (close_position >= 0 and
+                        original_mask[close_position + len(close_marker):].startswith((" ", "\t")))
+        if closer >= len(segment.protected):
+            continue
+        delimiter = segment.protected[closer]
+        for closing in reversed(list(re.finditer(re.escape(close_tag), masked))):
+            following = masked[closing.end():closing.end() + 1]
+            preceding = masked[closing.start() - 1:closing.start()]
+            needs_space = ((source_space and (following == "<" or following.isascii())) or
+                           (following and following.isalnum() and
+                            (delimiter == "_" or
+                             (preceding and unicodedata.category(preceding).startswith("P")))))
+            if needs_space and following and not following.isspace():
+                masked = masked[:closing.end()] + " " + masked[closing.end():]
     # CommonMark cannot close emphasis after punctuation or code directly
-    # before a CJK letter. Letter-to-letter CJK boundaries already render.
+    # before a CJK letter. Underscore emphasis also needs a word boundary.
     for match in reversed(list(re.finditer(r"</(?:b|i|s)[0-9]+>", masked))):
         before = masked[match.start() - 1:match.start()]
         after = masked[match.end():match.end() + 1]
