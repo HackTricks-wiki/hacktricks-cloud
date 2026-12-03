@@ -542,6 +542,9 @@ class SegmentTranslatorTests(unittest.TestCase):
         "APIReference/API_CreateProcessingJob.html)\n",
         "- Vars:\n  - REGION=us-east-1\n",
         "AWS_REGION=eu-west-1\n",
+        # Swahili run 47129810896, aws-dynamodb-post-exploitation segment 0404.
+        "- [15] [CreateBackup - Amazon DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/"
+        "APIReference/API_CreateBackup.html)\n",
     )
 
     def test_unchanged_command_api_title_and_assignment_are_accepted(self):
@@ -549,12 +552,13 @@ class SegmentTranslatorTests(unittest.TestCase):
             for segment in plan_page(source).segments:
                 if segment.original.strip() == "Vars:":
                     continue
-                for language in ("es", "pl", "pt"):
+                for language in ("es", "pl", "pt", "sw"):
                     with self.subTest(source=segment.original[:50], language=language):
                         self.assertEqual(validate_segment(segment, segment.masked, language), (True, ""))
 
     def test_prose_around_commands_api_titles_and_assignments_is_still_rejected(self):
         api = "https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_CreateProcessingJob.html"
+        dynamodb = "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_CreateBackup.html"
         for source in (
             # The title must be the command that the manual page URL spells out.
             "- [26] [gh is great for automation](https://cli.github.com/manual/gh_auth_token)\n",
@@ -566,6 +570,11 @@ class SegmentTranslatorTests(unittest.TestCase):
             f"- [13] [CreateProcessingJob - Amazon SageMaker Developer Guide]({api})\n",
             f"- [13] [Processing jobs - Amazon SageMaker]({api})\n",
             "- [13] [CreateProcessingJob - Amazon SageMaker](https://example.test/processing-jobs-guide)\n",
+            # Joined words must spell a whole host or owner/repository part.
+            f"- [15] [CreateBackup - Amazon Backup]({dynamodb})\n",
+            f"- [15] [CreateBackup - DynamoDB Amazon]({dynamodb})\n",
+            f"- [15] [CreateBackup - Amazon DynamoDB Guide]({dynamodb})\n",
+            f"- [15] [Backups - Amazon DynamoDB]({dynamodb})\n",
             # English prose next to an assignment is still English prose.
             "- Set REGION=us-east-1 before you run the script\n",
             "- REGION=us-east-1 selects the region for every call\n",
