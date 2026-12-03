@@ -895,6 +895,11 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
         if include_partial and not detailed and review_source != localized:
             if headings := copied_heading_count(review_source, localized, language):
                 heading_review[path] = headings
+            # Final chapter validation rejects copied table headers, disclosure
+            # labels and alt text, so a chapter that still has them must be
+            # planned again even when its English source has not changed.
+            if labels := copied_reader_labels(review_source, normalize_reference_footer(review_source, localized), language):
+                reader_label_review[path] = labels
         if detailed:
             missing_images = local_image_references(localized, chapter_html_path(path)).keys() - image_files
             if missing_images:
@@ -945,6 +950,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
     if detailed or include_partial:
         report["partly_untranslated"] = partial
         report["untranslated_headings"] = heading_review
+        report["untranslated_reader_labels"] = reader_label_review
     if detailed:
         report.update(
             source_advanced=sorted(path for path, blob in comparable.items() if source[path] != blob),
@@ -970,6 +976,7 @@ def audit(branch, source, existing, historical_blobs, *, detailed=False, include
 
 def planned_paths(source, state, findings, extras=()):
     planned_findings = ("missing", "untranslated", "partly_untranslated", "untranslated_headings",
+                        "untranslated_reader_labels",
                         "wrong_language", "navigation_structure")
     repairs = {path for category in planned_findings for path in findings.get(category, ())}
     paths = (

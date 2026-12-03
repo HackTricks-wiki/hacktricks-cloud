@@ -978,6 +978,39 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn(path, backlog.planned_paths(source, source, {"untranslated_headings": {path: 1}}))
         self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
 
+    def test_copied_table_headers_plan_the_chapter_again(self):
+        # Cloud ja/hi/ko kept "Event type" and "Log type" headers; the final
+        # check rejects them, so the backlog must plan the chapter again.
+        path = "src/old.md"
+        chapter = Path(path)
+        chapter.write_text(
+            "The service writes an audit record for each request it accepts.\n\n"
+            "| Event type | Log type |\n| --- | --- |\n| `CreateUser` | `ADMIN_WRITE` |\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English audit table")
+        self.git("checkout", "-b", "fr")
+        chapter.write_text(
+            "Le service écrit un enregistrement d'audit pour chaque requête acceptée.\n\n"
+            "| Event type | Log type |\n| --- | --- |\n| `CreateUser` | `ADMIN_WRITE` |\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Translate the prose but keep the table headers")
+        source, localized = (backlog.markdown_blobs(ref) for ref in ("master", "fr"))
+        scoped = backlog.audit("fr", source, localized, backlog.english_history("master"), include_partial=True)
+        self.assertEqual(scoped["untranslated_reader_labels"], {path: {"table_headers": 2}})
+        self.assertIn(path, backlog.planned_paths(source, source, scoped))
+        chapter.write_text(
+            "Le service écrit un enregistrement d'audit pour chaque requête acceptée.\n\n"
+            "| Type d'événement | Type de journal |\n| --- | --- |\n| `CreateUser` | `ADMIN_WRITE` |\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Translate the table headers")
+        localized = backlog.markdown_blobs("fr")
+        scoped = backlog.audit("fr", source, localized, backlog.english_history("master"), include_partial=True)
+        self.assertEqual(scoped["untranslated_reader_labels"], {})
+        self.assertNotIn(path, backlog.planned_paths(source, source, scoped))
+
     def test_copy_locations_report_authored_callouts_and_omit_quotes(self):
         copied = "You can return the books that you borrowed to the desk by the front door."
         source = f"# Library\n\n> [!NOTE]\n> {copied}\n"
