@@ -145,6 +145,10 @@ class SegmentTranslatorTests(unittest.TestCase):
         self.assertIn(" <b0><i1>", repaired)
         self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
 
+    def test_code_and_runtime_class_identifier_are_not_prose(self):
+        source = "`{{ request }}` - com.hubspot.content.hubl.context.TemplateContextRequest@23548206\n"
+        self.assertEqual(plan_page(source).segments, ())
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)

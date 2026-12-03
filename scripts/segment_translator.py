@@ -513,6 +513,11 @@ def plan_page(source: str) -> PagePlan:
         masked, protected, pairs, soft_ids = tag_inline(raw)
         prose = TAG_TOKEN.sub("", masked).strip()
         if (any(value.startswith("`") for value in protected)
+                and re.fullmatch(r"[-:–—]\s*[A-Za-z_][A-Za-z0-9_.$/@+-]*", prose)):
+            # A code sample followed by a single runtime class, path, or
+            # similar identifier is an output label, not a prose sentence.
+            continue
+        if (any(value.startswith("`") for value in protected)
                 and re.fullmatch(r"\([A-Z][A-Za-z0-9]*(?:[ /+–-]+[A-Z][A-Za-z0-9]*)+\)", prose)):
             # A code identifier followed only by a product or API name is a
             # technical label. Asking the model to translate it yields a copy.
