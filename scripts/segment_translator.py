@@ -577,6 +577,20 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     """Insert only spaces needed to keep emphasis delimiters structural."""
     if not segment.tagged or not segment.tag_pairs:
         return masked
+    # Some CJK outputs fuse punctuation into a closing tag, e.g. </b0。
+    # Complete only tags that this source leaf actually expects.
+    for tag in segment.placeholders:
+        if tag.startswith("</") and tag.endswith(">"):
+            stem = tag[:-1]
+            masked = re.sub(re.escape(stem) + r"(?=[^0-9>])", tag, masked)
+    # Whitespace immediately inside emphasis delimiters prevents CommonMark
+    # from recognizing the emphasis. Move it outside the same paired tag.
+    while True:
+        shifted = re.sub(r"(<(?:b|i|s)[0-9]+>)([ \t]+)", r"\2\1", masked)
+        shifted = re.sub(r"([ \t]+)(</(?:b|i|s)[0-9]+>)", r"\2\1", shifted)
+        if shifted == masked:
+            break
+        masked = shifted
     original_mask, _ = mask_inline(segment.original)
     for kind, opener, closer, _bang in segment.tag_pairs:
         if kind not in {"b", "i", "s"}:
@@ -585,7 +599,8 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
         open_position = original_mask.find(open_marker)
         if open_position > 0 and original_mask[open_position - 1] in " \t":
             open_tag = f"<{kind}{opener}>"
-            masked = re.sub(r"(?<=>)" + re.escape(open_tag), " " + open_tag, masked)
+            masked = re.sub(r"(</(?:b|i|s|a|img|c)[0-9]+>)(" + re.escape(open_tag) + r")",
+                            r"\1 \2", masked)
         close_marker = f"__HTC_SEG_P_{closer:04d}__"
         close_position = original_mask.find(close_marker)
         close_tag = f"</{kind}{opener}>"

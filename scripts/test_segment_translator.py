@@ -129,6 +129,22 @@ class SegmentTranslatorTests(unittest.TestCase):
                 translated = unmask_inline(segment, repaired)
                 self.assertEqual(markdown_problems(segment.original, translated), [])
 
+    def test_repairs_known_closing_tag_fused_with_cjk_punctuation(self):
+        source = "The audit trail **does not show data leaving**, so check `storage.googleapis.com`.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "監査ログには<b0>データの持ち出しは記録されません</b0。そのため、<c2>storage.googleapis.com</c2>を確認してください。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn("</b0>。", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
+    def test_moves_whitespace_outside_nested_emphasis_tags(self):
+        source = "Setting **an extra check on *users* at launch** requires `actAs`.\n"
+        segment = plan_page(source).segments[0]
+        candidate = "設定により追加される<b0> <i1>ユーザー</i1>への確認</b0>には<c4>actAs</c4>が必要です。"
+        repaired = restore_tag_boundary_spaces(segment, candidate)
+        self.assertIn(" <b0><i1>", repaired)
+        self.assertEqual(markdown_problems(segment.original, unmask_inline(segment, repaired)), [])
+
     def test_retry_targets_only_the_failed_segment(self):
         source = "## First heading\n\nSecond paragraph with `protected` code.\n"
         plan = plan_page(source)
