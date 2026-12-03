@@ -1397,7 +1397,17 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
 
 
 def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
-    """Insert only spaces needed to keep emphasis delimiters structural."""
+    """Insert only spaces needed to keep emphasis delimiters structural.
+
+    Moving a space out of an emphasis tag can put it at the edge of the leaf,
+    e.g. "<b0> text</b0>" becomes " <b0>text</b0>". The source spacing is
+    restored afterwards: an extra space after "1. " moves the item's content
+    column, so the sub-list below it is no longer nested.
+    """
+    return normalize_edge_whitespace(segment, _restore_tag_boundary_spaces(segment, masked))
+
+
+def _restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     if not segment.tagged:
         return masked
     # Some CJK outputs fuse punctuation into a closing tag, e.g. </b0。
