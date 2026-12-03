@@ -194,14 +194,12 @@ jobs:
           python scripts/segment_canary.py \
             --language "$CANARY_LANGUAGE" --files "$CANARY_FILES" \
             --model gpt-6-luna \
-            --output "$RUNNER_TEMP/segment-canary.json"
+            --output "$GITHUB_WORKSPACE/segment-canary-output/segment-canary.json"
       - uses: actions/upload-artifact@v7
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.segment_canary && inputs.validate_only }}
         with:
           name: segment-canary
-          path: |
-            ${{ runner.temp }}/segment-canary.json
-            ${{ runner.temp }}/translated/
+          path: segment-canary-output/
           if-no-files-found: error
 
   review-language-editions:
