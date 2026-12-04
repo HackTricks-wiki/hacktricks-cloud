@@ -15,6 +15,7 @@ on:
       - 'scripts/translator.py'
       - 'scripts/translation_quality.py'
       - 'scripts/publish_search_index.py'
+      - 'scripts/cloudfront_invalidate.sh'
       - 'scripts/test_translat*.py'
       - 'scripts/test_*.py'
   workflow_dispatch:
@@ -205,7 +206,7 @@ jobs:
             fi
           done < "$RUNNER_TEMP/english-chapters.txt"
           if ((${#paths[@]})); then
-            aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "${paths[@]}"
+            bash scripts/cloudfront_invalidate.sh "$DISTRIBUTION_ID" "${paths[@]}"
           fi
           exit "$incomplete"
 
@@ -237,7 +238,13 @@ jobs:
             LANGS="en"
           fi
           python3 scripts/seo_postprocess.py index --site-url https://cloud.hacktricks.wiki --languages "$LANGS" --output ./sitemap.xml
-          aws s3 cp ./sitemap.xml s3://hacktricks-cloud/sitemap.xml --content-type application/xml --cache-control max-age=300
+          if aws s3 cp s3://hacktricks-cloud/sitemap.xml "$RUNNER_TEMP/live-sitemap.xml" >/dev/null 2>&1 \
+              && cmp -s "$RUNNER_TEMP/live-sitemap.xml" ./sitemap.xml; then
+            echo "Root sitemap unchanged; skipping its upload and invalidation."
+          else
+            aws s3 cp ./sitemap.xml s3://hacktricks-cloud/sitemap.xml --content-type application/xml --cache-control max-age=300
+            echo /sitemap.xml >> "$RUNNER_TEMP/root-invalidations"
+          fi
 
       - name: Upload root ads.txt
         if: env.ENGLISH_CHAPTERS == ''
@@ -247,8 +254,15 @@ jobs:
 
       - name: Upload root robots.txt
         if: env.ENGLISH_CHAPTERS == ''
+        shell: bash
         run: |
-          aws s3 cp ./src/robots.txt s3://hacktricks-cloud/robots.txt --content-type text/plain --cache-control max-age=300
+          if aws s3 cp s3://hacktricks-cloud/robots.txt "$RUNNER_TEMP/live-robots.txt" >/dev/null 2>&1 \
+              && cmp -s "$RUNNER_TEMP/live-robots.txt" ./src/robots.txt; then
+            echo "Root robots.txt unchanged; skipping its upload and invalidation."
+          else
+            aws s3 cp ./src/robots.txt s3://hacktricks-cloud/robots.txt --content-type text/plain --cache-control max-age=300
+            echo /robots.txt >> "$RUNNER_TEMP/root-invalidations"
+          fi
           aws s3 cp ./src/robots.txt s3://hacktricks-cloud/en/robots.txt --content-type text/plain --cache-control max-age=300
 
       # A push to the default branch fans out into several workflows that each
@@ -265,10 +279,14 @@ jobs:
 
       - name: Invalidate CloudFront HTML and SEO assets
         if: steps.invalidation.outputs.needed == 'true'
+        shell: bash
         run: |
-          # /en/* covers /en/robots.txt and /en/sitemap.xml; only invalidate
-          # root SEO files separately.
-          aws cloudfront create-invalidation \
-            --distribution-id "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" \
-            --paths "/en/*" "/robots.txt" "/sitemap.xml"
+          set -euo pipefail
+          # /en/* covers /en/robots.txt and /en/sitemap.xml. The root SEO files
+          # are only invalidated when this run uploaded a changed copy.
+          paths=("/en/*")
+          if [[ -s "$RUNNER_TEMP/root-invalidations" ]]; then
+            mapfile -t -O 1 paths < "$RUNNER_TEMP/root-invalidations"
+          fi
+          bash scripts/cloudfront_invalidate.sh "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" "${paths[@]}"
       
