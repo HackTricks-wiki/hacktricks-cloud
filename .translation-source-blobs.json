@@ -38,6 +38,7 @@
     "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-sagemaker-privesc/README.md": "ca35b9a51354db548ecd8fa683e882af85a35bb4",
     "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-ssm-privesc/README.md": "e9fc3fbc2cd918edd60c25ce0d9056d8aac906e4",
     "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-stepfunctions-privesc/README.md": "f8312f44148e93f2591559a090e79a0521961e49",
+    "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-s3-unauthenticated-enum/README.md": "3b8f897a16acf64a6ac495705a9149c683f83a23",
     "src/pentesting-cloud/azure-security/az-basic-information/az-tokens-and-public-applications.md": "65cb4a90b67bda13cd9723f1132e9bc4cead4305",
     "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-connect-sync.md": "ad7f6c5b7f92d3bc860d366ce309b1999ec8ec5e",
     "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-primary-refresh-token-prt.md": "a2384ad0342be666d824f02398627437a7bcd13a",
@@ -99,6 +100,7 @@
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-secretmanager-privesc.md": "25fc7900c624977369185d6535e999ebec03cfc3",
     "src/pentesting-cloud/gcp-security/gcp-services/gcp-kms-enum.md": "8ab622504fb361545e03ab4748acd9905b37cc55",
     "src/pentesting-cloud/gcp-security/gcp-services/gcp-security-command-center-enum.md": "5569bef92bd7e752c4f30fbe996f175465f82cf0",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-enumeration/networking-objects.md": "c06a63132f2ef6cc192c89649ce54c0dff9f017f",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/dosing-other-nodes.md": "849cd643f8ebbaeec1fe09dc4625eaa4c56fac87",
     "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/workload-and-pod-access.md": "49d81dcffef27915f8fd88345db5cabcceb4d62b"
   },
