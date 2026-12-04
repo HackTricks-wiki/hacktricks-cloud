@@ -319,6 +319,31 @@ class SegmentTranslatorTests(unittest.TestCase):
         normalize_fragment_boundaries(plan, translated, "ja")
         self.assertEqual(translated["0001"], "  永続化。")
 
+    def test_task_list_marker_is_restored_from_the_source(self):
+        # protected-management-frames-pmf.md: zh returned "<x0/><x1/>记录…",
+        # so "- [ ] Record" became "- []记录…", not a task list item.
+        source = ("- [ ] Record MFPC and MFPR bits from the RSN capabilities.\n"
+                  "- [x] Confirm the negotiated **PMF** state on clients.\n")
+        plan = plan_page(source)
+        first, second = plan.segments
+        self.assertTrue(first.masked.startswith("<x0/> <x1/> "))
+        candidates = {
+            first.ident: "<x0/><x1/>从 RSN 能力中记录 MFPC 和 MFPR 位。",
+            second.ident: " <x0/>×<x1/>确认客户端上协商的 <b2>PMF</b2> 状态。",
+        }
+        translated = {}
+        for segment in plan.segments:
+            repaired = restore_tag_boundary_spaces(segment, candidates[segment.ident])
+            self.assertEqual(validate_segment(segment, repaired, "zh"), (True, ""))
+            translated[segment.ident] = render_translated_segment(segment, repaired)
+        page = plan.assemble(translated)[0]
+        self.assertTrue(page.startswith("- [ ] 从 RSN"), page)
+        self.assertIn("- [x] 确认", page)
+        self.assertEqual(markdown_problems(source, page), [])
+        # Brackets that are not a leading task marker are left alone.
+        segment = plan_page("Use the `[ ]` notation.\n").segments[0]
+        self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
+
     def test_duplicate_callout_marker_from_context_is_removed(self):
         source = "> [!CAUTION]\n> **Read the warning.**\n"
         segment = plan_page(source).segments[0]
@@ -816,6 +841,10 @@ class SegmentTranslatorTests(unittest.TestCase):
             "Yarn Berry (.yarnrc.yml)<sup>[[4]](#references)</sup>\n",
             "Java (Maven/Gradle)\n",
             "Python (pip / Poetry)\n",
+            "**Scikit-learn** (Python)\n",
+            "**ONNX / ONNX Runtime**\n",
+            "**NVIDIA Triton Server**\n",
+            "**NeMo / uni2TS / FlexTok (Hydra)**\n",
         )
         rejected = (
             "Bettercap can spoof the local network\n",
@@ -838,6 +867,9 @@ class SegmentTranslatorTests(unittest.TestCase):
             "Poetry (verse / rhyme)\n",
             "Python (snake species)\n",
             "pip / seed / stone\n",
+            "Hydra (a monster with many heads)\n",
+            "Scikit-learn trains the model\n",
+            "**ONNX Runtime (design risk)**\n",
         )
         with patch.object(segment_translator, "_name_statistics", empty):
             for source in accepted:
