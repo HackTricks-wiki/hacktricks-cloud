@@ -1,5 +1,8 @@
 {
   "schema": 1,
+  "segment_outputs": {
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "8193617206ca9acd046e1d0fc64b2eb323aaf344"
+  },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
     "src/SUMMARY.md": "99bdfae45db79816c48d25199208450e0cfae1c9",
@@ -1021,7 +1024,7 @@
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-trusted-signing-post-exploitation.md": "0066b5a378448aaf38e1921311abb9f269e2b0cf",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-virtual-desktop-post-exploitation.md": "b510755f4d4831b72bcc7d43bee0abe3c9622279",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-virtual-network-manager-post-exploitation.md": "bc6ca16f342f1ff2aa901a349082c1b9ef596866",
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "47fba197372d0e35664ceabccf5aa4cb9c5409b0",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "316e8f6c0d937a9ea6cec6d833d88e58698c545b",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-waf-post-exploitation.md": "eb9134164a66db67caa86c92dbc0f7aafc1e42d3",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/README.md": "d23d79ef4bc83c9330796d5c387ec8753c745b8b",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-ai-foundry-privesc.md": "348713f46a550cf31a72d11d38da03bafff09f8c",
