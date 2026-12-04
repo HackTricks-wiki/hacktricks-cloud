@@ -211,6 +211,74 @@ class TechnicalTextControls(unittest.TestCase):
                    "un'operazione su un oggetto\n")
         self.assertEqual(copied_english_fragments(source, italian, "it"), ["Audit Policy for object must be enabled"])
 
+    def test_copied_clause_written_completely_in_emphasis(self):
+        # Corpus cases that were hidden while any fully emphasized run counted as a label.
+        cases = (
+            ("ja", "If you can enumerate **pods and/or services** in other namespaces, look for \"tiller\".\n",
+             "異なる namespace の **pods and/or services を列挙**できる場合は、それらを探します。\n",
+             ["pods and or services"]),
+            ("el", "The **attributes that each user can have and modify** (like email or first name) can be "
+                   "configured in Okta.\n",
+             "Τα **attributes that each user can have and modify** (όπως email ή first name) μπορούν να "
+             "ρυθμιστούν στην Okta.\n",
+             ["attributes that each user can have and modify"]),
+            ("hi", "- Invite guests (_can be turned off_).\n",
+             "- Guests को invite करना (_can be turned off_)।\n", ["can be turned off"]),
+            ("sw", "| Event | Source |\n|---|---|\n| *(none for the capture itself)* | — |\n",
+             "| Tukio | Chanzo |\n|---|---|\n| *(none for the capture itself)* | — |\n",
+             ["none for the capture itself"]),
+        )
+        for language, source, localized, fragments in cases:
+            with self.subTest(language=language):
+                self.assertEqual(copied_english_fragments(source, localized, language), fragments)
+        # A UI label that starts with a capital letter is still a name.
+        self.assertKept("Enable the **Pointer must end with specific offsets** filter.\n",
+                        "**Pointer must end with specific offsets** フィルターを有効にします。\n")
+
+    def test_lower_case_ui_labels_marked_by_the_source(self):
+        # Main ja/uk cheat-engine keep the filter name; the source puts "filter" after it.
+        source = ("The **pointer must end with specific offsets** filter and its deviation option can keep "
+                  "useful paths when a nearby field moves between builds.\n")
+        self.assertKept(source, "**pointer must end with specific offsets** フィルターとその偏差オプションを使うと、"
+                                "有用な経路を残せます。\n")
+        self.assertKept(source, "Фільтр **pointer must end with specific offsets** і його параметр допустимого "
+                                "відхилення дають змогу зберегти корисні шляхи.\n", "uk")
+        self.assertKept("Press the **show the token for the selected account** button to copy it.\n",
+                        "**show the token for the selected account** ボタンを押してコピーします。\n")
+        # A label kept in a table cell.
+        self.assertKept("| Step | Setting |\n|---|---|\n| 1 | Use the **pointer must end with specific offsets** "
+                        "filter |\n",
+                        "| 手順 | 設定 |\n|---|---|\n| 1 | **pointer must end with specific offsets** フィルターを使う |\n")
+        # The same words without a UI word in the source are prose.
+        self.assertEqual(copied_english_fragments(
+            "The **pointer must end with specific offsets** when the chain is stable.\n",
+            "**pointer must end with specific offsets** チェーンが安定している場合。\n", "ja"),
+            ["pointer must end with specific offsets"])
+
+    def test_verb_before_emphasis_does_not_make_a_label(self):
+        source = "Then click **the link that was sent from the attacker** in the mail client.\n"
+        self.assertEqual(copied_english_fragments(
+            source, "次に **the link that was sent from the attacker** をクリックします。\n", "ja"),
+            ["the link that was sent from the attacker"])
+
+    def test_label_exemption_covers_only_the_label_occurrence(self):
+        # The phrase is a filter name once and a sentence once on the same page.
+        # The kept label must pass and the copied sentence must be reported.
+        source = ("Enable the **pointer must end with specific offsets** filter.\n\n"
+                  "In this build the pointer must end with specific offsets to be useful.\n")
+        label_kept = "**pointer must end with specific offsets** フィルターを有効にします。\n\n"
+        sentence_translated = "このビルドでは、ポインターが特定のオフセットで終わる必要があります。\n"
+        sentence_copied = "このビルドでは the pointer must end with specific offsets と役に立ちます。\n"
+        self.assertKept(source, label_kept + sentence_translated)
+        self.assertEqual(copied_english_fragments(source, label_kept + sentence_copied, "ja"),
+                         ["the pointer must end with specific offsets"])
+        self.assertEqual(copied_english_fragment_locations(source, label_kept + sentence_copied, "ja"),
+                         [{"line": 3, "end_line": 3}])
+        # Bold copied prose is not a label just because its words match one.
+        self.assertEqual(copied_english_fragments(
+            source, label_kept + "このビルドでは **the pointer must end with specific offsets** と役に立ちます。\n",
+            "ja"), ["the pointer must end with specific offsets"])
+
     def test_unknown_language_is_not_checked(self):
         self.assertEqual(copied_english_fragments(IPC_SOURCE, IPC_SOURCE, "en"), [])
 

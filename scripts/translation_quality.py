@@ -571,11 +571,19 @@ def copied_english_prose_locations(source, localized):
 # - bold or italic text that starts with a capital letter, which is a name,
 #   a UI setting or a cited title ("**Stop sharing after files have been
 #   sent** enabled", "*The Worm Is in the Root* study");
-# - a run written completely in bold or italics;
 # - a label at the start of a block followed by a colon and more text,
 #   such as "Restrict users from recovering BitLocker keys: ...".
-# A run that crosses lower-case emphasis is still checked, as in
-# "bootstrap **lookup for the service**".
+# - bold or italic text that the English source marks as a UI label: it
+#   starts with a lower-case letter, but the source puts a UI element word
+#   right after it ("the **pointer must end with specific offsets** filter").
+#   Only that place in the source is exempt, and in a translation only bold
+#   or italic text whose words are exactly that label, so the same words used
+#   as prose are still checked. A verb before the text ("click
+#   **...**") is not enough, because a whole copied clause can follow it.
+# Other bold or italic text that starts with a lower-case letter is
+# emphasized prose, so it is still checked, as in "bootstrap **lookup for the
+# service**" or "the **attributes that each user can have and modify** (like
+# email)".
 #
 # A capitalized first word of a sentence counts as a prose word when a
 # lower-case function word follows it ("Repeat with Contacts Only and ...").
@@ -596,6 +604,10 @@ FRAGMENT_BREAK = "\0"
 FRAGMENT_SENTENCE_LEAD = " \t\r\n*_([\1\2"
 FRAGMENT_SENTENCE_END = ".!?:;。！？：；"
 FRAGMENT_EMPHASIS = frozenset({"strong_open", "strong_close", "em_open", "em_close", "s_open", "s_close"})
+# UI element words that, right after bold or italic text, show it is the element's name.
+UI_LABEL_AFTER = frozenset({"filter", "option", "options", "button", "setting", "settings", "menu", "tab",
+                            "checkbox", "check-box", "box", "field", "toggle", "switch", "entry", "dialog", "pane",
+                            "panel", "column", "window", "item", "command", "action", "link"})
 NON_LATIN_BRANCHES = frozenset({"el", "hi", "ja", "ko", "uk", "zh"})
 MAXIMUM_FRAGMENT_WORDS = 16
 
@@ -603,7 +615,6 @@ MAXIMUM_FRAGMENT_WORDS = 16
 class FragmentWord(NamedTuple):
     lower: str
     original: str
-    emphasized: bool
     sentence_start: bool
 
 
@@ -611,17 +622,16 @@ def fragment_runs(content):
     """Split one block of reader text into runs of FragmentWord."""
     content = FRAGMENT_DIRECTIVE.sub(FRAGMENT_BREAK, content)
     content = FRAGMENT_QUOTED.sub(FRAGMENT_BREAK, content)
-    runs, current, previous_end, depth, first_run_end = [], [], 0, 0, None
+    runs, current, previous_end, first_run_end = [], [], 0, None
     for word in FRAGMENT_WORD.finditer(content):
         gap = content[previous_end:word.start()]
         if current and not FRAGMENT_GAP.fullmatch(gap):
             runs.append(tuple(current))
             current = []
-        depth = max(0, depth + gap.count(FRAGMENT_EMPHASIS_OPEN) - gap.count(FRAGMENT_EMPHASIS_CLOSE))
         before = word.start()
         while before and content[before - 1] in FRAGMENT_SENTENCE_LEAD:
             before -= 1
-        current.append(FragmentWord(word[0].casefold(), word[0], depth > 0,
+        current.append(FragmentWord(word[0].casefold(), word[0],
                                     not before or content[before - 1] in FRAGMENT_SENTENCE_END))
         if not runs:
             first_run_end = word.end()
@@ -648,12 +658,58 @@ def emphasized_name(children, index):
     return False
 
 
-def inline_fragment_text(token):
+def emphasis_close(children, index):
+    """Return the index of the token that closes the emphasis opened at children[index], or None."""
+    depth = 0
+    for position in range(index, len(children)):
+        kind = children[position].type
+        if kind in FRAGMENT_EMPHASIS:
+            depth += 1 if kind.endswith("_open") else -1
+            if not depth:
+                return position
+    return None
+
+
+def emphasis_words(children, index, close):
+    text = "".join(child.content for child in children[index + 1:close] if child.type == "text")
+    return tuple(word.casefold() for word in FRAGMENT_WORD.findall(text))
+
+
+def emphasized_ui_label(children, index):
+    """Return True when the emphasis opened at children[index] is followed by a UI element word.
+
+    For example "the **pointer must end with specific offsets** filter".
+    """
+    close = emphasis_close(children, index)
+    if close is None or close + 1 >= len(children) or children[close + 1].type != "text":
+        return False
+    next_word = re.match(r"\s+([A-Za-z-]+)", children[close + 1].content)
+    return bool(next_word) and next_word[1].casefold() in UI_LABEL_AFTER
+
+
+def source_ui_labels(source):
+    """Return the words of each emphasized UI label in the English source."""
+    labels = set()
+    for token in parsed_markdown(source).tokens:
+        children = token.children or []
+        for index, child in enumerate(children):
+            if (child.type in FRAGMENT_EMPHASIS and child.type.endswith("_open")
+                    and not emphasized_name(children, index) and emphasized_ui_label(children, index)):
+                words = emphasis_words(children, index, emphasis_close(children, index))
+                if words:
+                    labels.add(words)
+    return labels
+
+
+def inline_fragment_text(token, ui_labels=False, known_labels=frozenset()):
     """Join an inline token's visible text.
 
     Code, images, raw HTML, link text and emphasized names become a break.
-    Other emphasis is kept as markers so a run written completely in bold or
-    italics can be ignored.
+    UI labels become a break too: with ui_labels, every emphasized UI label
+    in the English source; with known_labels, an emphasized span in a
+    translation whose words are exactly one of those source labels. Other
+    emphasis is kept as markers, so a label that closes before a colon is
+    still found.
     """
     children = token.children or []
     parts, in_link, name_depth, depth = [], 0, None, 0
@@ -667,7 +723,11 @@ def inline_fragment_text(token):
         elif child.type in FRAGMENT_EMPHASIS:
             if child.type.endswith("_open"):
                 depth += 1
-                if name_depth is None and emphasized_name(children, index):
+                close = emphasis_close(children, index)
+                if name_depth is None and (
+                        emphasized_name(children, index)
+                        or (ui_labels and emphasized_ui_label(children, index))
+                        or (close is not None and emphasis_words(children, index, close) in known_labels)):
                     name_depth = depth
                     parts.append(FRAGMENT_BREAK)
                 parts.append(FRAGMENT_EMPHASIS_OPEN)
@@ -688,10 +748,12 @@ def inline_fragment_text(token):
     return "".join(parts)
 
 
-def fragment_blocks(text):
+def fragment_blocks(text, ui_labels=False, known_labels=frozenset()):
     """Yield (line range, runs, short block) for reader prose, including callouts but not quotations.
 
-    A short block is a heading or table cell.
+    A short block is a heading or table cell. ui_labels leaves out
+    emphasized UI labels, which only the English source can mark;
+    known_labels leaves out a translation's emphasized copy of such a label.
     """
     tokens = parsed_markdown(text).tokens
     prose_parents = {"paragraph_open", "heading_open", "th_open", "td_open"}
@@ -703,7 +765,7 @@ def fragment_blocks(text):
             scopes.pop()
         elif (token.type == "inline" and token.map and index and tokens[index - 1].type in prose_parents
               and all(scopes)):
-            runs = fragment_runs(inline_fragment_text(token))
+            runs = fragment_runs(inline_fragment_text(token, ui_labels, known_labels))
             if runs:
                 yield token.map, runs, tokens[index - 1].type != "paragraph_open"
 
@@ -739,8 +801,6 @@ def english_fragment(words, language, whole_short_block=False):
     "Repeat with Contacts Only and ..." counts and "Pass the Hash with
     Mimikatz" does not.
     """
-    if all(word.emphasized for word in words):
-        return False
     function_words = {word.lower for word in words if word.lower in ENGLISH_FUNCTION_WORDS}
     lower, sentence_start = fragment_content_words(words)
     if language in NON_LATIN_BRANCHES or whole_short_block:
@@ -754,8 +814,13 @@ def english_fragment(words, language, whole_short_block=False):
 
 
 def source_fragment_windows(source):
+    """Return the English word windows a translation must not copy.
+
+    UI labels in the source are left out where they are used as labels; the
+    same words used as prose elsewhere on the page still count.
+    """
     windows = set()
-    for _, runs, _ in fragment_blocks(source):
+    for _, runs, _ in fragment_blocks(source, ui_labels=True):
         for run in runs:
             words = tuple(word.lower for word in run)
             for start in range(len(words)):
@@ -787,7 +852,8 @@ def copied_english_fragments(source, localized, language):
     windows = source_fragment_windows(source)
     if not windows:
         return []
-    return [fragment for _, runs, short_block in fragment_blocks(localized)
+    labels = source_ui_labels(source)
+    return [fragment for _, runs, short_block in fragment_blocks(localized, known_labels=labels)
             for fragment in copied_fragments_in_runs(runs, windows, language, short_block)]
 
 
@@ -798,7 +864,9 @@ def copied_english_fragment_locations(source, localized, language):
     windows = source_fragment_windows(source)
     if not windows:
         return []
-    return [{"line": start + 1, "end_line": end} for (start, end), runs, short_block in fragment_blocks(localized)
+    labels = source_ui_labels(source)
+    return [{"line": start + 1, "end_line": end}
+            for (start, end), runs, short_block in fragment_blocks(localized, known_labels=labels)
             if copied_fragments_in_runs(runs, windows, language, short_block)]
 
 
