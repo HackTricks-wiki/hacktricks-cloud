@@ -197,9 +197,24 @@ def read_checkpoint(branch):
     if not git("ls-tree", branch, "--", str(STATE_PATH)):
         return None
     state = json.loads(git("show", f"{branch}:{STATE_PATH}").decode("utf-8"))
-    if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("sources"), dict):
+    if (not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("sources"), dict)
+            or not isinstance(state.get("segment_outputs", {}), dict)):
         raise ValueError(f"Invalid translation state on {branch}")
     return state
+
+
+def recorded_segment_outputs(branch):
+    """Return {path: localized blob} for pages the segment translator wrote.
+
+    A page counts as segment output only while its blob on the branch is
+    still this one. Any later change makes the strict chapter check apply.
+    """
+    checkpoint = read_checkpoint(branch)
+    return dict(checkpoint.get("segment_outputs", {})) if checkpoint is not None else {}
+
+
+def is_segment_output(segment_outputs, path, blob):
+    return bool(blob) and segment_outputs.get(path) == blob
 
 
 def recorded_sources(branch: str) -> dict[str, str] | None:
@@ -243,13 +258,26 @@ def requested_chapter_paths(source, requested):
     return sorted(requested)
 
 
-def chapter_validation_problems(original, localized, language):
-    """Check final localized Markdown against its current English source."""
+def localized_blob_id(text):
+    """Return the Git blob ID that a localized page with this text has."""
+    data = text.encode("utf-8") if isinstance(text, str) else text
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def chapter_validation_problems(original, localized, language, *, segment_output=False):
+    """Check final localized Markdown against its current English source.
+
+    segment_output is True only for a page that the segment translator
+    assembled, unchanged since then. It restores every link by its source ID,
+    so links may change order inside one block. Any other page, such as an
+    older whole-page translation, keeps the English link order.
+    """
     def protected_sections(text):
         return ([text[start:end] for start, end in fenced_code_spans(text, include_unfenced=True)],
                 [part for part in PARAGRAPH_DIRECTIVES.findall(text) if part.startswith("{{#")])
 
-    problems = markdown_problems(original, localized, allow_source_aliases=True, allow_code_reorder=True)
+    problems = markdown_problems(original, localized, allow_source_aliases=True, allow_code_reorder=True,
+                                 allow_link_reorder=segment_output)
     if protected_sections(original) != protected_sections(localized):
         problems.append("changed Markdown code blocks or mdBook directives")
     if (copied_prose(original, localized) or copied_sentence(original, localized)
@@ -293,9 +321,12 @@ def verify_requested_translations(branch, source_ref, requested):
         raise SystemExit(f"{branch}: requested pages still pending: {', '.join(missing)}")
     texts = read_blobs(blob for path in chapters for blob in (source[path], existing[path]))
     language = branch.rsplit("/", 1)[-1]
+    segment_outputs = recorded_segment_outputs(branch)
     for path in chapters:
         original, localized = texts[source[path]], texts[existing[path]]
-        problems = chapter_validation_problems(original, localized, language)
+        problems = chapter_validation_problems(
+            original, localized, language,
+            segment_output=is_segment_output(segment_outputs, path, existing[path]))
         if problems:
             save_rejected_chapter(language, path, localized)
             raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
@@ -335,7 +366,8 @@ def verify_planned_repairs(branch, source_ref, initial_ref, repair_file, rejecte
     existing = markdown_blobs(branch)
     state = load_state(branch, existing.keys(), initial_ref)
     scope = {path: blob for path, blob in source.items() if path in planned}
-    for path, problems in invalid_current_chapters(branch, scope, existing, state).items():
+    for path, problems in invalid_current_chapters(branch, scope, existing, state,
+                                                      segment_outputs=recorded_segment_outputs(branch)).items():
         raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: {len(planned)} repaired chapters pass chapter validation")
 
@@ -1072,7 +1104,7 @@ def save_repair_history(path, history):
     }, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def invalid_current_chapters(branch, source, existing, state, checked=None):
+def invalid_current_chapters(branch, source, existing, state, checked=None, segment_outputs=None):
     """Return {path: problems} for current translations that fail chapter validation.
 
     A chapter is current when the branch recorded the English blob that is in
@@ -1089,11 +1121,13 @@ def invalid_current_chapters(branch, source, existing, state, checked=None):
     # Checking a whole book takes minutes, so reuse earlier results for
     # unchanged English and localized pages and keep only those still used.
     cache = dict(checked or {})
-    keys = {path: f"{source[path]}:{existing[path]}" for path in current}
+    segment = {path: is_segment_output(segment_outputs or {}, path, existing[path]) for path in current}
+    keys = {path: f"{source[path]}:{existing[path]}" + (":segment" if segment[path] else "") for path in current}
     unchecked = [path for path in current if keys[path] not in cache]
     texts = read_blobs(blob for path in unchecked for blob in (source[path], existing[path]))
     for path in unchecked:
-        cache[keys[path]] = chapter_validation_problems(texts[source[path]], texts[existing[path]], language)
+        cache[keys[path]] = chapter_validation_problems(texts[source[path]], texts[existing[path]], language,
+                                                        segment_output=segment[path])
     if checked is not None:
         checked.clear()
         checked.update({key: cache[key] for key in keys.values()})
@@ -1186,7 +1220,8 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
         planned = planned_paths(source, state, findings, extras | requested)
     if repair_limit:
         history = repair_history if repair_history is not None else {"attempts": {}, "checked": None}
-        invalid = invalid_current_chapters(branch, all_source, existing, state, history["checked"])
+        invalid = invalid_current_chapters(branch, all_source, existing, state, history["checked"],
+                                           recorded_segment_outputs(branch))
         attempts = history["attempts"]
         selected, deferred = select_repairs(invalid, set(planned), repair_limit, attempts)
         # Count every planned repair, whether or not it passes. A repaired
@@ -1267,15 +1302,35 @@ def restore_anchors(branch, source_ref, *, normalize_footers=False, requested=No
     return updated, len(checkpoints)
 
 
-def record_translations(source_ref, paths, state, *, assumed_baseline=None, retain_removed=False):
+def record_translations(source_ref, paths, state, *, assumed_baseline=None, retain_removed=False,
+                        segment_outputs=None):
+    """Record the English blob of each translated page.
+
+    segment_outputs maps a path to the localized blob that the segment
+    translator wrote in this run. Pages translated in this run without one
+    lose their earlier entry, and an entry only counts while the page on the
+    branch still has that exact blob.
+    """
     source = markdown_blobs(source_ref)
+    try:
+        previous = json.loads(STATE_PATH.read_text(encoding="utf-8")).get("segment_outputs", {})
+    except (OSError, ValueError, AttributeError):
+        previous = {}
+    segments = {path: blob for path, blob in previous.items()
+                if isinstance(path, str) and isinstance(blob, str) and path not in paths}
     for path in paths:
         if path not in source or not Path(path).is_file():
             raise RuntimeError(f"Translated page is missing: {path}")
         state[path] = source[path]
+        blob = (segment_outputs or {}).get(path)
+        if blob and localized_blob_id(Path(path).read_bytes()) == blob:
+            segments[path] = blob
     checkpoint = {
         "schema": 1, "sources": {path: blob for path, blob in state.items() if retain_removed or path in source},
     }
+    segments = {path: blob for path, blob in segments.items() if path in checkpoint["sources"]}
+    if segments:
+        checkpoint["segment_outputs"] = dict(sorted(segments.items()))
     if assumed_baseline:
         checkpoint["assumed_baseline"] = assumed_baseline
     STATE_PATH.write_text(

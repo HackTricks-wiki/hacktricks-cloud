@@ -1493,6 +1493,43 @@ class TranslationBacklogTests(unittest.TestCase):
             "literal_fences_match": True,
         })
 
+    def test_only_unchanged_segment_output_keeps_a_grammatical_link_order(self):
+        page = "src/old.md"
+        Path(page).write_text("Check [the summary](https://example.test/lfi), written by "
+                              "[Phith0n](https://example.test/phith0n).\n", encoding="utf-8")
+        self.git("commit", "-am", "Credit the summary author")
+        source = backlog.markdown_blobs("master")
+        self.git("checkout", "-b", "ko")
+        korean = ("[Phith0n](https://example.test/phith0n)가 작성한 "
+                  "[요약](https://example.test/lfi)을 확인하세요.\n")
+        Path(page).write_text(korean, encoding="utf-8")
+        # A blob that is not the page on disk is never recorded.
+        backlog.record_translations("master", [page], {}, segment_outputs={page: "0" * 40})
+        self.assertEqual({}, json.loads(backlog.STATE_PATH.read_text()).get("segment_outputs", {}))
+        backlog.record_translations("master", [page], {}, segment_outputs={page: backlog.localized_blob_id(korean)})
+        self.git("add", page, str(backlog.STATE_PATH))
+        self.git("commit", "-m", "Record a segment translation")
+
+        def invalid():
+            return backlog.invalid_current_chapters("ko", source, backlog.markdown_blobs("ko"),
+                                                    backlog.recorded_sources("ko"),
+                                                    segment_outputs=backlog.recorded_segment_outputs("ko"))
+
+        self.assertEqual({page: backlog.markdown_blobs("ko")[page]}, backlog.recorded_segment_outputs("ko"))
+        self.assertEqual({}, invalid())
+        backlog.verify_requested_translations("ko", "master", [page])
+
+        # Any later edit, for example a whole-page repair, makes the strict check apply.
+        Path(page).write_text(korean.replace("확인하세요", "읽으세요"), encoding="utf-8")
+        self.git("commit", "-am", "Edit the translation by hand")
+        self.assertEqual({page: ["moved Markdown links, images, or inline code"]}, invalid())
+        with self.assertRaisesRegex(SystemExit, "moved Markdown links"):
+            backlog.verify_requested_translations("ko", "master", [page])
+
+        # Translating the page again without segment output drops its entry.
+        backlog.record_translations("master", [page], backlog.recorded_sources("ko"))
+        self.assertNotIn("segment_outputs", json.loads(backlog.STATE_PATH.read_text()))
+
     def test_audit_reports_a_fence_moved_between_unchanged_sections(self):
         page = "src/old.md"
         path = self.root / page
@@ -1981,8 +2018,19 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn("changed link, image, or HTML anchor targets",
                       translator.chapter_validation_problems(source, changed_target, "de"))
 
+        # A whole-page translation can move a label to another link without
+        # changing the link counts, so link order stays fixed by default.
+        two_links = (
+            "Read the [setup guide](https://example.test/setup) and the "
+            "[cleanup guide](https://example.test/cleanup) before you start the lab.\n"
+        )
+        swapped_labels = (
+            "Lies die [Einrichtungsanleitung](https://example.test/cleanup) und die "
+            "[Aufräumanleitung](https://example.test/setup), bevor du mit der Übung beginnst.\n"
+        )
+        self.assertIn(moved, translator.chapter_validation_problems(two_links, swapped_labels, "de"))
 
-    def test_chapter_validation_allows_link_reorder_only_inside_its_block(self):
+    def test_segment_output_may_reorder_links_only_inside_their_block(self):
         moved = "moved Markdown links, images, or inline code"
         source = (
             "# Apache\n\n"
@@ -2002,25 +2050,29 @@ class TranslationBacklogTests(unittest.TestCase):
             "두 각주가 이어집니다[^1] 그리고 여기[^2].\n\n"
             "[^1]: 첫째.\n[^2]: 둘째.\n"
         )
+        def check(text):
+            return translator.chapter_validation_problems(source, text, "ko", segment_output=True)
+
         # Korean puts the author before the work, and the image before the link.
-        self.assertEqual([], [problem for problem in translator.chapter_validation_problems(source, localized, "ko")
-                              if "Markdown" in problem or "link" in problem])
+        self.assertEqual([], [problem for problem in check(localized) if "Markdown" in problem or "link" in problem])
+        # Only pages that the segment translator assembled get this rule.
+        self.assertIn(moved, translator.chapter_validation_problems(source, localized, "ko"))
 
         to_other_block = localized.replace("[Phith0n](https://example.test/phith0n)가 작성한 ", "").replace(
             "아래 ![다이어그램]", "[Phith0n](https://example.test/phith0n) 아래 ![다이어그램]")
-        self.assertIn(moved, translator.chapter_validation_problems(source, to_other_block, "ko"))
+        self.assertIn(moved, check(to_other_block))
         code_left_its_link = localized.replace("[`ptrace` 노트](https://example.test/ptrace)",
                                                "`ptrace` [노트](https://example.test/ptrace)")
-        self.assertTrue(translator.chapter_validation_problems(source, code_left_its_link, "ko"))
+        self.assertTrue(check(code_left_its_link))
         footnotes_swapped = localized.replace("이어집니다[^1] 그리고 여기[^2]", "이어집니다[^2] 그리고 여기[^1]")
-        self.assertIn(moved, translator.chapter_validation_problems(source, footnotes_swapped, "ko"))
+        self.assertIn(moved, check(footnotes_swapped))
         duplicated = localized.replace("[CGI](cgi.md)", "[CGI](diagram.png)")
-        self.assertTrue(translator.chapter_validation_problems(source, duplicated, "ko"))
+        self.assertTrue(check(duplicated))
         missing = localized.replace("[문서](https://example.test/docs)와 ", "")
-        self.assertTrue(translator.chapter_validation_problems(source, missing, "ko"))
+        self.assertTrue(check(missing))
         changed = localized.replace("https://example.test/docs", "https://example.test/other")
         self.assertIn("changed link, image, or HTML anchor targets",
-                      translator.chapter_validation_problems(source, changed, "ko"))
+                      check(changed))
 
 
 # The main book CI copies these shared tests to a temporary folder and runs
