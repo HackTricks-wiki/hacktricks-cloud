@@ -860,6 +860,7 @@ REVIEWED_NAMES = frozenset({
     "Spring Boot", "Jackson",         # Java framework and its JSON library
     "Yarn Berry",                     # Yarn 2+ package manager
     "Java", "Maven", "Gradle",        # language and its build tools
+    "Python",                         # language of "Python (pip / Poetry)"
 })
 # English words that are also names. They count as names only next to the
 # names that show which product they mean: "npm, Yarn, pnpm" is a list of
@@ -869,6 +870,10 @@ REVIEWED_NAMES_IN_CONTEXT = {
     "Flex": {"AMF", "BlazeDS", "ColdFusion"},
     "Express": {"Node.js", "Mongoose"},
     "pickle": {"joblib"},
+    # "Python (pip / Poetry)", a heading in dependency-confusion.md that Main
+    # run 47251560501 rejected as copied prose in pt, es and other languages.
+    "pip": {"Python", "Poetry"},
+    "Poetry": {"Python", "pip"},
 }
 
 
