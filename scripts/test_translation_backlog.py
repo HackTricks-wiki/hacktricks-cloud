@@ -2146,6 +2146,24 @@ class PartialBatchWorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", history)
 
 
+    def test_chapter_retries_republish_the_language_search_index(self):
+        """A retry that only uploaded pages left searchindex-cloud-<lang> with the old text.
+
+        Cloud it/vi/af/fr retries 47256876728-47256906843 replaced Spanish and
+        English paragraphs, but the search index kept them until the next full wave.
+        """
+        build = self.step("Build mdBook")
+        retry_build = build.split('if [[ "$RETRY_ONLY" == true ]]; then', 1)[1].split("\n          fi\n", 1)[0]
+        reviewed = retry_build.split('if [[ "$PUBLISH_REVIEWED" == true ]]; then', 1)[1].split("\n            fi\n", 1)[0]
+        self.assertIn("SEARCH__CHAPTER", reviewed)
+        self.assertEqual(retry_build.count("SEARCH__CHAPTER"), 1)
+        index = self.step("Push search index to hacktricks-searchindex repo")
+        condition = index.split("if: ", 1)[1].split("\n", 1)[0]
+        self.assertIn("!(inputs.retry_only && inputs.publish_reviewed)", condition)
+        self.assertNotIn("!inputs.retry_only", condition)
+        self.assertLess(self.text.index("      - name: Publish only the requested localized chapters\n"), self.text.index(index))
+
+
 class SourceRawCodeBlockTests(unittest.TestCase):
     # Inline tags a raw <pre> code block may use for formatting.
     FORMATTING_TAGS = frozenset("a b br code em i kbd mark pre s samp span strong sub sup u".split())
