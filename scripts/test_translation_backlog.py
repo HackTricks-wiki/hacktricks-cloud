@@ -571,6 +571,31 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.cyrillic_prose_locations(source, "# Γενικά\n\nΠερισσότερες πληροφορίες για πρόσβαση\n", "el"), [])
         self.assertEqual(backlog.cyrillic_prose_locations(source, "# 概要\n\n詳細については、アクセスの説明を参照してください\n", "ja"), [])
 
+    def test_cyrillic_outside_the_edition_alphabet_is_flagged(self):
+        # Cloud wave 47296597168 published sr networking-objects.md segments
+        # with Russian sentences of 19 words, too short to identify, and the
+        # uk branch carries Russian words such as "скрытність" and "гемы".
+        source = "# Routes\n\nTCPRoute attaches a TCP listener to backend references.\n\nRead the guide.\n"
+        serbian = ("# Rute\n\nTCPRoute povezuje TCP listener sa referencama ka backend servisima.\n\n"
+                   "При сквозной передаче TLS завершается на бэкенде.\n")
+        ukrainian = "# Маршрути\n\nTCPRoute приєднує TCP listener до бекендів.\n\nПрочитайте гайд про скрытність.\n"
+        for branch, localized in (("sr", serbian), ("uk", ukrainian)):
+            with self.subTest(branch=branch):
+                self.assertEqual(backlog.cyrillic_prose_locations(source, localized, branch), [{"line": 5, "end_line": 5}])
+                self.assertIn("unfamiliar Cyrillic or other foreign-script text in reader prose",
+                              backlog.chapter_validation_problems(source, localized, branch))
+        # Serbian Cyrillic and Ukrainian prose use only their own letters.
+        native = {
+            "sr": "# Руте\n\nTCPRoute повезује TCP listener са референцама ка бекенд сервисима.\n\nПрочитајте водич.\n",
+            "uk": "# Маршрути\n\nTCPRoute приєднує TCP listener до посилань на бекенди.\n\nПрочитайте посібник.\n",
+        }
+        for branch, localized in native.items():
+            with self.subTest(branch=branch, native=True):
+                self.assertEqual(backlog.cyrillic_prose_locations(source, localized, branch), [])
+        # A Russian name that the English source cites is kept.
+        cited = "The tool is named Разведка. Read the guide.\n"
+        self.assertEqual(backlog.cyrillic_prose_locations(cited, "Alat se zove Разведка. Pročitajte vodič.\n", "sr"), [])
+
     def test_chinese_han_text_is_flagged_on_japanese_and_korean_pages(self):
         # Production ja gcp-logging-post-exploitation: a heading came back in
         # Chinese. Han is native in ja and ko, so only missing kana or Hangul
