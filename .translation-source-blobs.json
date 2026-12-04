@@ -34,6 +34,7 @@
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-compute-privesc/gcp-add-custom-ssh-metadata.md": "540f25341031c5f559a5c42ab8ef20c9ac0e91c4",
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-misc-perms-privesc.md": "2a50066be7e9ad9442191d8832359a8cc0ab19d9",
     "src/pentesting-cloud/gcp-security/gcp-unauthenticated-enum-and-access/gcp-cloud-run-unauthenticated-enum.md": "fc8ff1308433e4c182b616092d5005e9ab3dc88c",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-basic-information/control-plane-components.md": "d08d0ac7aa910cb65ec965d3c28d559ab75facfd",
     "src/pentesting-cloud/kubernetes-security/kubernetes-enumeration/networking-objects.md": "0f8aa02f2ec3c26a24e952e0d699417a07e47fd4"
   },
   "sources": {
