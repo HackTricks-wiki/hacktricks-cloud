@@ -1933,7 +1933,27 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     column, so the sub-list below it is no longer nested.
     """
     masked = keep_terminal_hard_break(segment, masked)
-    return normalize_edge_whitespace(segment, _restore_tag_boundary_spaces(segment, masked))
+    masked = _restore_tag_boundary_spaces(segment, masked)
+    return normalize_edge_whitespace(segment, keep_space_hard_breaks(segment, masked))
+
+
+def keep_space_hard_breaks(segment: Segment, masked: str) -> str:
+    """Put back the two spaces that end a line before a protected newline.
+
+    In "... the debugger context.  <x9/>", the two spaces make a Markdown
+    hard break and "<x9/>" holds the newline and the indent of the next
+    line of the same list item. Japanese and Chinese do not put spaces
+    between words, so models often return "...コンテキスト。<x9/>". The leaf
+    check cannot see that, because the break is at the end of the leaf, and
+    the page then loses the line break. The spaces are Markdown, not prose.
+    """
+    for match in re.finditer(r"( {2,})(<x([0-9]+)/>)", segment.masked):
+        index = int(match[3])
+        if (index >= len(segment.protected) or not segment.protected[index].startswith(("\n", "\r\n"))
+                or masked.count(match[2]) != 1):
+            continue
+        masked = re.sub(r"[ \t]*" + re.escape(match[2]), lambda _: match[1] + match[2], masked, count=1)
+    return masked
 
 
 def markdown_punctuation(char: str) -> bool:
