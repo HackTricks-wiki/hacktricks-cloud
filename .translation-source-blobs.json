@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-acm-persistence/README.md": "e232d111ea5a4bb6b05d4f7383e1338dc96ba0bd",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudformation-persistence/README.md": "3610c9283427ebf5aabb8d548da3b3f6bd9e35ab",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudwatch-persistence/README.md": "487d168530275104c5a81311413efe5da9d5b211",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-config-persistence/README.md": "5f1fd07cf1ee7f505dbc69736a4e86b53c99734e",
@@ -15,7 +16,10 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "fcf44aad992e37ddeab56ba0a69ae972d033298c",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "4dcdf11b4ee76cb6275797a3b419882b1dfad344",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "617174fe979bb0f550d6203f71bcff4feeb7d2e3",
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "21257a8daec03e950e43c0bbd037094d791497a5"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-sns-post-exploitation/aws-sns-firehose-exfil.md": "74be5ae8705b2ac0f68cc71756db36e2f20c5f7e",
+    "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-federation.md": "4a4b7c1854f4fbe450618e6d6bd7800cd527ddf8",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "21257a8daec03e950e43c0bbd037094d791497a5",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-cloud-dns-post-exploitation.md": "ec17b92289652e88234e4ed5a619e564c88d9505"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
