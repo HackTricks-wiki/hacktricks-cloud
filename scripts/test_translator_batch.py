@@ -16,7 +16,7 @@ import translator
 from translation_quality import (
     chapter_headings, check_rendered_sidebar, copied_english_prose_locations, copied_heading_count, copied_html_table_cells, copied_reader_labels, copied_sentence, fenced_reader_label_deficit, markdown_problems, preserve_source_heading_anchors,
     localize_reference_heading, malformed_heading_lines, missing_markdown_blocks, repair_cjk_bold_boundaries, suspected_english_blocks,
-    introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
+    introduces_foreign_prose, introduces_spanish_prose, preserve_legacy_heading_anchors, suspected_spanish_blocks,
 )
 
 # The main book CI copies these shared tests to a temporary folder and runs
@@ -3121,6 +3121,28 @@ class TranslationBatchTests(unittest.TestCase):
             self.assertEqual(split.call_args_list[-1].kwargs["max_tokens"], 700)
             self.assertEqual(translate.call_count, 2)
             self.assertEqual(target.read_text(encoding="utf-8"), localized)
+
+    def test_one_paragraph_in_a_third_language_fails_the_page(self):
+        english = (
+            "The service records every command.\n\n"
+            "The audit trail shows that an operator opened a shell in a specific container, but not what "
+            "the operator did there, including reading the task role credentials from the metadata endpoint.\n"
+        )
+        finnish = (
+            "Kirjausketju näyttää, että operaattori avasi komentotulkin tietyssä säilössä, mutta ei sitä, "
+            "mitä operaattori siellä teki, mukaan lukien tehtäväroolin tunnistetietojen lukeminen "
+            "metatietojen päätepisteestä ja niiden käyttäminen myöhemmin muualla."
+        )
+        italian = (
+            "Il registro di controllo mostra che un operatore ha aperto una shell in un container specifico, "
+            "ma non cosa abbia fatto lì, inclusa la lettura delle credenziali del ruolo dell'attività "
+            "dall'endpoint dei metadati."
+        )
+        self.assertTrue(introduces_foreign_prose(english, f"Il servizio registra ogni comando.\n\n{finnish}\n", "it"))
+        self.assertFalse(introduces_foreign_prose(english, f"Il servizio registra ogni comando.\n\n{italian}\n", "it"))
+        # English left in the page and a third language quoted by the source are other checks' business.
+        self.assertFalse(introduces_foreign_prose(english, english, "it"))
+        self.assertFalse(introduces_foreign_prose(f"{english}\n{finnish}\n", f"{italian}\n\n{finnish}\n", "it"))
 
     def test_page_retries_one_spanish_paragraph_in_german_prose(self):
         english = (

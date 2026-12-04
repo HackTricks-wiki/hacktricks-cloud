@@ -39,7 +39,7 @@ from translation_quality import (
     repair_cjk_bold_boundaries, repair_cjk_emphasis_spacing, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
     summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
-    cyrillic_prose_locations, introduces_spanish_prose, translation_request_locations,
+    cyrillic_prose_locations, introduces_foreign_prose, introduces_spanish_prose, translation_request_locations,
 )
 
 SEGMENT_COST_LOG_LOCK = threading.Lock()
@@ -1475,6 +1475,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                 problems.append("returned untranslated or wrong-language reader prose")
             if introduces_spanish_prose(content, translated_content, branch):
                 problems.append("returned Spanish prose for another language")
+            if introduces_foreign_prose(content, translated_content, branch):
+                problems.append("returned prose in a language other than the edition's")
             if cyrillic_prose_locations(content, translated_content, branch):
                 problems.append("returned unfamiliar Cyrillic or other foreign-script text in reader prose")
             # Inline reference tooltips are visible only after the page is assembled.

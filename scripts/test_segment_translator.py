@@ -1583,6 +1583,19 @@ class SpanishLeafTests(unittest.TestCase):
             self.assertEqual(validate_segment(segment, self.SPANISH, language), (False, SPANISH_LEAF), language)
         self.assertEqual(validate_segment(segment, self.SPANISH, "es"), (True, ""))
 
+    def test_leaf_in_a_third_language_is_rejected(self):
+        source = ("The audit trail shows that an operator opened a shell in a specific container, but not what "
+                  "the operator did there, including reading the task role credentials from the metadata endpoint.")
+        finnish = ("Kirjausketju näyttää, että operaattori avasi komentotulkin tietyssä säilössä, mutta ei sitä, "
+                   "mitä operaattori siellä teki, mukaan lukien tehtäväroolin tunnistetietojen lukeminen "
+                   "metatietojen päätepisteestä.")
+        italian = ("Il registro di controllo mostra che un operatore ha aperto una shell in un container specifico, "
+                   "ma non cosa abbia fatto lì, inclusa la lettura delle credenziali del ruolo dell'attività "
+                   "dall'endpoint dei metadati.")
+        segment = plan_page(source + "\n").segments[0]
+        self.assertEqual(validate_segment(segment, finnish, "it"), (False, "wrong language"))
+        self.assertEqual(validate_segment(segment, italian, "it"), (True, ""))
+
     def test_matching_languages_are_accepted(self):
         segment = plan_page(self.SOURCE + "\n").segments[0]
         for language, text in self.LOCALIZED.items():
