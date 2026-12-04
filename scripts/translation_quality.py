@@ -547,6 +547,414 @@ def copied_english_prose_locations(source, localized):
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
 
+# Copied English fragments
+#
+# A model sometimes leaves part of a sentence in English inside a translated
+# paragraph, for example "サービス名に対する bootstrap **lookup for the service**
+# を実行します" or "The Airgeddon equivalents are the interactive ... entries in
+# its WPS 菜单；...". The sentence checks above compare whole English sentences,
+# so a copied clause next to translated words is not found.
+#
+# This check compares runs of English words instead. A run is a sequence of
+# ASCII words separated only by spaces, emphasis, brackets, commas, hyphens or
+# slashes, so translated words, code and sentence punctuation end it.
+# A localized run is copied when it repeats a run from the English source
+# prose and that shared part reads as English prose: it contains English
+# function words ("the", "for", "are") and lower-case English words. Product
+# names and titles ("Microsoft Defender for Cloud", "Bring Your Own Key") are
+# written in Title Case and identifiers (iCloud, WPS, bootstrap_lookup) are not
+# plain lower-case words, so neither counts as prose.
+#
+# Some English text is kept on purpose, so it is not checked:
+# - link text, which is usually the title of a cited article or a page;
+# - quoted text in any common quote style ("", “”, „“, «», 「」, 『』);
+# - bold or italic text that starts with a capital letter, which is a name,
+#   a UI setting or a cited title ("**Stop sharing after files have been
+#   sent** enabled", "*The Worm Is in the Root* study"). It is still checked
+#   when it reads as a clause (a comma or semicolon inside, sentence
+#   punctuation at its end, or a last word such as "is" that leaves it open)
+#   or when it is a bold paragraph on its own, which is a heading;
+# - a label at the start of a block followed by a colon and more text,
+#   such as "Restrict users from recovering BitLocker keys: ...".
+# - bold or italic text that the English source marks as a UI label: it
+#   starts with a lower-case letter, but the source puts a UI element word
+#   right after it ("the **pointer must end with specific offsets** filter").
+#   Only that place in the source is exempt, and in a translation only bold
+#   or italic text whose words are exactly that label, so the same words used
+#   as prose are still checked. A verb before the text ("click
+#   **...**") is not enough, because a whole copied clause can follow it.
+# Other bold or italic text that starts with a lower-case letter is
+# emphasized prose, so it is still checked, as in "bootstrap **lookup for the
+# service**" or "the **attributes that each user can have and modify** (like
+# email)".
+#
+# A capitalized first word of a sentence counts as a prose word when a
+# lower-case function word follows it ("Repeat with Contacts Only and ...").
+#
+# Languages written in another script rarely contain English words by chance,
+# so four words with two function words are enough. Latin-script languages
+# share some short words with English ("is", "was", "die"), so they need six
+# words with three function words, except in a heading or table cell that is
+# only copied English, where the shorter limit applies.
+FRAGMENT_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['’.-][A-Za-z0-9]+)*")
+FRAGMENT_EMPHASIS_OPEN = "\1"
+FRAGMENT_EMPHASIS_CLOSE = "\2"
+FRAGMENT_GAP = re.compile(r"[ \t\r\n*_()\[\],/\1\2-]*")
+FRAGMENT_QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|‹[^›\n]*›|「[^」\n]*」|『[^』\n]*』")
+FRAGMENT_DIRECTIVE = re.compile(r"\{\{#(?P<d>ref|file)\}\}.*?\{\{#end(?P=d)\}\}|\{\{#[^{}]*\}\}|\[![A-Za-z]+\]", re.S)
+FRAGMENT_LABEL_END = re.compile(r"[ \t*_\2]*[:：][^\0]*?\w")
+FRAGMENT_BREAK = "\0"
+FRAGMENT_SENTENCE_LEAD = " \t\r\n*_([\1\2"
+FRAGMENT_SENTENCE_END = ".!?:;。！？：；"
+FRAGMENT_EMPHASIS = frozenset({"strong_open", "strong_close", "em_open", "em_close", "s_open", "s_close"})
+# UI element words that, right after bold or italic text, show it is the element's name.
+UI_LABEL_AFTER = frozenset({"filter", "option", "options", "button", "setting", "settings", "menu", "tab",
+                            "checkbox", "check-box", "box", "field", "toggle", "switch", "entry", "dialog", "pane",
+                            "panel", "column", "window", "item", "command", "action", "link"})
+# A name or title does not end with one of these words; a cut-off clause does.
+CLAUSE_OPEN_END = ENGLISH_FUNCTION_WORDS | {"a", "an", "and", "of", "that", "to"}
+NON_LATIN_BRANCHES = frozenset({"el", "hi", "ja", "ko", "uk", "zh"})
+MAXIMUM_FRAGMENT_WORDS = 16
+
+
+class FragmentWord(NamedTuple):
+    lower: str
+    original: str
+    sentence_start: bool
+
+
+def fragment_runs(content):
+    """Split one block of reader text into runs of FragmentWord."""
+    content = FRAGMENT_DIRECTIVE.sub(FRAGMENT_BREAK, content)
+    content = FRAGMENT_QUOTED.sub(FRAGMENT_BREAK, content)
+    runs, current, previous_end, first_run_end = [], [], 0, None
+    for word in FRAGMENT_WORD.finditer(content):
+        gap = content[previous_end:word.start()]
+        if current and not FRAGMENT_GAP.fullmatch(gap):
+            runs.append(tuple(current))
+            current = []
+        before = word.start()
+        while before and content[before - 1] in FRAGMENT_SENTENCE_LEAD:
+            before -= 1
+        current.append(FragmentWord(word[0].casefold(), word[0],
+                                    not before or content[before - 1] in FRAGMENT_SENTENCE_END))
+        if not runs:
+            first_run_end = word.end()
+        previous_end = word.end()
+    if current:
+        runs.append(tuple(current))
+    # Drop a label that starts the block and is followed by a colon and more text.
+    first_word = FRAGMENT_WORD.search(content)
+    if (runs and FRAGMENT_GAP.fullmatch(content, 0, first_word.start())
+            and FRAGMENT_LABEL_END.match(content, first_run_end)):
+        runs = runs[1:]
+    return runs
+
+
+def emphasized_name(children, index):
+    """Return True when the emphasis opened at children[index] is a name, a UI setting or a title.
+
+    It must start with a capital letter and must not read as a clause: a
+    comma or semicolon inside it, sentence punctuation at its end, or a last
+    word that leaves the clause open ("**The original post is** [link]") show
+    that it is a copied sentence written in bold, as in "**Without this
+    permission, IAM policies ... are ineffective**". A bold paragraph on its
+    own is a heading, which is checked like other headings; see
+    inline_fragment_text.
+    """
+    capital = False
+    for child in children[index + 1:]:
+        if child.type == "text":
+            letters = re.search(r"[^\W\d_]", child.content)
+            if letters:
+                capital = letters[0].isupper()
+                break
+        elif child.type not in FRAGMENT_EMPHASIS:
+            return False
+    close = emphasis_close(children, index)
+    if not capital or close is None:
+        return capital
+    text = "".join(child.content for child in children[index + 1:close] if child.type == "text").strip()
+    words = FRAGMENT_WORD.findall(text)
+    return not (re.search(r"[,;，；]", text) or text.endswith((".", "!", "?", ":", "。"))
+                or (words and words[-1].casefold() in CLAUSE_OPEN_END))
+
+
+def emphasis_close(children, index):
+    """Return the index of the token that closes the emphasis opened at children[index], or None."""
+    depth = 0
+    for position in range(index, len(children)):
+        kind = children[position].type
+        if kind in FRAGMENT_EMPHASIS:
+            depth += 1 if kind.endswith("_open") else -1
+            if not depth:
+                return position
+    return None
+
+
+def emphasis_words(children, index, close):
+    text = "".join(child.content for child in children[index + 1:close] if child.type == "text")
+    return tuple(word.casefold() for word in FRAGMENT_WORD.findall(text))
+
+
+def emphasized_ui_label(children, index):
+    """Return True when the emphasis opened at children[index] is followed by a UI element word.
+
+    For example "the **pointer must end with specific offsets** filter".
+    """
+    close = emphasis_close(children, index)
+    if close is None or close + 1 >= len(children) or children[close + 1].type != "text":
+        return False
+    next_word = re.match(r"\s+([A-Za-z-]+)", children[close + 1].content)
+    return bool(next_word) and next_word[1].casefold() in UI_LABEL_AFTER
+
+
+def source_ui_labels(source):
+    """Return the words of each emphasized UI label in the English source."""
+    labels = set()
+    for token in parsed_markdown(source).tokens:
+        children = token.children or []
+        for index, child in enumerate(children):
+            if (child.type in FRAGMENT_EMPHASIS and child.type.endswith("_open")
+                    and not emphasized_name(children, index) and emphasized_ui_label(children, index)):
+                words = emphasis_words(children, index, emphasis_close(children, index))
+                if words:
+                    labels.add(words)
+    return labels
+
+
+def whole_emphasis(children):
+    """Return True when emphasis wraps all of an inline token's text."""
+    children = [child for child in children if not (child.type == "text" and not child.content.strip())]
+    return (len(children) > 2 and children[0].type in FRAGMENT_EMPHASIS
+            and emphasis_close(children, 0) == len(children) - 1)
+
+
+def inline_fragment_text(token, ui_labels=False, known_labels=frozenset(), heading=False):
+    """Join an inline token's visible text.
+
+    Code, images, raw HTML, link text and emphasized names become a break.
+    UI labels become a break too: with ui_labels, every emphasized UI label
+    in the English source; with known_labels, an emphasized span in a
+    translation whose words are exactly one of those source labels. Other
+    emphasis is kept as markers, so a label that closes before a colon is
+    still found. With heading, the paragraph is a bold or italic line on its
+    own ("**Run an inline query through API 4.0**"), which is a heading and
+    not a name, so its emphasis is not left out as a name.
+    """
+    children = token.children or []
+    heading = heading and whole_emphasis(children)
+    parts, in_link, name_depth, depth = [], 0, None, 0
+    for index, child in enumerate(children):
+        if child.type == "link_open":
+            in_link += 1
+            parts.append(FRAGMENT_BREAK)
+        elif child.type == "link_close":
+            in_link = max(0, in_link - 1)
+            parts.append(FRAGMENT_BREAK)
+        elif child.type in FRAGMENT_EMPHASIS:
+            if child.type.endswith("_open"):
+                depth += 1
+                close = emphasis_close(children, index)
+                if name_depth is None and (
+                        (emphasized_name(children, index) and not heading)
+                        or (ui_labels and emphasized_ui_label(children, index))
+                        or (close is not None and emphasis_words(children, index, close) in known_labels)):
+                    name_depth = depth
+                    parts.append(FRAGMENT_BREAK)
+                parts.append(FRAGMENT_EMPHASIS_OPEN)
+            else:
+                parts.append(FRAGMENT_EMPHASIS_CLOSE)
+                if name_depth == depth:
+                    name_depth = None
+                    parts.append(FRAGMENT_BREAK)
+                depth = max(0, depth - 1)
+        elif in_link or name_depth is not None:
+            continue
+        elif child.type == "text":
+            parts.append(child.content)
+        elif child.type == "softbreak":
+            parts.append(" ")
+        else:
+            parts.append(FRAGMENT_BREAK)
+    return "".join(parts)
+
+
+def fragment_blocks(text, ui_labels=False, known_labels=frozenset()):
+    """Yield (line range, runs, short block) for reader prose, including callouts but not quotations.
+
+    A short block is a heading or table cell. ui_labels leaves out
+    emphasized UI labels, which only the English source can mark;
+    known_labels leaves out a translation's emphasized copy of such a label.
+    """
+    tokens = parsed_markdown(text).tokens
+    prose_parents = {"paragraph_open", "heading_open", "th_open", "td_open"}
+    scopes = []
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            scopes.append(bool(callout_start(tokens, index)))
+        elif token.type == "blockquote_close":
+            scopes.pop()
+        elif (token.type == "inline" and token.map and index and tokens[index - 1].type in prose_parents
+              and all(scopes)):
+            # A bold paragraph on its own, outside a list, is a heading.
+            heading = tokens[index - 1].type == "paragraph_open" and (index < 2 or tokens[index - 2].type != "list_item_open")
+            runs = fragment_runs(inline_fragment_text(token, ui_labels, known_labels, heading))
+            if runs:
+                yield token.map, runs, tokens[index - 1].type != "paragraph_open"
+
+
+def fragment_content_words(words):
+    """Return (lower-case content words, capitalized sentence-start words) in a run.
+
+    Content words are English words that are not function words. A capitalized
+    first word of a sentence ("Repeat with ...") is returned apart when a
+    lower-case function word follows it: the capital may come from the
+    sentence, but it may also start a name ("Pass the Hash").
+    """
+    lower, sentence_start = [], []
+    for position, word in enumerate(words):
+        if word.lower in ENGLISH_FUNCTION_WORDS or not word.original.isalpha() or len(word.original) < 2:
+            continue
+        following = words[position + 1] if position + 1 < len(words) else None
+        if word.original.islower():
+            lower.append(word.original)
+        elif (word.sentence_start and word.original[1:].islower() and following
+              and following.original.islower() and following.lower in ENGLISH_FUNCTION_WORDS):
+            sentence_start.append(word.original)
+    return lower, sentence_start
+
+
+def english_fragment(words, language, whole_short_block=False):
+    """Return True when a shared run of FragmentWord reads as English prose.
+
+    A heading or table cell made only of copied English uses the shorter
+    limits in every edition, because untranslated headings and table headers
+    are often short ("How the link is established"). When the only prose word
+    is a capitalized sentence start, one more function word is needed, so
+    "Repeat with Contacts Only and ..." counts and "Pass the Hash with
+    Mimikatz" does not.
+    """
+    function_words = {word.lower for word in words if word.lower in ENGLISH_FUNCTION_WORDS}
+    lower, sentence_start = fragment_content_words(words)
+    if language in NON_LATIN_BRANCHES or whole_short_block:
+        minimum_words, minimum_function_words, minimum_content_words = 4, 2, 1
+    else:
+        minimum_words, minimum_function_words, minimum_content_words = 6, 3, 2
+    if len(lower) < minimum_content_words:
+        minimum_function_words += 1
+    return (len(words) >= minimum_words and len(function_words) >= minimum_function_words
+            and len(lower) + len(sentence_start) >= minimum_content_words)
+
+
+def source_fragment_windows(source):
+    """Return the English word windows a translation must not copy.
+
+    UI labels in the source are left out where they are used as labels; the
+    same words used as prose elsewhere on the page still count.
+    """
+    windows = set()
+    for _, runs, _ in fragment_blocks(source, ui_labels=True):
+        for run in runs:
+            words = tuple(word.lower for word in run)
+            for start in range(len(words)):
+                for end in range(start + 4, min(len(words), start + MAXIMUM_FRAGMENT_WORDS) + 1):
+                    windows.add(words[start:end])
+    return windows
+
+
+def copied_fragments_in_runs(runs, windows, language, short_block=False):
+    fragments = []
+    for run in runs:
+        words = tuple(word.lower for word in run)
+        start = 0
+        while start < len(run):
+            for end in range(min(len(run), start + MAXIMUM_FRAGMENT_WORDS), start + 3, -1):
+                whole = short_block and len(runs) == 1 and start == 0 and end == len(run)
+                if words[start:end] in windows and english_fragment(run[start:end], language, whole):
+                    fragments.append(" ".join(word.original for word in run[start:end]))
+                    start = end - 1
+                    break
+            start += 1
+    return fragments
+
+
+def copied_english_fragments(source, localized, language):
+    """Return English source fragments that a translation kept inside its reader prose."""
+    if language not in LANGUAGE_CODES:
+        return []
+    windows = source_fragment_windows(source)
+    if not windows:
+        return []
+    labels = source_ui_labels(source)
+    return [fragment for _, runs, short_block in fragment_blocks(localized, known_labels=labels)
+            for fragment in copied_fragments_in_runs(runs, windows, language, short_block)]
+
+
+def copied_english_fragment_locations(source, localized, language):
+    """Locate reader prose blocks that keep a copied English fragment, without their contents."""
+    if language not in LANGUAGE_CODES:
+        return []
+    windows = source_fragment_windows(source)
+    if not windows:
+        return []
+    labels = source_ui_labels(source)
+    return [{"line": start + 1, "end_line": end}
+            for (start, end), runs, short_block in fragment_blocks(localized, known_labels=labels)
+            if copied_fragments_in_runs(runs, windows, language, short_block)]
+
+
+def english_callout(block):
+    """Return True when a callout paragraph is English prose.
+
+    An older translation can keep a NOTE or CAUTION block in English. When the
+    English page later changes its wording, the old text no longer matches the
+    source, so the copy checks cannot find it. A callout is the author's own
+    text, not a quotation, so it should always be translated. Quoted strings
+    are removed, and short labels such as "iCloud Keychain" are too short to count.
+    """
+    prose = FRAGMENT_QUOTED.sub(" ", reader_text(block, include_quotes=False))
+    words = re.findall(r"[^\W\d_]+", prose.casefold())
+    if len(words) < 12 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
+        return False
+    letters = "".join(words)
+    if sum(not character.isascii() for character in letters) > 0.05 * len(letters):
+        return False
+    language, confidence = language_identifier().classify(" ".join(words))
+    return language == "en" and confidence >= 0.99
+
+
+def english_callout_locations(localized, language):
+    """Locate callout paragraphs left in English in a non-English edition."""
+    if language not in LANGUAGE_CODES:
+        return []
+    ranges = set()
+    for lines, block in authored_callout_blocks(localized):
+        if lines and english_callout(block):
+            start, end = lines
+            ranges.add((start + 1, end))
+    return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
+
+
+def mixed_english_prose(source, localized, language):
+    """Detect copied English fragments or English callouts in translated prose."""
+    return bool(copied_english_fragments(source, localized, language) or english_callout_locations(localized, language))
+
+
+def mixed_english_prose_locations(source, localized, language):
+    """Locate both kinds of mixed English prose, merging ranges that overlap."""
+    ranges = sorted({(item["line"], item["end_line"])
+                     for item in (*copied_english_fragment_locations(source, localized, language),
+                                  *english_callout_locations(localized, language))})
+    merged = []
+    for start, end in ranges:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return [{"line": start, "end_line": end} for start, end in merged]
+
+
 # Words in a script that a branch does not write. A run must be long enough to
 # be a word, so one Greek letter used as a symbol (λ, μ) is not counted. Each
 # script lists the branches that write it; Korean may use Han characters.

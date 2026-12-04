@@ -39,7 +39,8 @@ from translation_quality import (
     repair_cjk_bold_boundaries, repair_cjk_emphasis_spacing, repair_cjk_italic_boundaries, repair_spaced_bold_boundaries,
     summary_language_text, summary_parts,
     same_summary_targets, summary_structure, unchanged_summary_label, verified_summary_name, wrong_language,
-    cyrillic_prose_locations, introduces_foreign_prose, introduces_spanish_prose, translation_request_locations,
+    cyrillic_prose_locations, introduces_foreign_prose, introduces_spanish_prose, mixed_english_prose,
+    translation_request_locations,
 )
 
 SEGMENT_COST_LOG_LOCK = threading.Lock()
@@ -1069,6 +1070,7 @@ def translate_page_chunks(
                 prose = localize_audit_table_headers(chunk, prose, branch)
                 invalid_prose = (translation_request_locations(chunk, prose)
                                  or copied_prose(chunk, prose) or copied_sentence(chunk, prose)
+                                 or mixed_english_prose(chunk, prose, branch)
                                  or (has_prose and wrong_language(prose, branch)))
                 if (not invalid_prose and not copied_reader_labels(chunk, prose, branch)
                         and not copied_heading_count(chunk, prose, branch)):
@@ -1471,6 +1473,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
         if not problems:
             translated_content = localize_audit_table_headers(content, translated_content, branch)
             if (copied_prose(content, translated_content) or copied_sentence(content, translated_content)
+                    or mixed_english_prose(content, translated_content, branch)
                     or (english_segments(content) and wrong_language(translated_content, branch))):
                 problems.append("returned untranslated or wrong-language reader prose")
             if introduces_spanish_prose(content, translated_content, branch):
