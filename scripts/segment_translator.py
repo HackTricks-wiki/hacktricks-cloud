@@ -861,6 +861,11 @@ REVIEWED_NAMES = frozenset({
     "Yarn Berry",                     # Yarn 2+ package manager
     "Java", "Maven", "Gradle",        # language and its build tools
     "Python",                         # language of "Python (pip / Poetry)"
+    # Framework column of the table in AI/AI-Models-RCE.md. Main run
+    # 47251560501 rejected the unchanged "**Scikit-learn** (Python)" in af
+    # and tr; the other rows are names only as well.
+    "Scikit-learn", "ONNX Runtime", "NVIDIA Triton Server",
+    "NeMo", "uni2TS", "FlexTok",
 })
 # English words that are also names. They count as names only next to the
 # names that show which product they mean: "npm, Yarn, pnpm" is a list of
@@ -870,6 +875,7 @@ REVIEWED_NAMES_IN_CONTEXT = {
     "Flex": {"AMF", "BlazeDS", "ColdFusion"},
     "Express": {"Node.js", "Mongoose"},
     "pickle": {"joblib"},
+    "Hydra": {"NeMo", "uni2TS", "FlexTok"},
     # "Python (pip / Poetry)", a heading in dependency-confusion.md that Main
     # run 47251560501 rejected as copied prose in pt, es and other languages.
     "pip": {"Python", "Poetry"},
@@ -1954,9 +1960,37 @@ def restore_tag_boundary_spaces(segment: Segment, masked: str) -> str:
     restored afterwards: an extra space after "1. " moves the item's content
     column, so the sub-list below it is no longer nested.
     """
+    masked = keep_task_list_marker(segment, masked)
     masked = keep_terminal_hard_break(segment, masked)
     masked = _restore_tag_boundary_spaces(segment, masked)
     return normalize_edge_whitespace(segment, keep_space_hard_breaks(segment, masked))
+
+
+TASK_MARKER = re.compile(r"<x([0-9]+)/>([ xX])<x([0-9]+)/>([ \t]+)")
+
+
+def keep_task_list_marker(segment: Segment, masked: str) -> str:
+    """Put back the "[ ] " or "[x] " that starts a task list item.
+
+    The two brackets are protected, but the character between them and the
+    space after them are text. Chinese and Japanese models often drop both
+    spaces, so "- [ ] Record the bits" became "- []记录…", which is no
+    longer a task list item (Main run 47251560501, zh,
+    protected-management-frames-pmf.md). A model may also translate the "x".
+    The marker is Markdown, not prose, so the source copy is used.
+    """
+    match = TASK_MARKER.match(segment.masked)
+    if not match:
+        return masked
+    first, second = int(match[1]), int(match[3])
+    if (max(first, second) >= len(segment.protected)
+            or segment.protected[first] != "[" or segment.protected[second] != "]"):
+        return masked
+    open_tag, close_tag = f"<x{first}/>", f"<x{second}/>"
+    if masked.count(open_tag) != 1 or masked.count(close_tag) != 1:
+        return masked
+    marker = re.compile(r"[ \t]*" + re.escape(open_tag) + r"[^<]{0,3}?" + re.escape(close_tag) + r"[ \t]*")
+    return marker.sub(lambda _: match[0], masked, count=1)
 
 
 def keep_space_hard_breaks(segment: Segment, masked: str) -> str:
