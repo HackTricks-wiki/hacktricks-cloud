@@ -58,25 +58,32 @@ def parse_state(value: str) -> tuple[int, int | None]:
 
 
 def read_remaining(artifact_dir: Path, expected: list[str]) -> tuple[dict[str, int], list[str]]:
-    """Return remaining pages per language and the languages without a backlog file."""
+    """Return remaining pages per language and the languages without a backlog file.
+
+    Files are matched by the language recorded inside them, not by folder:
+    actions/download-artifact extracts a single matching artifact straight
+    into the target folder, without the validation-backlog-<lang>/ level.
+    """
+    backlogs = {}
+    for backlog_file in sorted(artifact_dir.rglob("validation-backlog.json")):
+        backlog = json.loads(backlog_file.read_text(encoding="utf-8"))
+        language = backlog.get("language") or backlog_file.parent.name.removeprefix("validation-backlog-")
+        if language in backlogs:
+            raise ValueError(f"two validation backlogs for {language!r}")
+        backlogs[language] = backlog
+    rejected = {}
+    for rejects_file in sorted(artifact_dir.rglob("translation-rejects.jsonl")):
+        for line in rejects_file.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                rejected.setdefault(row["language"], set()).add(row["path"])
     remaining = {}
     missing = []
     for language in expected:
-        backlog_file = artifact_dir / f"validation-backlog-{language}" / "validation-backlog.json"
-        if not backlog_file.is_file():
+        if language not in backlogs:
             missing.append(language)
             continue
-        backlog = json.loads(backlog_file.read_text(encoding="utf-8"))
-        if backlog.get("language", language) != language:
-            raise ValueError(f"{backlog_file} describes {backlog.get('language')!r}, not {language!r}")
-        deferred = int(backlog.get("deferred", 0))
-        rejects_file = artifact_dir / f"translation-rejects-{language}" / "translation-rejects.jsonl"
-        rejected = set()
-        if rejects_file.is_file():
-            for line in rejects_file.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    rejected.add(json.loads(line)["path"])
-        remaining[language] = deferred + len(rejected)
+        remaining[language] = int(backlogs[language].get("deferred", 0)) + len(rejected.get(language, ()))
     return remaining, missing
 
 
