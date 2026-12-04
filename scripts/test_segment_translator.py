@@ -297,6 +297,28 @@ class SegmentTranslatorTests(unittest.TestCase):
                 self.assertEqual(plan.assemble(translated)[0],
                                  "説明。永続化" if language in {"ja", "zh"} else "説明。 永続化")
 
+    def test_fragment_boundary_keeps_hard_break_and_next_line_indent(self):
+        # archive-extraction-path-traversal.md: the leaf ends with a
+        # two-space hard break and the next leaf starts with the newline.
+        source = "Written outside.  \nThis class."
+        plan = PagePlan(source, (Segment("0000", 0, 18, "Written outside.  ", "Written outside.  ", ()),
+                                 Segment("0001", 18, 30, "\nThis class.", "\nThis class.", ())))
+        self.assertEqual(plan.assemble({})[0], source)
+        for language in ("ja", "zh"):
+            with self.subTest(language=language):
+                translated = {"0000": "外部に書き込まれます。  ", "0001": "\nこの種類。"}
+                normalize_fragment_boundaries(plan, translated, language)
+                self.assertEqual(translated, {"0000": "外部に書き込まれます。  ",
+                                              "0001": "\nこの種類。"})
+                page = plan.assemble(translated)[0]
+                self.assertEqual(markdown_problems(source, page), [])
+        # Spaces that indent a line after a newline are kept too.
+        plan = PagePlan("A.\n  B.", (Segment("0000", 0, 3, "A.\n", "A.\n", ()),
+                                       Segment("0001", 3, 7, "  B.", "  B.", ())))
+        translated = {"0000": "説明。\n", "0001": "  永続化。"}
+        normalize_fragment_boundaries(plan, translated, "ja")
+        self.assertEqual(translated["0001"], "  永続化。")
+
     def test_duplicate_callout_marker_from_context_is_removed(self):
         source = "> [!CAUTION]\n> **Read the warning.**\n"
         segment = plan_page(source).segments[0]
@@ -787,6 +809,12 @@ class SegmentTranslatorTests(unittest.TestCase):
             "AMF (Flex / BlazeDS / ColdFusion)\n",
             "**Node.js (Express + Mongoose)**\n",
             "- [17] [blog.arkark.dev - 18 - Seccon En: Web Piyosay](https://blog.arkark.dev/2022/11/18/seccon-en/)\n",
+            "- [2] [Oliver Lyak – SpoolFool: CVE-2022-21999](https://github.com/ly4k/SpoolFool)\n",
+            "- [18] [systemd – timesyncd.conf](https://www.freedesktop.org/software/systemd/man/latest/timesyncd.conf.html)\n",
+            "- [9] [Vulhub - Adobe ColdFusion CVE-2017-3066](https://github.com/vulhub/vulhub/tree/master/coldfusion/CVE-2017-3066)\n",
+            "**Spring Boot (Jackson)**\n",
+            "Yarn Berry (.yarnrc.yml)<sup>[[4]](#references)</sup>\n",
+            "Java (Maven/Gradle)\n",
         )
         rejected = (
             "Bettercap can spoof the local network\n",
@@ -801,6 +829,11 @@ class SegmentTranslatorTests(unittest.TestCase):
             "Yarn / Flex / Express / pickle / Bettercap\n",
             "Vim is an editor\n",
             "- [2] [Invoice Ninja exploitation guide](https://example.test/invoice-ninja)\n",
+            "Oliver Lyak explains the attack\n",
+            "systemd starts the services\n",
+            "- [3] [Spring Boot security guide](https://example.test/spring)\n",
+            "Java (build tools)\n",
+            "Adobe (clay bricks)\n",
         )
         with patch.object(segment_translator, "_name_statistics", empty):
             for source in accepted:
