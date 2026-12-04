@@ -849,6 +849,17 @@ REVIEWED_NAMES = frozenset({
     "Microsoft Defender for Storage",  # Azure product
     "pnpm", "BlazeDS", "ColdFusion", "Mongoose",
     "Seccon En", "Web Piyosay",       # CTF and challenge name of a cited write-up
+    # Main run 47247276836 rejected unchanged copies of these leaves in up to
+    # six languages: "[2] [Oliver Lyak – SpoolFool: CVE-2022-21999]",
+    # "[18] [systemd – timesyncd.conf]", "[9] [Vulhub - Adobe ColdFusion
+    # CVE-2017-3066]", "**Spring Boot (Jackson)**", "Yarn Berry (.yarnrc.yml)"
+    # and "Java (Maven/Gradle)". Each is an author, project or product name.
+    "Oliver Lyak",                    # author of SpoolFool
+    "systemd",                        # Linux init system (timesyncd.conf)
+    "Vulhub", "Adobe ColdFusion",     # vulnerable-lab project, Adobe product
+    "Spring Boot", "Jackson",         # Java framework and its JSON library
+    "Yarn Berry",                     # Yarn 2+ package manager
+    "Java", "Maven", "Gradle",        # language and its build tools
 })
 # English words that are also names. They count as names only next to the
 # names that show which product they mean: "npm, Yarn, pnpm" is a list of
@@ -1690,6 +1701,12 @@ def normalize_fragment_boundaries(plan: PagePlan, translated: dict[str, str], la
         end = before.rstrip(" \t")
         beginning = after.lstrip(" \t")
         if not end or not beginning:
+            continue
+        if beginning[0] in "\r\n" or end[-1] in "\r\n":
+            # Spaces before a line end are a Markdown hard break, and spaces
+            # after one are the indent of the next line. Neither is a gap
+            # between words. Main run 47247276836 lost the hard break after
+            # "...ディレクトリ外に書き込まれます。  " on seven ja and zh pages.
             continue
         if (end[-1] in punctuation or beginning[0] in punctuation):
             if len(end) != len(before):
