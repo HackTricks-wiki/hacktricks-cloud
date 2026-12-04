@@ -1,7 +1,25 @@
 {
   "schema": 1,
   "segment_outputs": {
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "390a7b58e952e48f5335a25a674debb96ff48c48"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-api-gateway-post-exploitation/README.md": "961fe40e5c6cf5435cd288ba60c6f84c859972e3",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-agent-post-exploitation/README.md": "f6c4890b1cee0c25845ae9dc2188a224b5637d69",
+    "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-seamless-sso.md": "64ed115adeb090b657a5992c065df46e96f673b0",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-automation-accounts-post-exploitation.md": "99d433346eb2e429f9497dc00c0c4e5d2f18afc0",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-data-share-post-exploitation.md": "4e1509f8f7ea719352efa87fcb65851f5930e74e",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-entra-id-protection-post-exploitation.md": "88a574676edb5b62008bd7ae2d39070c99baa1cd",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-logic-apps-post-exploitation.md": "96279fbf7ac59ea04fb4b5c625bb0cb1ddc13e2d",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-migrate-post-exploitation.md": "0980be4b47902636a59114f37a4a9dcdcace945f",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-notification-hubs-post-exploitation.md": "6585ab79a2033a132f1fdb4288ec9ce937b9867b",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-storage-tasks-post-exploitation.md": "6f8508415357a9c5c1898970186f67a79233e9eb",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-stream-analytics-post-exploitation.md": "c4d5ed14df87dd9d65387d276a790fc1ef6f4ca7",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "390a7b58e952e48f5335a25a674debb96ff48c48",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-functions-app-privesc.md": "bc2e8372ce7b6685851656ded469504182601641",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-key-vault-privesc.md": "570e813f6f70ee6a2a3432b7353355273ad17cbd",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-service-fabric-privesc.md": "7bc06f26c685ec32a62bcdffeb60587c59855326",
+    "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-device-code-authentication-phishing.md": "a6c6c8e68dbae268409692496cb3d519a7410d51",
+    "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-logic-apps-unauth.md": "42b8c9546e6cd055b0cbca70f0ada089b3a873d4",
+    "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-oauth-apps-phishing.md": "eaa481d161ac5b5d144e88916cb733bf0112d122",
+    "src/pentesting-cloud/gcp-security/gcp-services/gcp-app-lifecycle-manager-enum.md": "f0f77780a4875ba216b0f62b39e5d684787cd5f7"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
