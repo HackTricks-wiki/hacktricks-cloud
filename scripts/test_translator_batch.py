@@ -3142,6 +3142,9 @@ class TranslationBatchTests(unittest.TestCase):
         self.assertTrue(introduces_spanish_prose(english, mixed, "de"))
         self.assertFalse(introduces_spanish_prose(english, mixed, "es"))
         self.assertFalse(introduces_spanish_prose(f"{english}\n{spanish}", mixed, "de"))
+        # One Spanish paragraph is enough in closely related languages too.
+        for language, text in (("it", "La biblioteca apre a mezzogiorno."), ("fr", "La bibliothèque ouvre à midi.")):
+            self.assertTrue(introduces_spanish_prose(english, f"{text}\n\n{spanish}\n", language))
 
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.md"

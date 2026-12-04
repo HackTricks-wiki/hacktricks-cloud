@@ -301,6 +301,33 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after), repair_limit=5),
                          ["src/first.md", "src/new.md"])
 
+    def test_push_plan_catches_up_chapters_left_behind_by_an_earlier_push(self):
+        # The push that changed first.md rejected or cancelled its translation,
+        # so the next push must still retranslate it, and verify must notice
+        # when that repair does not update it.
+        (self.root / "src" / "first.md").write_text("# Request logs\n\nThe service keeps request logs.\n")
+        self.git("add", "src")
+        self.git("commit", "-m", "add a page")
+        self.record_current_afrikaans_pages({"src/first.md": "# Versoeklogboeke\n\nDie diens hou versoeklogboeke.\n"})
+        self.git("checkout", "master")
+        (self.root / "src" / "first.md").write_text("# Request logs\n\nThe service keeps request logs for a day.\n")
+        self.git("commit", "-am", "push whose translation was rejected")
+        before = self.git("rev-parse", "HEAD")
+        (self.root / "src" / "new.md").write_text("A newer English page\n")
+        self.git("commit", "-am", "push an unrelated change")
+        after = self.git("rev-parse", "HEAD")
+        self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after)), ["src/new.md"])
+        repairs = {}
+        self.assertEqual(backlog.pending("af", "master", set(), push_range=(before, after), repair_limit=5,
+                                         repairs=repairs), ["src/first.md", "src/new.md"])
+        self.assertEqual(repairs["selected"], {"src/first.md": [backlog.OUTDATED_TRANSLATION]})
+
+        report = self.root / "report.json"
+        backlog.write_repair_report(report, "af", repairs["selected"], repairs["deferred"])
+        with self.assertRaisesRegex(SystemExit, "first.md failed chapter validation: English source changed"):
+            backlog.verify_planned_repairs("af", "master", self.baseline, report)
+        backlog.verify_planned_repairs("af", "master", self.baseline, report, rejected={"src/first.md"})
+
     def test_repeated_failed_repairs_rotate_and_validation_results_are_cached(self):
         # Selection by priority alone would pick a repair that keeps failing
         # in every run, and the deferred chapters would never be repaired.

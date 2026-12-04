@@ -366,8 +366,10 @@ def verify_planned_repairs(branch, source_ref, initial_ref, repair_file, rejecte
     existing = markdown_blobs(branch)
     state = load_state(branch, existing.keys(), initial_ref)
     scope = {path: blob for path, blob in source.items() if path in planned}
-    for path, problems in invalid_current_chapters(branch, scope, existing, state,
-                                                      segment_outputs=recorded_segment_outputs(branch)).items():
+    failures = outdated_chapters(scope, existing, state)
+    failures.update(invalid_current_chapters(branch, scope, existing, state,
+                                             segment_outputs=recorded_segment_outputs(branch)))
+    for path, problems in failures.items():
         raise SystemExit(f"{branch}: {path} failed chapter validation: {', '.join(problems)}")
     print(f"{branch}: {len(planned)} repaired chapters pass chapter validation")
 
@@ -1134,6 +1136,17 @@ def invalid_current_chapters(branch, source, existing, state, checked=None, segm
     return {path: cache[keys[path]] for path in current if cache[keys[path]]}
 
 
+OUTDATED_TRANSLATION = "English source changed since this translation"
+
+
+def outdated_chapters(source, existing, state):
+    """Return {path: problems} for translated chapters of an older English version."""
+    return {
+        path: [OUTDATED_TRANSLATION] for path, blob in source.items()
+        if path != SUMMARY_PATH and path in existing and state.get(path) != blob
+    }
+
+
 def repair_priority(item):
     """Repair wrong-language text first and dropped emphasis last."""
     path, problems = item
@@ -1222,6 +1235,10 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
         history = repair_history if repair_history is not None else {"attempts": {}, "checked": None}
         invalid = invalid_current_chapters(branch, all_source, existing, state, history["checked"],
                                            recorded_segment_outputs(branch))
+        # A push plans only its own changes. A chapter whose English changed in
+        # an earlier push that rejected or cancelled its translation keeps the
+        # old translation, so the repairs catch it up from the whole book.
+        invalid.update(outdated_chapters(all_source, existing, state))
         attempts = history["attempts"]
         selected, deferred = select_repairs(invalid, set(planned), repair_limit, attempts)
         # Count every planned repair, whether or not it passes. A repaired
