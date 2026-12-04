@@ -71,6 +71,13 @@ Gebruik die API.
 
 
 class PreserveReferenceMarkupTests(unittest.TestCase):
+    def test_document_structure_accepts_a_localized_references_heading(self):
+        source = "## References\n\n- [1] [Source](https://example.com/source)\n"
+        localized = "## 参考資料\n\n- [1] [出典](https://example.com/source)\n"
+
+        self.assertTrue(protected_markup_is_intact(source, localized))
+        self.assertFalse(protected_markup_is_intact(source, localized.replace("## 参考資料\n", "")))
+
     def test_reference_prose_after_url_remains_translatable(self):
         source = ('## References\n\n- [2] [chmod man page]'
                   '(https://keith.github.io/xcode-man-pages/chmod.1.html) '

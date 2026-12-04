@@ -2756,6 +2756,22 @@ class TranslationBatchTests(unittest.TestCase):
         conflict = original + "\r\n## Referências\r\n"
         self.assertEqual(localize_reference_heading(conflict, "Referências"), conflict)
 
+    def test_page_structure_accepts_localized_references_heading_alias(self):
+        source = (
+            "Read it.<sup>[[1]](#references)</sup>\n\n"
+            "## References\n\n- [1] [Library](https://example.org/library)\n"
+        )
+        translated = (
+            "参照してください。<sup>[[1]](#references)</sup>\n\n"
+            "## References\n\n- [1] [ライブラリ](https://example.org/library)\n"
+        )
+        translated = localize_reference_heading(translated, "参考資料")
+
+        normalized, problems = translator.check_page_structure(source, translated, "ja")
+
+        self.assertEqual(problems, [])
+        self.assertIn('id="references"></span>参考資料', normalized)
+
     def test_reference_heading_localization_preserves_the_heading_level(self):
         source = "### References\n\n- [1] [Library](https://example.org/library)\n"
         expected = '### <span class="translation-source-anchor" id="references"></span>Referencias'

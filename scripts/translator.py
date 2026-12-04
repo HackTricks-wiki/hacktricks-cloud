@@ -65,6 +65,10 @@ LINKED_CITATION_RE = re.compile(
     rf"<sup>(?:{CITATION_LINK_PATTERN})+</sup>|{CITATION_LINK_PATTERN}"
 )
 REFERENCES_HEADING_RE = re.compile(r"^## References[ \t]*(?=\r?$)", re.MULTILINE)
+REFERENCE_SECTION_HEADING_RE = re.compile(
+    r"^##[ \t]+[^\r\n]+[ \t]*\r?\n(?:[ \t]*\r?\n)*- \[\d+\]",
+    re.MULTILINE,
+)
 REFERENCE_LINE_RE = re.compile(
     r"^- \[(\d+)\] \[([^\]\r\n]+)\]\(((?:[^()\r\n]|\([^()\r\n]*\))+)\)([^\r\n]*)(?=\r?$)", re.MULTILINE
 )
@@ -314,7 +318,7 @@ def protected_markup_is_intact(source, translated, *, allow_inline_reorder=False
         MDBOOK_REF_BLOCK_RE.findall(source) == MDBOOK_REF_BLOCK_RE.findall(translated)
         and MDBOOK_DIRECTIVE_RE.findall(source) == MDBOOK_DIRECTIVE_RE.findall(translated)
         and citations_match
-        and len(REFERENCES_HEADING_RE.findall(source)) == len(REFERENCES_HEADING_RE.findall(translated))
+        and len(REFERENCE_SECTION_HEADING_RE.findall(source)) == len(REFERENCE_SECTION_HEADING_RE.findall(translated))
         and source_references == translated_references
     )
 
@@ -1196,7 +1200,9 @@ def check_page_structure(content, translated_content, branch, *, allow_inline_re
         return translated_content, ["changed fenced code blocks, indented code, or HTML code blocks"]
     if FORMAL_GRAMMAR_BLOCK.findall(content) != FORMAL_GRAMMAR_BLOCK.findall(translated_content):
         return translated_content, ["changed formal grammar notation"]
-    problems = markdown_problems(content, translated_content, allow_inline_reorder=allow_inline_reorder)
+    problems = markdown_problems(
+        content, translated_content, allow_source_aliases=True, allow_inline_reorder=allow_inline_reorder,
+    )
     if problems == [CHANGED_INLINE_CODE]:
         repaired = restore_inline_field_layout(content, translated_content)
         if repaired is None:
