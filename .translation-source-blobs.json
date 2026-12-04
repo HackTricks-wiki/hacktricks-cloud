@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-healthomics-persistence/README.md": "feb2a47f920678c7e536be1b5969e8e16d928ee0",
+    "src/pentesting-cloud/aws-security/aws-services/aws-security-agent-enum.md": "fcf8d303a57425eff89a23ef763fc54e0c789bfc",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "a3fbd7b012ac8679b313f830a7a398ee2cee3219"
   },
   "sources": {
