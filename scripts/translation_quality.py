@@ -447,6 +447,34 @@ def introduces_spanish_prose(source, localized, branch):
     return bool(localized_blocks - spanish_blocks(source))
 
 
+def foreign_prose_blocks(text, branch):
+    """Return the prose blocks written in a language other than the edition's or English.
+
+    A model sometimes answers one block in another language: an Italian page
+    got a Finnish paragraph, and German pages got French ones. The page-wide
+    language check cannot see one such block, so each long block is checked
+    on its own. English is left to the untranslated-prose checks.
+    """
+    acceptable = {branch, "en", "zxx"} | ({"hr", "bs"} if branch == "sr" else set())
+    blocks = set()
+    for segment in prose_text_segments(text, include_quotes=False):
+        words = tuple(re.findall(r"[^\W\d_]+", segment.lower()))
+        if len(words) < 20:
+            continue
+        language, confidence = language_identifier().classify(" ".join(words[:180]))
+        if language not in acceptable and confidence >= 0.995:
+            blocks.add(words[:180])
+    return blocks
+
+
+def introduces_foreign_prose(source, localized, branch):
+    """Detect prose blocks in a third language added during translation."""
+    if branch not in LANGUAGE_CODES:
+        return False
+    localized_blocks = foreign_prose_blocks(localized, branch)
+    return bool(localized_blocks and localized_blocks - foreign_prose_blocks(source, branch))
+
+
 def prose_locations(text, flagged, *, include_headings=False, include_table_rows=False, include_html_labels=False):
     """Locate flagged reader prose without returning its contents."""
     ranges = set()

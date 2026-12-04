@@ -27,7 +27,7 @@ from translation_quality import (
     CHANGED_HTML_CODE, CHANGED_INLINE_FORMATTING, CHANGED_RENDERED_FENCES, MOVED_RENDERED_FENCES, VISIBLE_BOLD_DELIMITERS,
     LANGUAGE_CODES, MARKDOWN, chapter_headings, chapter_title, check_rendered_anchor_collisions, check_rendered_sidebar, check_sidebar_script, copied_prose, copied_sentence, english_segments, ignored_prose_spans, markdown_inventory, markdown_problems, preserve_source_heading_anchors, summary_language_text, summary_parts, summary_structure,
     copied_heading_count, copied_html_table_cells, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
-    PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
+    PARAGRAPH_DIRECTIVES, copied_english_prose_locations, cyrillic_prose_locations, introduces_foreign_prose, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, malformed_tab_directive, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main,
     translation_request_locations,
 )
@@ -282,7 +282,8 @@ def chapter_validation_problems(original, localized, language, *, segment_output
         problems.append("changed Markdown code blocks or mdBook directives")
     if (copied_prose(original, localized) or copied_sentence(original, localized)
             or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
-            or wrong_language(localized, language) or introduces_spanish_prose(original, localized, language)):
+            or wrong_language(localized, language) or introduces_spanish_prose(original, localized, language)
+            or introduces_foreign_prose(original, localized, language)):
         problems.append("untranslated or wrong-language reader text")
     if translation_request_locations(original, localized):
         problems.append("model request for source text in reader prose")
