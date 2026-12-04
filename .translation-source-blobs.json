@@ -7,6 +7,8 @@
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-automation-accounts-post-exploitation.md": "99d433346eb2e429f9497dc00c0c4e5d2f18afc0",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-data-share-post-exploitation.md": "4e1509f8f7ea719352efa87fcb65851f5930e74e",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-entra-id-protection-post-exploitation.md": "88a574676edb5b62008bd7ae2d39070c99baa1cd",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-fluid-relay-post-exploitation.md": "06ce88e8aa902fb648fb6d31dbec148ddd6faf16",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-function-apps-post-exploitation.md": "744e5cf1007bd639ca26f86b019c46d4c1cdbf1c",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-logic-apps-post-exploitation.md": "96279fbf7ac59ea04fb4b5c625bb0cb1ddc13e2d",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-migrate-post-exploitation.md": "0980be4b47902636a59114f37a4a9dcdcace945f",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-notification-hubs-post-exploitation.md": "6585ab79a2033a132f1fdb4288ec9ce937b9867b",
