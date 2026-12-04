@@ -444,10 +444,7 @@ def introduces_spanish_prose(source, localized, branch):
     localized_blocks = spanish_blocks(localized)
     if not localized_blocks:
         return False
-    new_blocks = localized_blocks - spanish_blocks(source)
-    # Closely related Romance-language prose can be misclassified in isolation.
-    minimum_blocks = 2 if branch in {"fr", "it", "pt"} else 1
-    return len(new_blocks) >= minimum_blocks
+    return bool(localized_blocks - spanish_blocks(source))
 
 
 def prose_locations(text, flagged, *, include_headings=False, include_table_rows=False, include_html_labels=False):
