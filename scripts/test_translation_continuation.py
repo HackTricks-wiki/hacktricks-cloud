@@ -69,6 +69,15 @@ class ContinuationTests(unittest.TestCase):
         self.assertEqual("fail", decision.action)
         self.assertIn("tr", decision.reason)
 
+    def test_single_artifact_extracted_without_its_folder_is_found(self):
+        (self.root / "validation-backlog.json").write_text(json.dumps(
+            {"language": "hi", "selected": 3, "deferred": 2, "pages": []}))
+        (self.root / "translation-rejects.jsonl").write_text(
+            json.dumps({"language": "hi", "path": "src/a.md", "leaf": "0001"}) + "\n")
+        decision = self.run_decision(["hi"])
+        self.assertEqual({"hi": 3}, decision.remaining)
+        self.assertEqual("continue", decision.action)
+
     def test_invalid_state_is_rejected(self):
         self.backlog("tr", 5)
         for state in ("x", "1", "1:-2", "1:2:3"):
