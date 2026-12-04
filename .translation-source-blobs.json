@@ -1,7 +1,17 @@
 {
   "schema": 1,
   "segment_outputs": {
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "bf05f35d4585422df01cee085b32635eee041b90"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-rds-post-exploitation/README.md": "992d540fa2261d4d6c7ea3ec8410de22664a9f5e",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-sagemaker-post-exploitation/README.md": "fc38b38fa09075635ec696413fccfffa375dc9fd",
+    "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-codedeploy-privesc/README.md": "4827e64d2303ad5f2cd169d6f2df83d5ca1c507b",
+    "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-eks-privesc/README.md": "68862c28dc75a8631b091bc01918fc4e1e02074b",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "bf05f35d4585422df01cee085b32635eee041b90",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-app-services-privesc.md": "a3a019e793e77c03654f85b0cd60d2f19947c4dd",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-data-factory-privesc.md": "5bd3d9c9c972452b9896ee157470da6897fc9e05",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-entraid-privesc/az-connect-health-abuse.md": "4d0c962b260a7cad4bc0f394a10d2b85dbc2ffc8",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-relay-privesc.md": "1fc99861e59d442926d8fbabe20091d2a0187ad3",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-pub-sub-post-exploitation.md": "e40981d336a3abae6e8c824b27248d7ff1d60c7f",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-application-integration-privesc.md": "1633df94ae735dfbbb4fa23a84ab69a1514608f1"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
