@@ -8,6 +8,7 @@
     "src/pentesting-cloud/aws-security/aws-persistence/aws-firewall-manager-persistence/README.md": "5d7ee2ba4de6ef3e1d03d3231bdc8f6934568b5d",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-guardduty-persistence/README.md": "90f38b018f333c2c049e18b8592878e6846489d2",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-inspector-persistence/README.md": "1c1409dedbf3b2f57bc3b5b0f146d5ad945907f6",
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-lambda-persistence/README.md": "afa0cc36429048ce9f6116356a8c5314581b2c05",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-lightsail-persistence/README.md": "ee3711d46ec769db7ac4ea7684cafee21aeb1993",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-security-hub-persistence/README.md": "bea2a0a7d6bf9e23478e2ed6915cd94d9d280ed2",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-cloudtrail-post-exploitation/README.md": "8ff5860b11b73427240d79bfaee244c72f6a685b",
@@ -15,7 +16,11 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "b5214a702a92b72ae793b671015dfa046e280e52",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "44e3940ff65899cb8be34576ce45ed0d8189f906",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "2567e79ab74fe72a4abb4d39c49bc641aef84927",
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "278c6083ddeb375eaf653d4931851ec516d04412"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-trusted-advisor-post-exploitation/README.md": "f1bcc08a0106361a4c5a629e98581a3837505482",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-waf-post-exploitation/README.md": "ea1ea2ebc8ca0131b2317de62f51e2d5a4d12be5",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "278c6083ddeb375eaf653d4931851ec516d04412",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-backup-and-dr-post-exploitation.md": "6a4f424b4a8078f6eae601670a3b6ffbff861bdb",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-cloud-dns-post-exploitation.md": "aea24fa295ce891edc6179960fc6a2627039da21"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
