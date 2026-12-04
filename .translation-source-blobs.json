@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-acm-persistence/README.md": "5b8f56d1d134f747c56ea3e896ed5deabf3d315c",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudformation-persistence/README.md": "8fbb55238fd3bfbadeb85c5aba4fd9743575af37",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudwatch-persistence/README.md": "bec65b21268df853bf3f6ce978dbadf84481a3bf",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-config-persistence/README.md": "e6a5057fce1a6098d44e66962c677157b9c839d3",
@@ -14,8 +15,26 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-config-post-exploitation/README.md": "7893d4e2cecc3e52b49a2261786ddaef58372af2",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "ecb23d12c6366e3d2634810984e31509f206cd59",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "1845f6a47a4f7b2f0d25e03478363382f2a7c5ab",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-ivs-chat-room-token-post-exploitation/README.md": "6f4d77f7650864e2695fc0da94e143384c50cea9",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-pcs-post-exploitation/README.md": "a362acf55c77c1b9a0eab6363a061ac6f84bc424",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-q-business-post-exploitation/README.md": "ae3dfb64ac79d709087f240dab27938bc6f864c7",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "394070739ea0f69d2eca2c7549a7fc5f7f39bb9e",
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "dd03a13615eea9d6ab3c322acb38f53009a0e60a"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-trusted-advisor-post-exploitation/README.md": "7e84cf8b236b94a020f89e4d30a6308cb8b46cb1",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-vpn-post-exploitation/README.md": "4155a6df149135d238d14f4be99c218f55c8775d",
+    "src/pentesting-cloud/aws-security/aws-services/aws-ses-enum.md": "cb5c44a1d5e74f1b9734e06f8432cae5dec92da3",
+    "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-exchange-hybrid-impersonation.md": "f9c35517c554640053797ebb7d32fc93704fa7b4",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-redis-post-exploitation.md": "949316231c84acdf1a743dee1dafcbc5b2783fff",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "dd03a13615eea9d6ab3c322acb38f53009a0e60a",
+    "src/pentesting-cloud/gcp-security/gcp-persistence/gcp-storage-persistence.md": "921af7e85cbfe7ee49223ae05baf583ed99861ca",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-alloydb-post-exploitation.md": "844d4e68f0032a70e94ddf048e7915ae781170ff",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-cloud-dns-post-exploitation.md": "7e237c8725679d545a72ccd38c8e4b03d96ad7eb",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-netapp-volumes-post-exploitation.md": "d010dfac1a1d31aa779969a39d888870e4f70845",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-batch-privesc.md": "a93fcf1422ebb77cdc13a455d92334899cfb7e00",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-cloudfunctions-privesc.md": "11ffacbedab7b670834436c871099d3bf5095bf5",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-compute-privesc/gcp-add-custom-ssh-metadata.md": "540f25341031c5f559a5c42ab8ef20c9ac0e91c4",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-misc-perms-privesc.md": "2a50066be7e9ad9442191d8832359a8cc0ab19d9",
+    "src/pentesting-cloud/gcp-security/gcp-unauthenticated-enum-and-access/gcp-cloud-run-unauthenticated-enum.md": "fc8ff1308433e4c182b616092d5005e9ab3dc88c",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-enumeration/networking-objects.md": "0f8aa02f2ec3c26a24e952e0d699417a07e47fd4"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
