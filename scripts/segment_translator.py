@@ -22,7 +22,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from translation_quality import (
-    ENGLISH_FUNCTION_WORDS, chinese_han_text, copied_prose, copied_sentence, english_segments, foreign_script_words,
+    ENGLISH_FUNCTION_WORDS, chinese_han_text, copied_english_fragments, copied_prose, copied_sentence, english_segments,
+    foreign_script_words,
     introduces_foreign_prose,
     language_identifier, markdown_line_offsets, markdown_problems, parsed_markdown, source_script_words, wrong_language,
 )
@@ -1895,6 +1896,10 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
         return False, "English prose copied"
     if copied_plain_english_run(segment, masked, language):
+        return False, "English phrase copied"
+    # The page check finds the same copied clause across emphasis and links,
+    # so a segment it would reject must be retried here, not after assembly.
+    if copied_english_fragments(segment.original, candidate, language):
         return False, "English phrase copied"
     if language != "es" and spanish_leaf(translated) and not spanish_leaf(original):
         return False, SPANISH_LEAF

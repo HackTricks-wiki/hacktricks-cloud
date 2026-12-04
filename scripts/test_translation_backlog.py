@@ -1285,6 +1285,28 @@ class TranslationBacklogTests(unittest.TestCase):
         self.assertIn(path, backlog.planned_paths(source, source, {"untranslated_headings": {path: 1}}))
         self.assertNotIn("partly_untranslated_locations", backlog.audit("fr", source, localized, history))
 
+    def test_detailed_audit_locates_a_copied_english_fragment_in_mixed_prose(self):
+        path = "src/old.md"
+        chapter = Path(path)
+        chapter.write_text(
+            "# Library\n\nThe reader asks the desk for a catalog **lookup for the book** title before borrowing it.\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Write the English library guide")
+        self.git("checkout", "-b", "ja")
+        chapter.write_text(
+            "# 図書館\n\n利用者は借りる前に、本のタイトルについて catalog **lookup for the book** を受付に依頼します。\n",
+            encoding="utf-8",
+        )
+        self.git("commit", "-am", "Translate the guide with one copied phrase")
+        source, localized = (backlog.markdown_blobs(ref) for ref in ("master", "ja"))
+        history = backlog.english_history("master")
+        report = backlog.audit("ja", source, localized, history, detailed=True)
+        self.assertEqual(report["partly_untranslated"], [path])
+        self.assertEqual(report["partly_untranslated_locations"], {path: [{"line": 3, "end_line": 3}]})
+        scoped = backlog.audit("ja", source, localized, history, include_partial=True)
+        self.assertIn(path, backlog.planned_paths(source, source, scoped))
+
     def test_copied_table_headers_plan_the_chapter_again(self):
         # Cloud ja/hi/ko kept "Event type" and "Log type" headers; the final
         # check rejects them, so the backlog must plan the chapter again.

@@ -547,6 +547,232 @@ def copied_english_prose_locations(source, localized):
     return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
 
 
+# Copied English fragments
+#
+# A model sometimes leaves part of a sentence in English inside a translated
+# paragraph, for example "サービス名に対する bootstrap **lookup for the service**
+# を実行します" or "The Airgeddon equivalents are the interactive ... entries in
+# its WPS 菜单；...". The sentence checks above compare whole English sentences,
+# so a copied clause next to translated words is not found.
+#
+# This check compares runs of English words instead. A run is a sequence of
+# ASCII words separated only by spaces, emphasis, brackets, commas, hyphens or
+# slashes, so translated words, code and sentence punctuation end it.
+# A localized run is copied when it repeats a run from the English source
+# prose and that shared part reads as English prose: it contains English
+# function words ("the", "for", "are") and lower-case English words. Product
+# names and titles ("Microsoft Defender for Cloud", "Bring Your Own Key") are
+# written in Title Case and identifiers (iCloud, WPS, bootstrap_lookup) are not
+# plain lower-case words, so neither counts as prose.
+#
+# Some English text is kept on purpose, so it is not checked:
+# - link text, which is usually the title of a cited article or a page;
+# - quoted text in any common quote style ("", “”, „“, «», 「」, 『』);
+# - a run written completely in bold or italics, such as a UI setting
+#   ("**Stop sharing after files have been sent**") or a cited title;
+# - a label at the start of a block followed by a colon and more text,
+#   such as "Restrict users from recovering BitLocker keys: ...".
+# A run that crosses an emphasis border is still checked, as in
+# "bootstrap **lookup for the service**".
+#
+# Languages written in another script rarely contain English words by chance,
+# so four words with two function words are enough. Latin-script languages
+# share some short words with English ("is", "was", "die"), so they need six
+# words with three function words.
+FRAGMENT_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['’.-][A-Za-z0-9]+)*")
+FRAGMENT_EMPHASIS_OPEN = "\1"
+FRAGMENT_EMPHASIS_CLOSE = "\2"
+FRAGMENT_GAP = re.compile(r"[ \t\r\n*_()\[\],/\1\2-]*")
+FRAGMENT_QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|‹[^›\n]*›|「[^」\n]*」|『[^』\n]*』")
+FRAGMENT_DIRECTIVE = re.compile(r"\{\{#(?P<d>ref|file)\}\}.*?\{\{#end(?P=d)\}\}|\{\{#[^{}]*\}\}|\[![A-Za-z]+\]", re.S)
+FRAGMENT_LABEL_END = re.compile(r"[ \t*_\2]*[:：][^\0]*?\w")
+FRAGMENT_BREAK = "\0"
+FRAGMENT_EMPHASIS = frozenset({"strong_open", "strong_close", "em_open", "em_close", "s_open", "s_close"})
+NON_LATIN_BRANCHES = frozenset({"el", "hi", "ja", "ko", "uk", "zh"})
+MAXIMUM_FRAGMENT_WORDS = 16
+
+
+def fragment_runs(content):
+    """Split one block of reader text into runs of (lower-case, original, emphasized) English words."""
+    content = FRAGMENT_DIRECTIVE.sub(FRAGMENT_BREAK, content)
+    content = FRAGMENT_QUOTED.sub(FRAGMENT_BREAK, content)
+    runs, current, previous_end, depth, first_run_end = [], [], 0, 0, None
+    for word in FRAGMENT_WORD.finditer(content):
+        gap = content[previous_end:word.start()]
+        if current and not FRAGMENT_GAP.fullmatch(gap):
+            runs.append(tuple(current))
+            current = []
+        depth = max(0, depth + gap.count(FRAGMENT_EMPHASIS_OPEN) - gap.count(FRAGMENT_EMPHASIS_CLOSE))
+        current.append((word[0].casefold(), word[0], depth > 0))
+        if not runs:
+            first_run_end = word.end()
+        previous_end = word.end()
+    if current:
+        runs.append(tuple(current))
+    # Drop a label that starts the block and is followed by a colon and more text.
+    first_word = FRAGMENT_WORD.search(content)
+    if (runs and FRAGMENT_GAP.fullmatch(content, 0, first_word.start())
+            and FRAGMENT_LABEL_END.match(content, first_run_end)):
+        runs = runs[1:]
+    return runs
+
+
+def inline_fragment_text(token):
+    """Join an inline token's visible text.
+
+    Code, images, raw HTML and link text become a break. Emphasis is kept as
+    markers so a run written completely in bold or italics can be ignored.
+    """
+    parts, in_link = [], 0
+    for child in token.children or ():
+        if child.type == "link_open":
+            in_link += 1
+            parts.append(FRAGMENT_BREAK)
+        elif child.type == "link_close":
+            in_link = max(0, in_link - 1)
+            parts.append(FRAGMENT_BREAK)
+        elif in_link:
+            continue
+        elif child.type == "text":
+            parts.append(child.content)
+        elif child.type == "softbreak":
+            parts.append(" ")
+        elif child.type in FRAGMENT_EMPHASIS:
+            parts.append(FRAGMENT_EMPHASIS_OPEN if child.type.endswith("_open") else FRAGMENT_EMPHASIS_CLOSE)
+        else:
+            parts.append(FRAGMENT_BREAK)
+    return "".join(parts)
+
+
+def fragment_blocks(text):
+    """Yield (line range, runs) for reader prose, including callouts but not quotations."""
+    tokens = parsed_markdown(text).tokens
+    prose_parents = {"paragraph_open", "heading_open", "th_open", "td_open"}
+    scopes = []
+    for index, token in enumerate(tokens):
+        if token.type == "blockquote_open":
+            scopes.append(bool(callout_start(tokens, index)))
+        elif token.type == "blockquote_close":
+            scopes.pop()
+        elif (token.type == "inline" and token.map and index and tokens[index - 1].type in prose_parents
+              and all(scopes)):
+            runs = fragment_runs(inline_fragment_text(token))
+            if runs:
+                yield token.map, runs
+
+
+def english_fragment(words, language):
+    """Return True when a shared run of (lower-case, original, emphasized) words reads as English prose."""
+    if all(emphasized for _, _, emphasized in words):
+        return False
+    function_words = {lower for lower, _, _ in words if lower in ENGLISH_FUNCTION_WORDS}
+    content_words = [original for lower, original, _ in words
+                     if lower not in ENGLISH_FUNCTION_WORDS and original.isalpha() and original.islower()
+                     and len(original) > 1]
+    if language in NON_LATIN_BRANCHES:
+        return len(words) >= 4 and len(function_words) >= 2 and len(content_words) >= 1
+    return len(words) >= 6 and len(function_words) >= 3 and len(content_words) >= 2
+
+
+def source_fragment_windows(source):
+    windows = set()
+    for _, runs in fragment_blocks(source):
+        for run in runs:
+            words = tuple(lower for lower, _, _ in run)
+            for start in range(len(words)):
+                for end in range(start + 4, min(len(words), start + MAXIMUM_FRAGMENT_WORDS) + 1):
+                    windows.add(words[start:end])
+    return windows
+
+
+def copied_fragments_in_runs(runs, windows, language):
+    fragments = []
+    for run in runs:
+        words = tuple(lower for lower, _, _ in run)
+        start = 0
+        while start < len(run):
+            for end in range(min(len(run), start + MAXIMUM_FRAGMENT_WORDS), start + 3, -1):
+                if words[start:end] in windows and english_fragment(run[start:end], language):
+                    fragments.append(" ".join(original for _, original, _ in run[start:end]))
+                    start = end - 1
+                    break
+            start += 1
+    return fragments
+
+
+def copied_english_fragments(source, localized, language):
+    """Return English source fragments that a translation kept inside its reader prose."""
+    if language not in LANGUAGE_CODES:
+        return []
+    windows = source_fragment_windows(source)
+    if not windows:
+        return []
+    return [fragment for _, runs in fragment_blocks(localized)
+            for fragment in copied_fragments_in_runs(runs, windows, language)]
+
+
+def copied_english_fragment_locations(source, localized, language):
+    """Locate reader prose blocks that keep a copied English fragment, without their contents."""
+    if language not in LANGUAGE_CODES:
+        return []
+    windows = source_fragment_windows(source)
+    if not windows:
+        return []
+    return [{"line": start + 1, "end_line": end} for (start, end), runs in fragment_blocks(localized)
+            if copied_fragments_in_runs(runs, windows, language)]
+
+
+def english_callout(block):
+    """Return True when a callout paragraph is English prose.
+
+    An older translation can keep a NOTE or CAUTION block in English. When the
+    English page later changes its wording, the old text no longer matches the
+    source, so the copy checks cannot find it. A callout is the author's own
+    text, not a quotation, so it should always be translated. Quoted strings
+    are removed, and short labels such as "iCloud Keychain" are too short to count.
+    """
+    prose = FRAGMENT_QUOTED.sub(" ", reader_text(block, include_quotes=False))
+    words = re.findall(r"[^\W\d_]+", prose.casefold())
+    if len(words) < 12 or len(ENGLISH_FUNCTION_WORDS.intersection(words)) < 3:
+        return False
+    letters = "".join(words)
+    if sum(not character.isascii() for character in letters) > 0.05 * len(letters):
+        return False
+    language, confidence = language_identifier().classify(" ".join(words))
+    return language == "en" and confidence >= 0.99
+
+
+def english_callout_locations(localized, language):
+    """Locate callout paragraphs left in English in a non-English edition."""
+    if language not in LANGUAGE_CODES:
+        return []
+    ranges = set()
+    for lines, block in authored_callout_blocks(localized):
+        if lines and english_callout(block):
+            start, end = lines
+            ranges.add((start + 1, end))
+    return [{"line": start, "end_line": end} for start, end in sorted(ranges)]
+
+
+def mixed_english_prose(source, localized, language):
+    """Detect copied English fragments or English callouts in translated prose."""
+    return bool(copied_english_fragments(source, localized, language) or english_callout_locations(localized, language))
+
+
+def mixed_english_prose_locations(source, localized, language):
+    """Locate both kinds of mixed English prose, merging ranges that overlap."""
+    ranges = sorted({(item["line"], item["end_line"])
+                     for item in (*copied_english_fragment_locations(source, localized, language),
+                                  *english_callout_locations(localized, language))})
+    merged = []
+    for start, end in ranges:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return [{"line": start, "end_line": end} for start, end in merged]
+
+
 # Words in a script that a branch does not write. A run must be long enough to
 # be a word, so one Greek letter used as a symbol (λ, μ) is not counted. Each
 # script lists the branches that write it; Korean may use Han characters.
