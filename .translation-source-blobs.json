@@ -72,7 +72,14 @@
     "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-looker-post-exploitation.md": "eb4ce2396e9b8d53d69522bdd476403bcffbfb7c",
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-application-integration-privesc.md": "882cf30480c1c7516d14485c07c320322900ae55",
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-artifact-registry-privesc.md": "125dca5bb927ba7eaed540261029edf6d64afa34",
-    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-cloudtasks-privesc.md": "c150bcb255cbf759a713418ba61a0dad5d7e0eca"
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-cloudtasks-privesc.md": "c150bcb255cbf759a713418ba61a0dad5d7e0eca",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-compute-privesc/README.md": "9a4efb37e92cdf5a48b1e3e6791de5274528f3e9",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-iap-privesc.md": "9da7e7d46440896ee7badd244a9890440df7f335",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-kms-privesc.md": "d8a348554d5eaaa689f980fc01314619b44ae5e9",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-runtimeconfig-privesc.md": "543ad5ae022f6f19602017364500bac492516649",
+    "src/pentesting-cloud/gcp-security/gcp-services/gcp-kms-enum.md": "8ab622504fb361545e03ab4748acd9905b37cc55",
+    "src/pentesting-cloud/gcp-security/gcp-services/gcp-security-command-center-enum.md": "5569bef92bd7e752c4f30fbe996f175465f82cf0",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/workload-and-pod-access.md": "49d81dcffef27915f8fd88345db5cabcceb4d62b"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
