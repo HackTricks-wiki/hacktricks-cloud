@@ -183,7 +183,7 @@ def git(*args: str) -> bytes:
 
 def markdown_blobs(ref: str) -> dict[str, str]:
     result = {}
-    for entry in git("ls-tree", "-rz", ref, "--", "src").split(b"\0"):
+    for entry in git("ls-tree", "--full-tree", "-rz", ref, "--", "src").split(b"\0"):
         if not entry:
             continue
         metadata, raw_path = entry.split(b"\t", 1)
@@ -194,7 +194,7 @@ def markdown_blobs(ref: str) -> dict[str, str]:
 
 
 def read_checkpoint(branch):
-    if not git("ls-tree", branch, "--", str(STATE_PATH)):
+    if not git("ls-tree", "--full-tree", branch, "--", str(STATE_PATH)):
         return None
     state = json.loads(git("show", f"{branch}:{STATE_PATH}").decode("utf-8"))
     if (not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("sources"), dict)
@@ -523,7 +523,7 @@ def rendered_image_path(src, page):
 
 
 def tracked_image_paths(ref):
-    tree = git("ls-tree", "-r", "--name-only", "-z", ref, "--", "src/images")
+    tree = git("ls-tree", "--full-tree", "-r", "--name-only", "-z", ref, "--", "src/images")
     return {path.removeprefix("src/") for path in tree.decode("utf-8").split("\0") if path}
 
 

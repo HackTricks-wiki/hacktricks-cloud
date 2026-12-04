@@ -49,6 +49,13 @@ class TranslationBacklogTests(unittest.TestCase):
         self.initial_ref.start()
         self.addCleanup(self.initial_ref.stop)
 
+    def test_markdown_blobs_do_not_depend_on_the_working_directory(self):
+        # An audit started from scripts/ once listed no pages and reported success.
+        expected = backlog.markdown_blobs("master")
+        self.assertEqual(set(expected), {"src/SUMMARY.md", "src/old.md", "src/new.md"})
+        os.chdir(self.root / "src")
+        self.assertEqual(backlog.markdown_blobs("master"), expected)
+
     def test_rendered_code_requires_each_expected_inline_literal(self):
         source = "Review `a&b` on the first page and `a&b` on the next page."
         rendered = (
