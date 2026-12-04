@@ -1,7 +1,10 @@
 {
   "schema": 1,
   "segment_outputs": {
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "2432904507e44d488261b72078641ffb6d3eb4e3"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-data-firehose-post-exploitation/README.md": "aa2177b376defc16876330efe167f635399c7968",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-service-connector-post-exploitation.md": "94989403ecfa9bd1a094cd879c203137525df5f2",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "2432904507e44d488261b72078641ffb6d3eb4e3",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-enumeration/cluster-and-node-objects.md": "72a89d191bd8aee38d3d793c19101e768d589d9b"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
