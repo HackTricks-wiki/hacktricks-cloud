@@ -155,6 +155,13 @@ class TechnicalTextControls(unittest.TestCase):
         self.assertKept(source, "**Stop sharing after files have been sent** を有効のままにします。\n\n"
                                 "*The Worm Is in the Root* の研究は攻撃を示しました。\n")
 
+    def test_emphasized_names_next_to_one_english_word(self):
+        # Main hi/el/ja: the label or title is kept and one plain word follows it.
+        source = ("3. Keep **Stop sharing after files have been sent** enabled for one recipient.\n\n"
+                  "The original *(Windows) Hello from the other side* slides describe two techniques.\n")
+        self.assertKept(source, "3. one recipient के लिए **Stop sharing after files have been sent** enabled रखें।\n\n"
+                                "Original *(Windows) Hello from the other side* slides में दो techniques हैं।\n", "hi")
+
     def test_label_before_a_colon(self):
         source = "- Restrict users from recovering BitLocker keys for their owned devices: set in Device settings.\n"
         self.assertKept(source, "- Restrict users from recovering BitLocker keys for their owned devices: "
@@ -172,6 +179,37 @@ class TechnicalTextControls(unittest.TestCase):
                          ["Why the primitive is dangerous"])
         self.assertEqual(copied_english_fragments(source, "## 原因\n\nThis is useful when you need to:\n", "zh"),
                          ["This is useful when you need to"])
+
+    def test_short_untranslated_table_header_in_a_latin_edition(self):
+        # Main tr wifi-fundamentals: one header cell stayed in English.
+        source = ("| Family | How the link is established | Data protection |\n|---|---|---|\n"
+                  "| WEP | Shared key | RC4 |\n")
+        turkish = ("| Aile | How the link is established | Veri koruması |\n|---|---|---|\n"
+                   "| WEP | Paylaşılan anahtar | RC4 |\n")
+        self.assertEqual(copied_english_fragments(source, turkish, "tr"), ["How the link is established"])
+        self.assertEqual(copied_english_fragment_locations(source, turkish, "tr"), [{"line": 1, "end_line": 1}])
+        # A Title Case technique name in a heading is still a name.
+        self.assertKept("## Pass the Hash with Mimikatz\n", "## Pass the Hash with Mimikatz\n", "tr")
+
+    def test_sentence_starting_with_a_capitalized_verb(self):
+        # Main el wifi-direct: every other word is a Title Case option name.
+        source = ("Repeat with Contacts Only and Everyone-for-10-Minutes. Compare who can discover the device.\n")
+        greek = ("Repeat with Contacts Only and Everyone-for-10-Minutes. Compare ποιοι μπορούν να εντοπίσουν "
+                 "τη συσκευή.\n")
+        self.assertEqual(copied_english_fragments(source, greek, "el"),
+                         ["Repeat with Contacts Only and Everyone-for-10-Minutes"])
+        # A product name at the start of a block is not a sentence verb.
+        self.assertKept("Microsoft Defender for Cloud and Bring Your Own Key are enabled.\n",
+                        "Microsoft Defender for Cloud and Bring Your Own Key を有効にします。\n")
+
+    def test_untranslated_parenthetical_note_is_reported(self):
+        # Main it dcsync keeps this note, which the es, fr, de, pt, pl and tr
+        # editions translate. It is an instruction, not an event name.
+        source = ("- Security Event ID 4662 (Audit Policy for object must be enabled) – An operation was "
+                  "performed on an object\n")
+        italian = ("- Security Event ID 4662 (Audit Policy for object must be enabled) – È stata eseguita "
+                   "un'operazione su un oggetto\n")
+        self.assertEqual(copied_english_fragments(source, italian, "it"), ["Audit Policy for object must be enabled"])
 
     def test_unknown_language_is_not_checked(self):
         self.assertEqual(copied_english_fragments(IPC_SOURCE, IPC_SOURCE, "en"), [])

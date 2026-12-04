@@ -568,17 +568,23 @@ def copied_english_prose_locations(source, localized):
 # Some English text is kept on purpose, so it is not checked:
 # - link text, which is usually the title of a cited article or a page;
 # - quoted text in any common quote style ("", “”, „“, «», 「」, 『』);
-# - a run written completely in bold or italics, such as a UI setting
-#   ("**Stop sharing after files have been sent**") or a cited title;
+# - bold or italic text that starts with a capital letter, which is a name,
+#   a UI setting or a cited title ("**Stop sharing after files have been
+#   sent** enabled", "*The Worm Is in the Root* study");
+# - a run written completely in bold or italics;
 # - a label at the start of a block followed by a colon and more text,
 #   such as "Restrict users from recovering BitLocker keys: ...".
-# A run that crosses an emphasis border is still checked, as in
+# A run that crosses lower-case emphasis is still checked, as in
 # "bootstrap **lookup for the service**".
+#
+# A capitalized first word of a sentence counts as a prose word when a
+# lower-case function word follows it ("Repeat with Contacts Only and ...").
 #
 # Languages written in another script rarely contain English words by chance,
 # so four words with two function words are enough. Latin-script languages
 # share some short words with English ("is", "was", "die"), so they need six
-# words with three function words.
+# words with three function words, except in a heading or table cell that is
+# only copied English, where the shorter limit applies.
 FRAGMENT_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['’.-][A-Za-z0-9]+)*")
 FRAGMENT_EMPHASIS_OPEN = "\1"
 FRAGMENT_EMPHASIS_CLOSE = "\2"
@@ -587,13 +593,22 @@ FRAGMENT_QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|„[^“”\n]*[“�
 FRAGMENT_DIRECTIVE = re.compile(r"\{\{#(?P<d>ref|file)\}\}.*?\{\{#end(?P=d)\}\}|\{\{#[^{}]*\}\}|\[![A-Za-z]+\]", re.S)
 FRAGMENT_LABEL_END = re.compile(r"[ \t*_\2]*[:：][^\0]*?\w")
 FRAGMENT_BREAK = "\0"
+FRAGMENT_SENTENCE_LEAD = " \t\r\n*_([\1\2"
+FRAGMENT_SENTENCE_END = ".!?:;。！？：；"
 FRAGMENT_EMPHASIS = frozenset({"strong_open", "strong_close", "em_open", "em_close", "s_open", "s_close"})
 NON_LATIN_BRANCHES = frozenset({"el", "hi", "ja", "ko", "uk", "zh"})
 MAXIMUM_FRAGMENT_WORDS = 16
 
 
+class FragmentWord(NamedTuple):
+    lower: str
+    original: str
+    emphasized: bool
+    sentence_start: bool
+
+
 def fragment_runs(content):
-    """Split one block of reader text into runs of (lower-case, original, emphasized) English words."""
+    """Split one block of reader text into runs of FragmentWord."""
     content = FRAGMENT_DIRECTIVE.sub(FRAGMENT_BREAK, content)
     content = FRAGMENT_QUOTED.sub(FRAGMENT_BREAK, content)
     runs, current, previous_end, depth, first_run_end = [], [], 0, 0, None
@@ -603,7 +618,11 @@ def fragment_runs(content):
             runs.append(tuple(current))
             current = []
         depth = max(0, depth + gap.count(FRAGMENT_EMPHASIS_OPEN) - gap.count(FRAGMENT_EMPHASIS_CLOSE))
-        current.append((word[0].casefold(), word[0], depth > 0))
+        before = word.start()
+        while before and content[before - 1] in FRAGMENT_SENTENCE_LEAD:
+            before -= 1
+        current.append(FragmentWord(word[0].casefold(), word[0], depth > 0,
+                                    not before or content[before - 1] in FRAGMENT_SENTENCE_END))
         if not runs:
             first_run_end = word.end()
         previous_end = word.end()
@@ -617,35 +636,63 @@ def fragment_runs(content):
     return runs
 
 
+def emphasized_name(children, index):
+    """Return True when the emphasis opened at children[index] starts with a capital letter."""
+    for child in children[index + 1:]:
+        if child.type == "text":
+            letters = re.search(r"[^\W\d_]", child.content)
+            if letters:
+                return letters[0].isupper()
+        elif child.type not in FRAGMENT_EMPHASIS:
+            return False
+    return False
+
+
 def inline_fragment_text(token):
     """Join an inline token's visible text.
 
-    Code, images, raw HTML and link text become a break. Emphasis is kept as
-    markers so a run written completely in bold or italics can be ignored.
+    Code, images, raw HTML, link text and emphasized names become a break.
+    Other emphasis is kept as markers so a run written completely in bold or
+    italics can be ignored.
     """
-    parts, in_link = [], 0
-    for child in token.children or ():
+    children = token.children or []
+    parts, in_link, name_depth, depth = [], 0, None, 0
+    for index, child in enumerate(children):
         if child.type == "link_open":
             in_link += 1
             parts.append(FRAGMENT_BREAK)
         elif child.type == "link_close":
             in_link = max(0, in_link - 1)
             parts.append(FRAGMENT_BREAK)
-        elif in_link:
+        elif child.type in FRAGMENT_EMPHASIS:
+            if child.type.endswith("_open"):
+                depth += 1
+                if name_depth is None and emphasized_name(children, index):
+                    name_depth = depth
+                    parts.append(FRAGMENT_BREAK)
+                parts.append(FRAGMENT_EMPHASIS_OPEN)
+            else:
+                parts.append(FRAGMENT_EMPHASIS_CLOSE)
+                if name_depth == depth:
+                    name_depth = None
+                    parts.append(FRAGMENT_BREAK)
+                depth = max(0, depth - 1)
+        elif in_link or name_depth is not None:
             continue
         elif child.type == "text":
             parts.append(child.content)
         elif child.type == "softbreak":
             parts.append(" ")
-        elif child.type in FRAGMENT_EMPHASIS:
-            parts.append(FRAGMENT_EMPHASIS_OPEN if child.type.endswith("_open") else FRAGMENT_EMPHASIS_CLOSE)
         else:
             parts.append(FRAGMENT_BREAK)
     return "".join(parts)
 
 
 def fragment_blocks(text):
-    """Yield (line range, runs) for reader prose, including callouts but not quotations."""
+    """Yield (line range, runs, short block) for reader prose, including callouts but not quotations.
+
+    A short block is a heading or table cell.
+    """
     tokens = parsed_markdown(text).tokens
     prose_parents = {"paragraph_open", "heading_open", "th_open", "td_open"}
     scopes = []
@@ -658,42 +705,75 @@ def fragment_blocks(text):
               and all(scopes)):
             runs = fragment_runs(inline_fragment_text(token))
             if runs:
-                yield token.map, runs
+                yield token.map, runs, tokens[index - 1].type != "paragraph_open"
 
 
-def english_fragment(words, language):
-    """Return True when a shared run of (lower-case, original, emphasized) words reads as English prose."""
-    if all(emphasized for _, _, emphasized in words):
+def fragment_content_words(words):
+    """Return (lower-case content words, capitalized sentence-start words) in a run.
+
+    Content words are English words that are not function words. A capitalized
+    first word of a sentence ("Repeat with ...") is returned apart when a
+    lower-case function word follows it: the capital may come from the
+    sentence, but it may also start a name ("Pass the Hash").
+    """
+    lower, sentence_start = [], []
+    for position, word in enumerate(words):
+        if word.lower in ENGLISH_FUNCTION_WORDS or not word.original.isalpha() or len(word.original) < 2:
+            continue
+        following = words[position + 1] if position + 1 < len(words) else None
+        if word.original.islower():
+            lower.append(word.original)
+        elif (word.sentence_start and word.original[1:].islower() and following
+              and following.original.islower() and following.lower in ENGLISH_FUNCTION_WORDS):
+            sentence_start.append(word.original)
+    return lower, sentence_start
+
+
+def english_fragment(words, language, whole_short_block=False):
+    """Return True when a shared run of FragmentWord reads as English prose.
+
+    A heading or table cell made only of copied English uses the shorter
+    limits in every edition, because untranslated headings and table headers
+    are often short ("How the link is established"). When the only prose word
+    is a capitalized sentence start, one more function word is needed, so
+    "Repeat with Contacts Only and ..." counts and "Pass the Hash with
+    Mimikatz" does not.
+    """
+    if all(word.emphasized for word in words):
         return False
-    function_words = {lower for lower, _, _ in words if lower in ENGLISH_FUNCTION_WORDS}
-    content_words = [original for lower, original, _ in words
-                     if lower not in ENGLISH_FUNCTION_WORDS and original.isalpha() and original.islower()
-                     and len(original) > 1]
-    if language in NON_LATIN_BRANCHES:
-        return len(words) >= 4 and len(function_words) >= 2 and len(content_words) >= 1
-    return len(words) >= 6 and len(function_words) >= 3 and len(content_words) >= 2
+    function_words = {word.lower for word in words if word.lower in ENGLISH_FUNCTION_WORDS}
+    lower, sentence_start = fragment_content_words(words)
+    if language in NON_LATIN_BRANCHES or whole_short_block:
+        minimum_words, minimum_function_words, minimum_content_words = 4, 2, 1
+    else:
+        minimum_words, minimum_function_words, minimum_content_words = 6, 3, 2
+    if len(lower) < minimum_content_words:
+        minimum_function_words += 1
+    return (len(words) >= minimum_words and len(function_words) >= minimum_function_words
+            and len(lower) + len(sentence_start) >= minimum_content_words)
 
 
 def source_fragment_windows(source):
     windows = set()
-    for _, runs in fragment_blocks(source):
+    for _, runs, _ in fragment_blocks(source):
         for run in runs:
-            words = tuple(lower for lower, _, _ in run)
+            words = tuple(word.lower for word in run)
             for start in range(len(words)):
                 for end in range(start + 4, min(len(words), start + MAXIMUM_FRAGMENT_WORDS) + 1):
                     windows.add(words[start:end])
     return windows
 
 
-def copied_fragments_in_runs(runs, windows, language):
+def copied_fragments_in_runs(runs, windows, language, short_block=False):
     fragments = []
     for run in runs:
-        words = tuple(lower for lower, _, _ in run)
+        words = tuple(word.lower for word in run)
         start = 0
         while start < len(run):
             for end in range(min(len(run), start + MAXIMUM_FRAGMENT_WORDS), start + 3, -1):
-                if words[start:end] in windows and english_fragment(run[start:end], language):
-                    fragments.append(" ".join(original for _, original, _ in run[start:end]))
+                whole = short_block and len(runs) == 1 and start == 0 and end == len(run)
+                if words[start:end] in windows and english_fragment(run[start:end], language, whole):
+                    fragments.append(" ".join(word.original for word in run[start:end]))
                     start = end - 1
                     break
             start += 1
@@ -707,8 +787,8 @@ def copied_english_fragments(source, localized, language):
     windows = source_fragment_windows(source)
     if not windows:
         return []
-    return [fragment for _, runs in fragment_blocks(localized)
-            for fragment in copied_fragments_in_runs(runs, windows, language)]
+    return [fragment for _, runs, short_block in fragment_blocks(localized)
+            for fragment in copied_fragments_in_runs(runs, windows, language, short_block)]
 
 
 def copied_english_fragment_locations(source, localized, language):
@@ -718,8 +798,8 @@ def copied_english_fragment_locations(source, localized, language):
     windows = source_fragment_windows(source)
     if not windows:
         return []
-    return [{"line": start + 1, "end_line": end} for (start, end), runs in fragment_blocks(localized)
-            if copied_fragments_in_runs(runs, windows, language)]
+    return [{"line": start + 1, "end_line": end} for (start, end), runs, short_block in fragment_blocks(localized)
+            if copied_fragments_in_runs(runs, windows, language, short_block)]
 
 
 def english_callout(block):
