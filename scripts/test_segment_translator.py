@@ -1601,6 +1601,36 @@ class TerminalHardBreakTests(unittest.TestCase):
         segment = plan_page("First line\\\nsecond line\n").segments[0]
         self.assertEqual(restore_tag_boundary_spaces(segment, segment.masked), segment.masked)
 
+    def test_two_space_hard_break_before_a_continuation_line_is_kept(self):
+        # Main wave 47228477842 rejected macos-perl-applications-injection.md in
+        # ja and zh: the translation dropped the spaces before "<x9/>".
+        source = ("- **`PERL5DB`** – when the interpreter is started with the **`-d`** flag, "
+                  "the content of `PERL5DB` is executed as Perl code *inside* the debugger context.  \n"
+                  "  If you can influence both the environment and the flags you can do this:\n")
+        plan = plan_page(source)
+        segment = next(s for s in plan.segments if "PERL5DB" in s.original)
+        brk = re.search(r" {2}(<x[0-9]+/>)", segment.masked)[1]
+        tags = re.findall(r"</?[a-z][0-9]+>", segment.masked)
+        self.assertEqual(["<b0>", "<c1>", "</c1>", "</b0>", "<b3>", "<c4>", "</c4>", "</b3>", "<c6>", "</c6>",
+                          "<i7>", "</i7>"], tags)
+        raw = ("<b0><c1>PERL5DB</c1></b0> – インタープリターが <b3><c4>-d</c4></b3> フラグで起動されると、"
+               f"<c6>PERL5DB</c6> の内容がデバッガーコンテキストの<i7>内部</i7>で Perl コードとして実行されます。{brk}"
+               "環境とフラグの両方に影響を与えられる場合、次のようにできます：")
+        fixed = restore_tag_boundary_spaces(segment, raw)
+        self.assertIn("。  " + brk + "環境", fixed)
+        page, _ = plan.assemble({s.ident: render_translated_segment(s, fixed) if s is segment else s.original
+                                 for s in plan.segments})
+        self.assertEqual([], markdown_problems(source, page, allow_inline_reorder=True))
+        unfixed, _ = plan.assemble({s.ident: render_translated_segment(s, raw) if s is segment else s.original
+                                    for s in plan.segments})
+        self.assertIn("changed Markdown emphasis, strikethrough, or hard line breaks",
+                      markdown_problems(source, unfixed, allow_inline_reorder=True))
+        # Spaces the model kept are not doubled, and a newline without a hard break gets none.
+        self.assertEqual(fixed, restore_tag_boundary_spaces(segment, fixed))
+        plain = next(s for s in plan_page(source.replace("context.  \n", "context.\n")).segments
+                     if "PERL5DB" in s.original)
+        self.assertNotIn("  <x", restore_tag_boundary_spaces(plain, plain.masked.replace(". <x", ".<x")))
+
 
 class IdentifierNameCopyTests(unittest.TestCase):
     # Leaves rejected as "English prose copied" in Cloud wave 47167492301 and
