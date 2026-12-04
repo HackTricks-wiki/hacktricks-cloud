@@ -23,7 +23,8 @@ from urllib.request import Request, urlopen
 
 from seo_postprocess import REFERENCE_LABELS
 from translation_backlog import (
-    SUMMARY_PATH, chapter_html_path, chapter_validation_problems, checkpoint_for_update, markdown_blobs,
+    SUMMARY_PATH, chapter_html_path, chapter_validation_problems, checkpoint_for_update, is_segment_output,
+    localized_blob_id, markdown_blobs, recorded_segment_outputs,
     local_image_references, normalize_reference_footer, read_blobs, record_translations, rendered_image_path,
     tracked_image_paths,
     reusable_chapter_labels, summary_issue,
@@ -42,6 +43,9 @@ from translation_quality import (
 )
 
 SEGMENT_COST_LOG_LOCK = threading.Lock()
+# {source path: localized blob} for pages the segment translator wrote in this
+# run. Only these pages may keep a grammatical link order in chapter checks.
+SEGMENT_OUTPUTS = {}
 
 
 MASTER_BRANCH = "master"
@@ -550,6 +554,7 @@ def cp_translation_to_repo_dir_and_check_gh_branch(
         record_translations(
             source_ref, translate_files, state,
             assumed_baseline=assumed_baseline, retain_removed=navigation_only or chapters_only,
+            segment_outputs=SEGMENT_OUTPUTS,
         )
     if translate_files or state is not None:
         commit_and_push(translate_files, branch, defer_push=defer_push)
@@ -1371,7 +1376,8 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
                     translated_content = preserve_source_heading_anchors(content, translated_content)
                     translated_content = localize_reference_heading(translated_content, REFERENCE_LABELS.get(branch))
                     # Publish only what the backlog verification accepts afterwards.
-                    problems = chapter_validation_problems(content, translated_content, branch or language)
+                    problems = chapter_validation_problems(content, translated_content, branch or language,
+                                                           segment_output=True)
                 if not problems:
                     break
                 if page_memory is not None and stats.get("cache_hits"):
@@ -1389,6 +1395,7 @@ def translate_file(language, file_path, file_dest_path, model, client, branch=No
             os.makedirs(os.path.dirname(file_dest_path), exist_ok=True)
             with open(file_dest_path, 'w', encoding='utf-8', newline='') as output:
                 output.write(translated_content)
+            SEGMENT_OUTPUTS[file_path] = localized_blob_id(translated_content)
             if memory is not None:
                 memory.record_updates(pending_updates)
             print(f"Segment translation {file_path}: {json.dumps(stats)}", flush=True)
@@ -1715,12 +1722,17 @@ def stage_markup_repairs(paths, dest_folder, source_files, state, baseline, bran
     ]
     blobs = read_blobs(existing[path] for path in reusable)
     repaired = set()
+    # Only an unchanged reuse can keep the link order of a segment translation.
+    segment_outputs = recorded_segment_outputs(branch) if reuse_valid and reusable else {}
     for path in reusable:
         original = Path(path).read_bytes().decode("utf-8")
         previous = blobs[existing[path]]
         labeled = previous
-        if reuse_valid and not chapter_validation_problems(original, previous, branch):
+        segment = is_segment_output(segment_outputs, path, existing[path])
+        if reuse_valid and not chapter_validation_problems(original, previous, branch, segment_output=segment):
             updated, repair = previous, None
+            if segment:
+                SEGMENT_OUTPUTS[path] = existing[path]
         else:
             updated, repair = restore_chapter_fences(original, previous, branch), "source code fences"
         if updated is None:

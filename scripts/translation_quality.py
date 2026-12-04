@@ -1795,7 +1795,8 @@ def emptied_html_prose(original, localized):
     return bool(original_populated - localized_populated)
 
 
-def inline_positions_changed(original, localized, *, allow_inline_reorder=False, allow_code_reorder=False):
+def inline_positions_changed(original, localized, *, allow_inline_reorder=False, allow_code_reorder=False,
+                             allow_link_reorder=False):
     if original.inline_positions == localized.inline_positions:
         return False
     if allow_inline_reorder:
@@ -1803,16 +1804,32 @@ def inline_positions_changed(original, localized, *, allow_inline_reorder=False,
         # Target grammar may reorder spans within one Markdown block, while
         # their block, kind, literal, and link destination stay unchanged.
         return Counter(original.inline_positions) != Counter(localized.inline_positions)
+    if allow_code_reorder and not allow_link_reorder:
+        # Final chapters can come from whole-page model output, where a label
+        # can move to another link without changing the link counts. Only
+        # inline code may change order, and only inside its own block (German
+        # may write "`mmap()` auf `/dev/vpu`" for "`/dev/vpu` with `mmap()`").
+        # Links, images, and footnotes keep their source order. Code inside
+        # one link label may change order too ("Apple XNU `ptrace`
+        # implementation in `mach_process.c`" becomes "在 `mach_process.c`
+        # 中的 `ptrace` 实现"): its entries directly follow their own link, so
+        # sorting each consecutive run never moves code to another link.
+        def anchored(positions):
+            entries = [entry for entry in positions if entry[1] != "inline code"]
+            ordered = []
+            for linked, run in groupby(entries, key=lambda entry: (entry[0], entry[1] == "linked inline code")):
+                ordered.extend(sorted(run) if linked[1] else run)
+            return ordered
+
+        return (Counter(original.inline_positions) != Counter(localized.inline_positions)
+                or anchored(original.inline_positions) != anchored(localized.inline_positions))
     if allow_code_reorder:
-        # Final chapters are assembled from segment translations, which
-        # restore every link, image and code span by its source ID, so each
-        # label keeps its own destination. Target grammar may then change
-        # their order inside one block: Korean writes "[Phith0n]가 작성한
-        # [Docker PHP LFI Summary]" for "[Docker PHP LFI Summary], written by
-        # [Phith0n]", and German may write "`mmap()` auf `/dev/vpu`" for
-        # "`/dev/vpu` with `mmap()`". Code inside a link label moves with its
-        # link ("Apple XNU `ptrace` implementation in `mach_process.c`"
-        # becomes "在 `mach_process.c` 中的 `ptrace` 实现"). Nothing may move to
+        # Only for a page that the segment translator assembled: it restores
+        # every link, image and code span by its source ID, so each label
+        # keeps its own destination, and target grammar may change their
+        # order inside one block. Korean writes "[Phith0n]가 작성한 [Docker PHP
+        # LFI Summary]" for "[Docker PHP LFI Summary], written by [Phith0n]".
+        # Code inside a link label moves with its link. Nothing may move to
         # another block. Footnote references and links that share a
         # destination with another link in the block keep their source
         # order, because only their labels tell them apart.
@@ -1966,7 +1983,7 @@ def emphasis_nesting_changed(source, translated, *, allow_inline_reorder=False):
 
 
 def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False,
-                      allow_code_reorder=False):
+                      allow_code_reorder=False, allow_link_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
     original = markdown_inventory(source)
     localized = markdown_inventory(translated)
@@ -2022,7 +2039,8 @@ def markdown_problems(source, translated, *, allow_source_aliases=False, allow_i
             problems.append(MOVED_RENDERED_FENCES)
     if (old_targets == new_targets and original.literals == localized.literals
             and inline_positions_changed(original, localized, allow_inline_reorder=allow_inline_reorder,
-                                         allow_code_reorder=allow_code_reorder)):
+                                         allow_code_reorder=allow_code_reorder,
+                                         allow_link_reorder=allow_link_reorder)):
         problems.append("moved Markdown links, images, or inline code")
     if (inline_formatting_mismatches(original, localized)
             or (localized.visible_bold_markers <= original.visible_bold_markers
