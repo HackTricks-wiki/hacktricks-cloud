@@ -815,6 +815,7 @@ class SegmentTranslatorTests(unittest.TestCase):
             "**Spring Boot (Jackson)**\n",
             "Yarn Berry (.yarnrc.yml)<sup>[[4]](#references)</sup>\n",
             "Java (Maven/Gradle)\n",
+            "Python (pip / Poetry)\n",
         )
         rejected = (
             "Bettercap can spoof the local network\n",
@@ -834,6 +835,9 @@ class SegmentTranslatorTests(unittest.TestCase):
             "- [3] [Spring Boot security guide](https://example.test/spring)\n",
             "Java (build tools)\n",
             "Adobe (clay bricks)\n",
+            "Poetry (verse / rhyme)\n",
+            "Python (snake species)\n",
+            "pip / seed / stone\n",
         )
         with patch.object(segment_translator, "_name_statistics", empty):
             for source in accepted:
