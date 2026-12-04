@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-acm-persistence/README.md": "835ee07aae7f02c97c5c9cb025f030956101b859",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudformation-persistence/README.md": "f951f14aaf4170d6491a90d72cf3b27ab00e354f",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudwatch-persistence/README.md": "1e519779dbe2f1a8ceecd41cab179bf70006ee7f",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-config-persistence/README.md": "5688c2de59f2e9fa25c7ceee4cd271afb1cc39ff",
@@ -19,13 +20,17 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "46ef99cdf5acd53064b13c7158556d0a4b0237fa",
     "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-codedeploy-privesc/README.md": "4827e64d2303ad5f2cd169d6f2df83d5ca1c507b",
     "src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-eks-privesc/README.md": "68862c28dc75a8631b091bc01918fc4e1e02074b",
+    "src/pentesting-cloud/aws-security/aws-services/aws-iot-twinmaker-enum.md": "d65e7684cf57cc93d073e9dfb86b069a9930cb2e",
+    "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-federation.md": "c34239bf7d9e0967b125dd9224cabcf3ecf851a7",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "bf05f35d4585422df01cee085b32635eee041b90",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-app-services-privesc.md": "a3a019e793e77c03654f85b0cd60d2f19947c4dd",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-data-factory-privesc.md": "5bd3d9c9c972452b9896ee157470da6897fc9e05",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-entraid-privesc/az-connect-health-abuse.md": "4d0c962b260a7cad4bc0f394a10d2b85dbc2ffc8",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-relay-privesc.md": "1fc99861e59d442926d8fbabe20091d2a0187ad3",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-logging-post-exploitation.md": "9f18086c094fa81bf90f6fb9cb5545e92bf6287c",
     "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-pub-sub-post-exploitation.md": "e40981d336a3abae6e8c824b27248d7ff1d60c7f",
-    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-application-integration-privesc.md": "1633df94ae735dfbbb4fa23a84ab69a1514608f1"
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-application-integration-privesc.md": "1633df94ae735dfbbb4fa23a84ab69a1514608f1",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-batch-privesc.md": "45554ed975d21cc82136f5a74790adc469283008"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
