@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "segment_outputs": {
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "e6b4f5007cf8cd6d8466978e4e3b471dd3c59f5a"
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "e6b4f5007cf8cd6d8466978e4e3b471dd3c59f5a",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-ai-search-privesc.md": "c5a76dc81c43719528c9b0ccebb946607e789aac"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
