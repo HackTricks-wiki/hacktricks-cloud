@@ -1843,7 +1843,13 @@ def cited_identifier_title(title: str, url: str) -> bool:
         and all(word in url_words for word in words)
         and not COMMON_ENGLISH_WORDS.intersection(re.findall(r"[a-z]+", title))
     )
-def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool, str]:
+def validate_segment(segment: Segment, masked: str, language: str, *,
+                     allow_unchanged: bool = False) -> tuple[bool, str]:
+    """Validate one translated leaf.
+
+    allow_unchanged skips only the rule that rejects a leaf returned unchanged.
+    Copied prose, sentences and phrases are still rejected.
+    """
     try:
         candidate = unmask_inline(segment, masked)
     except ValueError:
@@ -1890,7 +1896,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     technical_reference_title = bool(reference and (len(reference[1].split()) == 1
                                                     or cited_identifier_title(reference[1], reference[2])
                                                     or url_identifier_title(reference[1], reference[2])))
-    if (original.strip() == translated.strip() and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
+    if (not allow_unchanged and original.strip() == translated.strip()
+            and len(re.findall(r"[A-Za-z]{2,}", original)) >= 3
             and not technical_reference_title and not localized_cited_title(segment, language)):
         return False, "English prose copied"
     if english_segments(original) and (copied_prose(original, translated) or copied_sentence(original, translated)):
@@ -2349,6 +2356,37 @@ def review_request_failed(error: Exception) -> bool:
     return package in {"openai", "httpx", "httpcore"} or isinstance(error, (ValueError, KeyError, IndexError, OSError))
 
 
+def returned_unchanged(segment: Segment, masked: str | None) -> bool:
+    """Return True when the candidate's visible text is the source text."""
+    if masked is None:
+        return False
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    return syntax.sub("", segment.masked).strip() == syntax.sub("", masked).strip()
+
+
+def insisted_unchanged(segment: Segment, masked: str | None, language: str, attempts) -> bool:
+    """Accept a leaf the model returned unchanged on every attempt.
+
+    The identical-copy rule cannot tell a list of names, such as
+    "C# · Go · Java", from English text, so it asks the model again with the
+    names-only rule. When at least three attempts all return the source
+    unchanged and that is their only problem, the leaf is kept if it reads as
+    names: no English function words and mostly words that are not common
+    English, so "Hello wonderful world" is still rejected. Every other
+    copied-English check still applies.
+    """
+    syntax = TAG_TOKEN if segment.tagged else MARKER
+    visible = re.sub(r"<c(\d+)>.*?</c\1>", " ", segment.masked, flags=re.S) if segment.tagged else segment.masked
+    words = [word.casefold() for word in re.findall(r"[A-Za-z]{2,}", syntax.sub(" ", visible))]
+    if (not words or not ENGLISH_FUNCTION_WORDS.isdisjoint(words)
+            or 2 * sum(word in COMMON_ENGLISH_WORDS for word in words) >= len(words)):
+        return False
+    return (len(attempts) >= 3 and returned_unchanged(segment, masked)
+            and all(returned_unchanged(segment, text) for _reason, text in attempts
+                    if len(text) < 500)
+            and validate_segment(segment, masked, language, allow_unchanged=True)[0])
+
+
 def review_unchanged_copies(client, model: str, language: str, copies: list[Segment],
                             translated: dict[str, str], usage, pending_updates) -> bool:
     """Ask once more for leaves the model returned unchanged.
@@ -2449,7 +2487,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = request_segments(
                             client, model, language, [segment], usage=usage,
                             feedback=reason, previous=candidate,
-                            effort=effort,
+                            effort=effort, review_copies=returned_unchanged(segment, candidate),
                         )[segment.ident]
                         candidate = normalize_edge_whitespace(segment, candidate)
                         candidate = restore_tag_boundary_spaces(segment, candidate)
@@ -2478,6 +2516,12 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                             attempts.append((reason, candidate[:500]))
                     except (ValueError, KeyError):
                         valid = False
+            if not valid and insisted_unchanged(segment, candidate, language, attempts):
+                # Every attempt, including the ones told to translate anything
+                # but names, returned the leaf unchanged. Keep it: the page
+                # gate still rejects copied English prose in the result.
+                print(f"Keeping unchanged segment {segment.ident} after {len(attempts)} attempts", flush=True)
+                valid = True
             if not valid and model == "gpt-6-luna":
                 raise RuntimeError(
                     f"Segment {segment.ident} failed after targeted retries: {reason}; "

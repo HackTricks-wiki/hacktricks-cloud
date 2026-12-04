@@ -2052,3 +2052,35 @@ class EmphasizedWindowsPathTests(unittest.TestCase):
         output, _stats = translate_page(self.SOURCE, "ko", "test-model", client)
         self.assertIn("C:\\Program Files\\Some Folder\\Service.exe", output)
         self.assertEqual(markdown_problems(self.SOURCE, output), [])
+
+
+class InsistedUnchangedCopyTests(unittest.TestCase):
+    # Main wave 47293510046 and retry 47297400174 rejected this table cell in
+    # code-review-tools.md for uk every time: the model correctly kept it.
+    LANGUAGES = "| GA | C# · Go · Java · JavaScript · JSX · JSON · PHP · Python · Ruby · Scala · Terraform · TypeScript · TSX |\n"
+
+    def translate(self, source, transform=lambda _ident, text, _attempt: text):
+        completions = FakeCompletions(transform)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        return translate_page(source, "uk", "gpt-6-luna", client), completions
+
+    def test_a_list_of_names_returned_unchanged_on_every_attempt_is_kept(self):
+        source = "| Status | Languages |\n| --- | --- |\n" + self.LANGUAGES
+        (output, _stats), completions = self.translate(
+            source, lambda _ident, text, _attempt: text.replace("Status", "Статус").replace("Languages", "Мови"))
+        self.assertIn("C# · Go · Java · JavaScript", output)
+        # The retries carry the names-only rule before the copy is accepted.
+        self.assertTrue(any("Return a row unchanged only when" in message["content"]
+                            for request in completions.requests for message in request["messages"]))
+
+    def test_a_translated_retry_still_wins(self):
+        source = "# Hello wonderful world\n"
+        (output, _stats), _ = self.translate(
+            source, lambda _ident, text, attempt: text if attempt == 1 else "# Привіт, чудовий світе")
+        self.assertIn("Привіт", output)
+
+    def test_common_english_words_are_never_kept_unchanged(self):
+        for source in ("# Hello wonderful world\n", "## Useful Network Commands\n",
+                       "Read the logs for the target account\n"):
+            with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "failed after targeted retries"):
+                self.translate(source)
