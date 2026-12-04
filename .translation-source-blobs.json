@@ -1,9 +1,12 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-ci-cd/teamcity-security/README.md": "f4af808e1e323df953839ce09146117269bd6d93",
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-acm-persistence/README.md": "bc7315648b9784c77f7d85fd80c9e5e3d5a0391e",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudformation-persistence/README.md": "16a1d9902ca1c0c849b179222fade27356e21086",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudwatch-persistence/README.md": "fed1190ca68e9b97ad10cf7aa58e6aa88f971a29",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-config-persistence/README.md": "4f5f45a6a384d317a3fbc51bed0a136a26bbdc5e",
+    "src/pentesting-cloud/aws-security/aws-persistence/aws-datasync-persistence/README.md": "feab2dff490eae29e38125ae82235b8c7442f33f",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-elastic-beanstalk-persistence/README.md": "66510b622010cff84307ebab981494f850085af8",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-firewall-manager-persistence/README.md": "467a67bdf06911b384eec6ce4ec53ecfe385742d",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-guardduty-persistence/README.md": "87b5b3790db68c65333b3bb8cd94b66264e1ed8c",
@@ -15,8 +18,10 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-config-post-exploitation/README.md": "df2230482ecfd5de38b61010c7a27b80bb399f42",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "191d525b71add4586bfc097629000b211c1172b3",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "8b0dc1340731429f5a1728c3caba5a7a4ebdcec2",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-iot-core-post-exploitation/README.md": "f4847cb595944217a795827b099207be5d1c3b2c",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-agent-post-exploitation/README.md": "f6c4890b1cee0c25845ae9dc2188a224b5637d69",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "b08d5ae00fdb3c6a84ccfcbd15cbbde71bb345c6",
+    "src/pentesting-cloud/azure-security/az-cross-tenant-and-cross-subscription-attacks/README.md": "a3c390ae15e4aa46c9ff4569a7518e9bf63c9365",
     "src/pentesting-cloud/azure-security/az-lateral-movement-cloud-on-prem/az-seamless-sso.md": "64ed115adeb090b657a5992c065df46e96f673b0",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-automation-accounts-post-exploitation.md": "99d433346eb2e429f9497dc00c0c4e5d2f18afc0",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-data-share-post-exploitation.md": "4e1509f8f7ea719352efa87fcb65851f5930e74e",
@@ -35,6 +40,13 @@
     "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-device-code-authentication-phishing.md": "a6c6c8e68dbae268409692496cb3d519a7410d51",
     "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-logic-apps-unauth.md": "42b8c9546e6cd055b0cbca70f0ada089b3a873d4",
     "src/pentesting-cloud/azure-security/az-unauthenticated-enum-and-initial-entry/az-oauth-apps-phishing.md": "eaa481d161ac5b5d144e88916cb733bf0112d122",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-alloydb-post-exploitation.md": "5a02fb917683d907e8e3efa652c2d9201a2c5dd5",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-cloud-dns-post-exploitation.md": "c14310be58e6af3feb15e1db0ab94a3931919c0c",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-cloud-shell-post-exploitation.md": "cb5f5f9adeddc54dd7ab7accf1a06867d8340b9a",
+    "src/pentesting-cloud/gcp-security/gcp-post-exploitation/gcp-storage-transfer-post-exploitation.md": "4d70c6d5278c44344efcdf44094f108c88b3d46d",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-agent-registry-privesc.md": "0b2b71f364b10face6b7d36ebbc949878ffc6411",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-biglake-privesc.md": "70fa522fc156aa7c42879a13d0ca9cf128b82dad",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-misc-perms-privesc.md": "027ec71206f2f397a9635e453c5a94590a5448c9",
     "src/pentesting-cloud/gcp-security/gcp-services/gcp-app-lifecycle-manager-enum.md": "f0f77780a4875ba216b0f62b39e5d684787cd5f7"
   },
   "sources": {
