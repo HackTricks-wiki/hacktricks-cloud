@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "segment_outputs": {
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "d944e67f2f315e3c90c9830265092f674a351359"
+    "src/pentesting-cloud/aws-security/aws-services/aws-chime-sdk-enum.md": "97d5a7bc51b956e32ccf614feb79e1fdc2070f7e",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "d944e67f2f315e3c90c9830265092f674a351359",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/internal-network-attacks.md": "3143cca240f9e1e724deaf03381851f406c02818"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
