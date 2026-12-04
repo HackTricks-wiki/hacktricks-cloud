@@ -23,6 +23,7 @@ from pathlib import Path
 
 from translation_quality import (
     ENGLISH_FUNCTION_WORDS, chinese_han_text, copied_prose, copied_sentence, english_segments, foreign_script_words,
+    introduces_foreign_prose,
     language_identifier, markdown_line_offsets, markdown_problems, parsed_markdown, source_script_words, wrong_language,
 )
 
@@ -1898,6 +1899,8 @@ def validate_segment(segment: Segment, masked: str, language: str) -> tuple[bool
     if language != "es" and spanish_leaf(translated) and not spanish_leaf(original):
         return False, SPANISH_LEAF
     if unfamiliar_cyrillic(original, translated, language):
+        return False, "wrong language"
+    if introduces_foreign_prose(original, translated, language):
         return False, "wrong language"
     linguistic = re.sub(r"https?://\S+", " ", translated)
     linguistic = TECHNICAL_TOKEN.sub(" ", linguistic)
