@@ -14,9 +14,11 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-config-post-exploitation/README.md": "33d19351a4297a7b33b939432c3d8ccd8eb37fcb",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "01e2e09ff55cb917f62f3cab1052322c225b9889",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "8f79ef5f0db64b60f4fcabd919458a3958a9a3be",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-iot-core-post-exploitation/README.md": "edfcc4f1ded3a71ccd9cfdfea0600dbc8b63007e",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "69a4827b894d5019aa730b65c5ba7cbfba07b89c",
     "src/pentesting-cloud/aws-security/aws-services/aws-chime-sdk-enum.md": "97d5a7bc51b956e32ccf614feb79e1fdc2070f7e",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "d944e67f2f315e3c90c9830265092f674a351359",
+    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-signalr-web-pubsub-privesc.md": "5de31dc4403952bf53f0708bb20e95fe6474f7df",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/internal-network-attacks.md": "3143cca240f9e1e724deaf03381851f406c02818"
   },
   "sources": {
