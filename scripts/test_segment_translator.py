@@ -2084,3 +2084,16 @@ class InsistedUnchangedCopyTests(unittest.TestCase):
                        "Read the logs for the target account\n"):
             with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "failed after targeted retries"):
                 self.translate(source)
+class EditionAlphabetTests(unittest.TestCase):
+    def test_a_short_russian_leaf_is_rejected_on_serbian_and_ukrainian(self):
+        # 19 words, below the language identification minimum (Cloud wave 47296597168).
+        segment = plan_page("For TLS passthrough the backend terminates TLS, and terminating listeners need "
+                            "controller-supported route and protocol combinations.\n").segments[0]
+        russian = ("При сквозной передаче TLS завершается на бэкенде, а слушателям с завершением TLS требуются "
+                   "поддерживаемые контроллером сочетания маршрутов и протоколов.")
+        for language in ("sr", "uk"):
+            with self.subTest(language=language):
+                self.assertFalse(validate_segment(segment, russian, language)[0])
+        serbian = ("Kod TLS passthrough-a TLS se završava na backendu, a slušaocima koji završavaju TLS potrebne su "
+                   "kombinacije ruta i protokola koje kontroler podržava.")
+        self.assertEqual(validate_segment(segment, serbian, "sr"), (True, ""))

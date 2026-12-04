@@ -970,6 +970,15 @@ FOREIGN_SCRIPT_WORDS = (
     ("Thai", re.compile(r"[\u0e00-\u0e7f]{5,}"), frozenset()),
 )
 CYRILLIC_BRANCHES = FOREIGN_SCRIPT_WORDS[0][2]
+# The letters each Cyrillic edition writes. Serbian has no я, ю, ь, й, ы, э,
+# ъ, щ or ё, and Ukrainian has no ы, э, ъ or ё, so a word that uses one of
+# them is Russian, Bulgarian or another language, even in a leaf too short
+# for language identification.
+CYRILLIC_ALPHABETS = {
+    "sr": frozenset("абвгдђежзијклљмнњопрстћуфхцчџш"),
+    "uk": frozenset("абвгґдеєжзиіїйклмнопрстуфхцчшщьюя"),
+}
+CYRILLIC_ALPHABET_WORD = re.compile(r"[\u0400-\u052f]{4,}")
 
 
 def foreign_script_words(text, branch, known=frozenset()):
@@ -980,6 +989,9 @@ def foreign_script_words(text, branch, known=frozenset()):
     for _name, pattern, branches in FOREIGN_SCRIPT_WORDS:
         if branch not in branches:
             words.update(word for word in pattern.findall(text.casefold()) if word not in known)
+    if alphabet := CYRILLIC_ALPHABETS.get(branch):
+        words.update(word for word in CYRILLIC_ALPHABET_WORD.findall(text.casefold())
+                     if word not in known and not alphabet.issuperset(word))
     return words
 
 
@@ -1010,7 +1022,7 @@ def chinese_han_text(text, branch, source=""):
 
 def source_script_words(source):
     """All foreign-script words of the English source, so names and quotations it cites stay allowed."""
-    return frozenset(word for _name, pattern, _branches in FOREIGN_SCRIPT_WORDS
+    return frozenset(word for pattern in (*(item[1] for item in FOREIGN_SCRIPT_WORDS), CYRILLIC_ALPHABET_WORD)
                      for word in pattern.findall(source.casefold()))
 
 
