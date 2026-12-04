@@ -289,8 +289,23 @@ def preserve_reference_markup(source: str, translated: str) -> str:
     return REFERENCE_LINE_RE.sub(restore_reference, restored)
 
 
-def protected_markup_is_intact(source, translated):
-    """Check document structure without requiring reference titles to stay in English."""
+def block_citations(text):
+    """Citations of each Markdown block, ignoring their order inside the block."""
+    return [sorted(citations) for block in re.split(r"\n[ \t]*\n", text)
+            if (citations := LINKED_CITATION_RE.findall(block))]
+
+
+def protected_markup_is_intact(source, translated, *, allow_inline_reorder=False):
+    """Check document structure without requiring reference titles to stay in English.
+
+    allow_inline_reorder lets citations change order inside one block, as the
+    target grammar may require ("based on X[1], contributed by Y[19]" in
+    Japanese), while every block must keep the same citations.
+    """
+    if allow_inline_reorder:
+        citations_match = block_citations(source) == block_citations(translated)
+    else:
+        citations_match = LINKED_CITATION_RE.findall(source) == LINKED_CITATION_RE.findall(translated)
     source_references = [(match.group(1), match.group(3)) for match in REFERENCE_LINE_RE.finditer(source)]
     translated_references = [
         (match.group(1), match.group(3)) for match in REFERENCE_LINE_RE.finditer(translated)
@@ -298,7 +313,7 @@ def protected_markup_is_intact(source, translated):
     return (
         MDBOOK_REF_BLOCK_RE.findall(source) == MDBOOK_REF_BLOCK_RE.findall(translated)
         and MDBOOK_DIRECTIVE_RE.findall(source) == MDBOOK_DIRECTIVE_RE.findall(translated)
-        and LINKED_CITATION_RE.findall(source) == LINKED_CITATION_RE.findall(translated)
+        and citations_match
         and len(REFERENCES_HEADING_RE.findall(source)) == len(REFERENCES_HEADING_RE.findall(translated))
         and source_references == translated_references
     )
@@ -1174,7 +1189,7 @@ def check_page_structure(content, translated_content, branch, *, allow_inline_re
     # Citations, reference definitions, and headings can span chunk boundaries.
     translated_content = normalize_reference_footer(content, translated_content)
     translated_content = restore_collapsed_table_rows(content, translated_content)
-    if not protected_markup_is_intact(content, translated_content):
+    if not protected_markup_is_intact(content, translated_content, allow_inline_reorder=allow_inline_reorder):
         return translated_content, ["changed protected markup"]
     protected_code = protected_code_blocks(content)
     if protected_code != protected_code_blocks(translated_content):

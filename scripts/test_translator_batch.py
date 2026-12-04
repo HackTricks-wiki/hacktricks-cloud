@@ -3662,3 +3662,30 @@ class TranslationBatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CitationOrderTests(unittest.TestCase):
+    # Cloud waves 47293211238 and 47296597168 rejected ja
+    # control-plane-components.md on every run: Japanese puts "based on
+    # kubesectips[1]" before "contributed by Jorge[19]".
+    SOURCE = ("# Examples\n\nExamples were contributed by Jorge<sup>[[19]](#references)</sup>, "
+              "based on kubesectips<sup>[[1]](#references)</sup>.\n\n"
+              "Read more<sup>[[2]](#references)</sup>.\n\n## References\n\n"
+              "- [1] [kubesectips](https://example.com/1)\n- [2] [Guide](https://example.com/2)\n"
+              "- [19] [Jorge](https://example.com/19)\n")
+    JAPANESE = ("# 例\n\nこの例は kubesectips<sup>[[1]](#references)</sup> に基づいて "
+                "Jorge<sup>[[19]](#references)</sup> が提供しました。\n\n"
+                "詳細<sup>[[2]](#references)</sup>。\n\n## References\n\n"
+                "- [1] [kubesectips](https://example.com/1)\n- [2] [ガイド](https://example.com/2)\n"
+                "- [19] [Jorge](https://example.com/19)\n")
+
+    def test_segment_output_may_reorder_citations_inside_one_block(self):
+        self.assertTrue(translator.protected_markup_is_intact(self.SOURCE, self.JAPANESE, allow_inline_reorder=True))
+        self.assertFalse(translator.protected_markup_is_intact(self.SOURCE, self.JAPANESE))
+
+    def test_a_citation_moved_to_another_block_is_still_rejected(self):
+        moved = self.JAPANESE.replace("Jorge<sup>[[19]](#references)</sup>", "Jorge").replace(
+            "詳細<sup>[[2]](#references)</sup>", "詳細<sup>[[2]](#references)</sup><sup>[[19]](#references)</sup>")
+        self.assertFalse(translator.protected_markup_is_intact(self.SOURCE, moved, allow_inline_reorder=True))
+        dropped = self.JAPANESE.replace("Jorge<sup>[[19]](#references)</sup>", "Jorge")
+        self.assertFalse(translator.protected_markup_is_intact(self.SOURCE, dropped, allow_inline_reorder=True))
