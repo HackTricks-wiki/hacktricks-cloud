@@ -235,6 +235,50 @@ class TechnicalTextControls(unittest.TestCase):
         self.assertKept("Enable the **Pointer must end with specific offsets** filter.\n",
                         "**Pointer must end with specific offsets** フィルターを有効にします。\n")
 
+    def test_bold_titles_and_settings_versus_bold_copied_sentences(self):
+        # Capitalized bold or italic text is a name, setting or title unless it reads as a clause.
+        kept = (
+            ("Keep **Stop sharing after files have been sent** enabled for one recipient.\n",
+             "一人の受信者には **Stop sharing after files have been sent** を有効にしたままにします。\n"),
+            ("The 2026 *The Worm Is in the Root* study showed a concatenated attack.\n",
+             "2026年の *The Worm Is in the Root* の研究では、連鎖攻撃が示されました。\n"),
+            ("- **Guest user access is restricted to properties and memberships of their own directory objects** "
+             "is the most restrictive option.\n",
+             "- **Guest user access is restricted to properties and memberships of their own directory objects** "
+             "は最も制限の厳しい設定です。\n"),
+            ("Open **Mail delegation** and enable **Let users delegate access to their mailbox to other users in "
+             "the domain**.\n",
+             "**Mail delegation** を開き、**Let users delegate access to their mailbox to other users in the "
+             "domain** を有効にします。\n"),
+            # A setting on its own in a list item.
+            ("- **Block merge if pull request is outdated**\n", "- **Block merge if pull request is outdated**\n"),
+        )
+        for source, localized in kept:
+            with self.subTest(source=source):
+                self.assertKept(source, localized)
+        copied = (
+            ("zh", "- **Without this permission, IAM policies that allow access to the key are ineffective**, but "
+                   "IAM policies that deny access still work.\n",
+             "- **Without this permission, IAM policies that allow access to the key are ineffective**，但拒绝访问"
+             "该 key 的 IAM policies 仍然有效。\n",
+             ["Without this permission IAM policies that allow access to the key are ineffective"]),
+            ("hi", "| Detection | **High if data events are not enabled.** S3 Tables data events are opt-in. |\n"
+                   "|---|---|\n| a | b |\n",
+             "| Detection | **High if data events are not enabled.** S3 Tables data events opt-in हैं। |\n"
+             "|---|---|\n| a | b |\n",
+             ["High if data events are not enabled"]),
+            ("ja", "**The original post is** [**https://example.com/post**](https://example.com/post)\n",
+             "**The original post is** [**https://example.com/post**](https://example.com/post)\n",
+             ["The original post is"]),
+            # A bold line on its own is a heading, not a name.
+            ("uk", "**Run an inline query or saved Look through API 4.0**\n\nThe API returns rows.\n",
+             "**Run an inline query or saved Look through API 4.0**\n\nAPI повертає рядки.\n",
+             ["Run an inline query or saved Look through API"]),
+        )
+        for language, source, localized, fragments in copied:
+            with self.subTest(language=language):
+                self.assertEqual(copied_english_fragments(source, localized, language), fragments)
+
     def test_lower_case_ui_labels_marked_by_the_source(self):
         # Main ja/uk cheat-engine keep the filter name; the source puts "filter" after it.
         source = ("The **pointer must end with specific offsets** filter and its deviation option can keep "

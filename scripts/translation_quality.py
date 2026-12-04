@@ -570,7 +570,10 @@ def copied_english_prose_locations(source, localized):
 # - quoted text in any common quote style ("", “”, „“, «», 「」, 『』);
 # - bold or italic text that starts with a capital letter, which is a name,
 #   a UI setting or a cited title ("**Stop sharing after files have been
-#   sent** enabled", "*The Worm Is in the Root* study");
+#   sent** enabled", "*The Worm Is in the Root* study"). It is still checked
+#   when it reads as a clause (a comma or semicolon inside, sentence
+#   punctuation at its end, or a last word such as "is" that leaves it open)
+#   or when it is a bold paragraph on its own, which is a heading;
 # - a label at the start of a block followed by a colon and more text,
 #   such as "Restrict users from recovering BitLocker keys: ...".
 # - bold or italic text that the English source marks as a UI label: it
@@ -608,6 +611,8 @@ FRAGMENT_EMPHASIS = frozenset({"strong_open", "strong_close", "em_open", "em_clo
 UI_LABEL_AFTER = frozenset({"filter", "option", "options", "button", "setting", "settings", "menu", "tab",
                             "checkbox", "check-box", "box", "field", "toggle", "switch", "entry", "dialog", "pane",
                             "panel", "column", "window", "item", "command", "action", "link"})
+# A name or title does not end with one of these words; a cut-off clause does.
+CLAUSE_OPEN_END = ENGLISH_FUNCTION_WORDS | {"a", "an", "and", "of", "that", "to"}
 NON_LATIN_BRANCHES = frozenset({"el", "hi", "ja", "ko", "uk", "zh"})
 MAXIMUM_FRAGMENT_WORDS = 16
 
@@ -647,15 +652,32 @@ def fragment_runs(content):
 
 
 def emphasized_name(children, index):
-    """Return True when the emphasis opened at children[index] starts with a capital letter."""
+    """Return True when the emphasis opened at children[index] is a name, a UI setting or a title.
+
+    It must start with a capital letter and must not read as a clause: a
+    comma or semicolon inside it, sentence punctuation at its end, or a last
+    word that leaves the clause open ("**The original post is** [link]") show
+    that it is a copied sentence written in bold, as in "**Without this
+    permission, IAM policies ... are ineffective**". A bold paragraph on its
+    own is a heading, which is checked like other headings; see
+    inline_fragment_text.
+    """
+    capital = False
     for child in children[index + 1:]:
         if child.type == "text":
             letters = re.search(r"[^\W\d_]", child.content)
             if letters:
-                return letters[0].isupper()
+                capital = letters[0].isupper()
+                break
         elif child.type not in FRAGMENT_EMPHASIS:
             return False
-    return False
+    close = emphasis_close(children, index)
+    if not capital or close is None:
+        return capital
+    text = "".join(child.content for child in children[index + 1:close] if child.type == "text").strip()
+    words = FRAGMENT_WORD.findall(text)
+    return not (re.search(r"[,;，；]", text) or text.endswith((".", "!", "?", ":", "。"))
+                or (words and words[-1].casefold() in CLAUSE_OPEN_END))
 
 
 def emphasis_close(children, index):
@@ -701,7 +723,14 @@ def source_ui_labels(source):
     return labels
 
 
-def inline_fragment_text(token, ui_labels=False, known_labels=frozenset()):
+def whole_emphasis(children):
+    """Return True when emphasis wraps all of an inline token's text."""
+    children = [child for child in children if not (child.type == "text" and not child.content.strip())]
+    return (len(children) > 2 and children[0].type in FRAGMENT_EMPHASIS
+            and emphasis_close(children, 0) == len(children) - 1)
+
+
+def inline_fragment_text(token, ui_labels=False, known_labels=frozenset(), heading=False):
     """Join an inline token's visible text.
 
     Code, images, raw HTML, link text and emphasized names become a break.
@@ -709,9 +738,12 @@ def inline_fragment_text(token, ui_labels=False, known_labels=frozenset()):
     in the English source; with known_labels, an emphasized span in a
     translation whose words are exactly one of those source labels. Other
     emphasis is kept as markers, so a label that closes before a colon is
-    still found.
+    still found. With heading, the paragraph is a bold or italic line on its
+    own ("**Run an inline query through API 4.0**"), which is a heading and
+    not a name, so its emphasis is not left out as a name.
     """
     children = token.children or []
+    heading = heading and whole_emphasis(children)
     parts, in_link, name_depth, depth = [], 0, None, 0
     for index, child in enumerate(children):
         if child.type == "link_open":
@@ -725,7 +757,7 @@ def inline_fragment_text(token, ui_labels=False, known_labels=frozenset()):
                 depth += 1
                 close = emphasis_close(children, index)
                 if name_depth is None and (
-                        emphasized_name(children, index)
+                        (emphasized_name(children, index) and not heading)
                         or (ui_labels and emphasized_ui_label(children, index))
                         or (close is not None and emphasis_words(children, index, close) in known_labels)):
                     name_depth = depth
@@ -765,7 +797,9 @@ def fragment_blocks(text, ui_labels=False, known_labels=frozenset()):
             scopes.pop()
         elif (token.type == "inline" and token.map and index and tokens[index - 1].type in prose_parents
               and all(scopes)):
-            runs = fragment_runs(inline_fragment_text(token, ui_labels, known_labels))
+            # A bold paragraph on its own, outside a list, is a heading.
+            heading = tokens[index - 1].type == "paragraph_open" and (index < 2 or tokens[index - 2].type != "list_item_open")
+            runs = fragment_runs(inline_fragment_text(token, ui_labels, known_labels, heading))
             if runs:
                 yield token.map, runs, tokens[index - 1].type != "paragraph_open"
 
