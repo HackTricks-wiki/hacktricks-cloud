@@ -14,6 +14,7 @@ on:
       - 'scripts/test_merge_approved_prs.py'
       - 'scripts/translator.py'
       - 'scripts/translation_quality.py'
+      - 'scripts/publish_search_index.py'
       - 'scripts/test_translat*.py'
       - 'scripts/test_*.py'
   workflow_dispatch:
@@ -162,59 +163,15 @@ jobs:
           python3 /tmp/xor_encrypt.py "$KEY" "${ASSET}.gz" "${ASSET}.gz.enc"
           python3 /tmp/xor_encrypt.py "$KEY" "${COMPACT_ASSET}.gz" "${COMPACT_ASSET}.gz.enc"
           
-          # Rebuild and force-push with retries to handle concurrent updates.
-          MAX_RETRIES=20
-          RETRY_COUNT=0
-          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-            RETRY_COUNT=$((RETRY_COUNT + 1))
-            echo "Push attempt ${RETRY_COUNT}/${MAX_RETRIES}"
-
-            cd "${GITHUB_WORKSPACE}"
-            rm -rf /tmp/searchindex-repo /tmp/searchindex-backup
-            git clone --depth 1 https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git /tmp/searchindex-repo
-
-            cd /tmp/searchindex-repo
-            git config user.name "GitHub Actions"
-            git config user.email "github-actions@github.com"
-
-            # Save all current files from master branch to temp directory.
-            mkdir -p /tmp/searchindex-backup
-            cp -r * /tmp/searchindex-backup/ 2>/dev/null || true
-
-            # Create a fresh orphan branch (no history).
-            git checkout --orphan new-main
-
-            # Remove all files from git index (but keep working directory).
-            git rm -rf . 2>/dev/null || true
-
-            # Restore all files from backup (keeps all language files).
-            cp -r /tmp/searchindex-backup/* . 2>/dev/null || true
-
-            # Update English searchindex artifact.
-            cp "${GITHUB_WORKSPACE}/${ASSET}.gz.enc" "${FILENAME}.gz"
-            cp "${COMPACT_ASSET}.gz.enc" "${COMPACT_FILENAME}.gz"
-
-            git add -A
-            TIMESTAMP=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
-            git commit -m "Update searchindex files - ${TIMESTAMP}" --allow-empty
-
-            if git push -f origin new-main:master 2>&1 | tee /tmp/push_output.txt; then
-              echo "Successfully reset repository history and pushed all searchindex files"
-              break
-            fi
-
-            if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
-              if grep -q "cannot lock ref 'refs/heads/master'" /tmp/push_output.txt; then
-                echo "Concurrent update detected on remote master. Retrying..."
-              else
-                echo "Force push failed. Retrying..."
-              fi
-              sleep 1
-            else
-              echo "Failed to push after ${MAX_RETRIES} attempts"
-              exit 1
-            fi
-          done
+          # Drop the old history of the repository to keep it small. Language
+          # jobs of both books push to it at the same time; the script keeps
+          # their files and never overwrites a newer push.
+          python3 scripts/publish_search_index.py \
+            --reset-history \
+            --repo "https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git" \
+            --file "${ASSET}.gz.enc=${FILENAME}.gz" \
+            --file "${COMPACT_ASSET}.gz.enc=${COMPACT_FILENAME}.gz" \
+            --message "Update searchindex files - $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
 
       # Login in AWs
       - name: Configure AWS credentials using OIDC

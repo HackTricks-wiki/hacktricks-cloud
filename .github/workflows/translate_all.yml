@@ -22,6 +22,7 @@ on:
       - 'scripts/translation_quality.py'
       - 'scripts/check_translation_source.py'
       - 'scripts/push_branch_with_retry.sh'
+      - 'scripts/publish_search_index.py'
       - 'scripts/translator.py'
       - 'scripts/segment_translator.py'
       - 'scripts/segment_canary.py'
@@ -52,6 +53,7 @@ on:
       - 'scripts/check_translation_source.py'
       - 'scripts/test_translat*.py'
       - 'scripts/push_branch_with_retry.sh'
+      - 'scripts/publish_search_index.py'
       - 'theme/index.hbs'
       - 'theme/book.js'
       - 'theme/ht_searcher.js'
@@ -471,6 +473,7 @@ jobs:
           cp scripts/mark_unchanged_s3_files.py /tmp/mark_unchanged_s3_files.py
           cp scripts/upload_immutable_images.sh /tmp/upload_immutable_images.sh
           cp .github/build_compact_search_index.py /tmp/build_compact_search_index.py
+          cp scripts/publish_search_index.py /tmp/publish_search_index.py
           cp theme/ht_searcher.js /tmp/ht_searcher.js
           mkdir -p /tmp/immutable-images
           cp \
@@ -899,123 +902,6 @@ jobs:
                   report.write(f"- {row['language']} {row['path']} leaf {row['leaf'] or '-'}: {row['reason']}\n")
           PY
 
-      - name: Push search index to hacktricks-searchindex repo
-        if: ${{ !inputs.retry_only && !inputs.navigation_only && !inputs.landing_only }}
-        shell: bash
-        env:
-          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
-        run: |
-          set -euo pipefail
-          python /tmp/translation_backlog.py verify-publish-revision --language "$BRANCH"
-
-          ASSET="book/searchindex.js"
-          COMPACT_ASSET="/tmp/searchindex-v2.json"
-          TARGET_REPO="HackTricks-wiki/hacktricks-searchindex"
-          FILENAME="searchindex-cloud-${BRANCH}.js"
-          COMPACT_FILENAME="searchindex-cloud-v2-${BRANCH}.json"
-
-          if [ ! -f "$ASSET" ]; then
-            echo "Expected $ASSET to exist after build" >&2
-            exit 1
-          fi
-
-          TOKEN="${PAT_TOKEN}"
-          if [ -z "$TOKEN" ]; then
-            echo "No PAT_TOKEN available" >&2
-            exit 1
-          fi
-
-          # A transient network EOF must not discard a validated translation batch.
-          for attempt in 1 2 3; do
-            rm -rf /tmp/searchindex-repo
-            if git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git" /tmp/searchindex-repo; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              echo "Search index clone failed after three attempts" >&2
-              exit 1
-            fi
-            sleep "$attempt"
-          done
-          
-          # Compress the searchindex file
-          python3 /tmp/build_compact_search_index.py "$ASSET" "$COMPACT_ASSET"
-          gzip -9 -k -f "$ASSET"
-          gzip -9 -k -f "$COMPACT_ASSET"
-          
-          # Show compression stats
-          ORIGINAL_SIZE=$(wc -c < "$ASSET")
-          COMPRESSED_SIZE=$(wc -c < "${ASSET}.gz")
-          RATIO=$(awk "BEGIN {printf \"%.1f\", ($COMPRESSED_SIZE / $ORIGINAL_SIZE) * 100}")
-          echo "Compression: ${ORIGINAL_SIZE} bytes -> ${COMPRESSED_SIZE} bytes (${RATIO}%)"
-          
-          # XOR encrypt the compressed file
-          KEY='Prevent_Online_AVs_From_Flagging_HackTricks_Search_Gzip_As_Malicious_394h7gt8rf9u3rf9g'
-          cat > /tmp/xor_encrypt.py << 'EOF'
-          import sys
-          key = sys.argv[1]
-          input_file = sys.argv[2]
-          output_file = sys.argv[3]
-          with open(input_file, 'rb') as f:
-              data = f.read()
-          key_bytes = key.encode('utf-8')
-          encrypted = bytearray(len(data))
-          for i in range(len(data)):
-              encrypted[i] = data[i] ^ key_bytes[i % len(key_bytes)]
-          with open(output_file, 'wb') as f:
-              f.write(encrypted)
-          print(f"Encrypted: {len(data)} bytes")
-          EOF
-          python3 /tmp/xor_encrypt.py "$KEY" "${ASSET}.gz" "${ASSET}.gz.enc" 
-          python3 /tmp/xor_encrypt.py "$KEY" "${COMPACT_ASSET}.gz" "${COMPACT_ASSET}.gz.enc"
-          
-          # Copy ONLY the encrypted .gz version to the searchindex repo (no uncompressed .js)
-          cp "${ASSET}.gz.enc" "/tmp/searchindex-repo/${FILENAME}.gz"
-          cp "${COMPACT_ASSET}.gz.enc" "/tmp/searchindex-repo/${COMPACT_FILENAME}.gz"
-          
-          # Commit and push with retry logic resilient to concurrent writers/history rewrites
-          cd /tmp/searchindex-repo
-          git config user.name "GitHub Actions"
-          git config user.email "github-actions@github.com"
-
-          MAX_RETRIES=20
-          RETRY_COUNT=0
-          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-            RETRY_COUNT=$((RETRY_COUNT + 1))
-            echo "Push attempt ${RETRY_COUNT}/${MAX_RETRIES}"
-
-            # Rebuild commit from latest remote state each attempt.
-            git fetch origin master
-            git checkout -B master origin/master
-            cp "${GITHUB_WORKSPACE}/${ASSET}.gz.enc" "${FILENAME}.gz"
-            cp "${COMPACT_ASSET}.gz.enc" "${COMPACT_FILENAME}.gz"
-            git add "${FILENAME}.gz" "${COMPACT_FILENAME}.gz"
-
-            if git diff --staged --quiet; then
-              echo "No changes to commit"
-              break
-            fi
-
-            git commit -m "Update ${FILENAME} from hacktricks-cloud build"
-
-            if git push origin master 2>&1 | tee /tmp/push_output.txt; then
-              echo "Successfully pushed on attempt ${RETRY_COUNT}"
-              break
-            fi
-
-            if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
-              if grep -q "cannot lock ref 'refs/heads/master'" /tmp/push_output.txt; then
-                echo "Concurrent update detected on remote master. Retrying..."
-              else
-                echo "Push failed. Retrying with fresh remote state..."
-              fi
-              sleep 1
-            else
-              echo "Failed to push after ${MAX_RETRIES} attempts"
-              exit 1
-            fi
-          done
-      
       # Login in AWs
       - name: Configure AWS credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v6
@@ -1143,6 +1029,74 @@ jobs:
           aws s3 sync ./book "s3://hacktricks-cloud/$BRANCH" --delete
           bash /tmp/upload_immutable_images.sh hacktricks-cloud "$BRANCH"
           echo "Sync completed"
+
+      # Publish the pages first: a busy search index repository must not keep
+      # validated pages out of production.
+      - name: Push search index to hacktricks-searchindex repo
+        if: ${{ !inputs.retry_only && !inputs.navigation_only && !inputs.landing_only }}
+        shell: bash
+        env:
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        run: |
+          set -euo pipefail
+          python /tmp/translation_backlog.py verify-publish-revision --language "$BRANCH"
+
+          ASSET="book/searchindex.js"
+          COMPACT_ASSET="/tmp/searchindex-v2.json"
+          TARGET_REPO="HackTricks-wiki/hacktricks-searchindex"
+          FILENAME="searchindex-cloud-${BRANCH}.js"
+          COMPACT_FILENAME="searchindex-cloud-v2-${BRANCH}.json"
+
+          if [ ! -f "$ASSET" ]; then
+            echo "Expected $ASSET to exist after build" >&2
+            exit 1
+          fi
+
+          TOKEN="${PAT_TOKEN}"
+          if [ -z "$TOKEN" ]; then
+            echo "No PAT_TOKEN available" >&2
+            exit 1
+          fi
+
+          # Compress the searchindex file
+          python3 /tmp/build_compact_search_index.py "$ASSET" "$COMPACT_ASSET"
+          gzip -9 -k -f "$ASSET"
+          gzip -9 -k -f "$COMPACT_ASSET"
+          
+          # Show compression stats
+          ORIGINAL_SIZE=$(wc -c < "$ASSET")
+          COMPRESSED_SIZE=$(wc -c < "${ASSET}.gz")
+          RATIO=$(awk "BEGIN {printf \"%.1f\", ($COMPRESSED_SIZE / $ORIGINAL_SIZE) * 100}")
+          echo "Compression: ${ORIGINAL_SIZE} bytes -> ${COMPRESSED_SIZE} bytes (${RATIO}%)"
+          
+          # XOR encrypt the compressed file
+          KEY='Prevent_Online_AVs_From_Flagging_HackTricks_Search_Gzip_As_Malicious_394h7gt8rf9u3rf9g'
+          cat > /tmp/xor_encrypt.py << 'EOF'
+          import sys
+          key = sys.argv[1]
+          input_file = sys.argv[2]
+          output_file = sys.argv[3]
+          with open(input_file, 'rb') as f:
+              data = f.read()
+          key_bytes = key.encode('utf-8')
+          encrypted = bytearray(len(data))
+          for i in range(len(data)):
+              encrypted[i] = data[i] ^ key_bytes[i % len(key_bytes)]
+          with open(output_file, 'wb') as f:
+              f.write(encrypted)
+          print(f"Encrypted: {len(data)} bytes")
+          EOF
+          python3 /tmp/xor_encrypt.py "$KEY" "${ASSET}.gz" "${ASSET}.gz.enc" 
+          python3 /tmp/xor_encrypt.py "$KEY" "${COMPACT_ASSET}.gz" "${COMPACT_ASSET}.gz.enc"
+          
+          # Many jobs of both books push to this repository at the same time.
+          # The script only replaces this language's files and never overwrites
+          # a newer push; see scripts/publish_search_index.py.
+          python3 /tmp/publish_search_index.py \
+            --repo "https://x-access-token:${TOKEN}@github.com/${TARGET_REPO}.git" \
+            --file "${ASSET}.gz.enc=${FILENAME}.gz" \
+            --file "${COMPACT_ASSET}.gz.enc=${COMPACT_FILENAME}.gz" \
+            --message "Update ${FILENAME} from hacktricks-cloud build"
 
       # A completed chapter retry can redeploy its draft when that run is rerun.
       - name: Save validated translation drafts for a rerun
