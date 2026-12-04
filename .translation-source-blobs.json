@@ -15,6 +15,7 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "863c48228b2580a4293348f68fa0ed0a7513e994",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "13779e301956f4c45fbc745ecea9c0c00abcdfe6",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "3373c03332a040053538514ad82b5fa3c0c54e55",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-monitor-post-exploitation.md": "ef491edad9975ccb9792c95b29e064152aa938c9",
     "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "ba83468a7ded27bfbd093ba81ee535c0989d35e6"
   },
   "sources": {
