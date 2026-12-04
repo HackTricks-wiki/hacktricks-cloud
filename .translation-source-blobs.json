@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "segment_outputs": {
+    "src/pentesting-cloud/aws-security/aws-basic-information/README.md": "a1fa3072dfc3f4985be36b28ef2e48047b51d76a",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudformation-persistence/README.md": "0d96001e5ebf63242f9168307e1807848fc8558a",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-cloudwatch-persistence/README.md": "d1274a8895fa97b27bc5e6a0902ad56424d3bf14",
     "src/pentesting-cloud/aws-security/aws-persistence/aws-config-persistence/README.md": "5a88280cce4798b4c07b7d2e15c4f8bd2094e167",
@@ -14,8 +15,20 @@
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-config-post-exploitation/README.md": "e22f8cf102baab9a5a8ff9900a6060fba48827ed",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-guardduty-post-exploitation/README.md": "50a34ec32727f21d58ceefb1e52879afeffb5174",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-inspector-post-exploitation/README.md": "7e7478884eb175a12502360855c3184ef3d8a78d",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-invoicing-and-billing-post-exploitation/README.md": "8a3d09851f5fd74ca886b9803b0790f30d1445f8",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-q-business-post-exploitation/README.md": "335389d030501bc39f2c93602a297e29698aea4e",
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-route53-arc-routing-control-post-exploitation/README.md": "ec11f7920735e3882bec8b43ca453c4ea574d4c1",
     "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-security-hub-post-exploitation/README.md": "d0fa71021b26303177ee8924c145d49672268573",
-    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "e25de76b427a2df8a05807bf281dc7cddf6ff78d"
+    "src/pentesting-cloud/aws-security/aws-post-exploitation/aws-vpn-post-exploitation/README.md": "439aa2d3fc97ccf8f095c8ba5c52eb0560a4baec",
+    "src/pentesting-cloud/aws-security/aws-services/aws-odb-enum.md": "f524a014f2a71c9b2b42615d62052bc3ffea2c74",
+    "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-elb-unauthenticated-access/README.md": "e97d12d45ba0c3668c16c9ae51be63588024d269",
+    "src/pentesting-cloud/aws-security/aws-unauthenticated-enum-access/aws-invoicing-and-billing-unauthenticated-access/README.md": "a079d1cfe2fc71515f082d1fca4555f8e8586bae",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-azure-ai-foundry-post-exploitation.md": "90cea46eb091016f9828d8e30491ded7e281ffab",
+    "src/pentesting-cloud/azure-security/az-post-exploitation/az-vms-and-network-post-exploitation.md": "e25de76b427a2df8a05807bf281dc7cddf6ff78d",
+    "src/pentesting-cloud/azure-security/az-services/az-defender-for-cloud.md": "757c989b08459a86c128da6b6476be5559a0ad68",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-agent-registry-privesc.md": "bc392ee4f8e3998e5a3d3b2e5260dd9b4c622f88",
+    "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-misc-perms-privesc.md": "7b059fca52d1e6f88744f737b6bf4c58e5dd0ca2",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/README.md": "81f9175643af49a517bdee06e3250490754bff53"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
