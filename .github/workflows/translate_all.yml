@@ -973,49 +973,46 @@ jobs:
           cp "${ASSET}.gz.enc" "/tmp/searchindex-repo/${FILENAME}.gz"
           cp "${COMPACT_ASSET}.gz.enc" "/tmp/searchindex-repo/${COMPACT_FILENAME}.gz"
           
-          # Commit and push with retry logic resilient to concurrent writers/history rewrites
+          # Commit and push. Every attempt rebuilds the commit on the latest remote
+          # master, so concurrent writers and orphan resets by build_master.yml are
+          # harmless. GitHub sometimes rejects packs for a few minutes
+          # ("remote unpack failed: index-pack failed"), so back off with jitter
+          # instead of burning every attempt in a couple of minutes.
           cd /tmp/searchindex-repo
           git config user.name "GitHub Actions"
           git config user.email "github-actions@github.com"
 
-          MAX_RETRIES=20
-          RETRY_COUNT=0
-          while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
-            RETRY_COUNT=$((RETRY_COUNT + 1))
-            echo "Push attempt ${RETRY_COUNT}/${MAX_RETRIES}"
-
-            # Rebuild commit from latest remote state each attempt.
-            git fetch origin master
-            git checkout -B master origin/master
+          publish_attempt() {
+            git fetch --depth 1 origin master || return 1
+            git checkout -q -f -B master FETCH_HEAD || return 1
             cp "${GITHUB_WORKSPACE}/${ASSET}.gz.enc" "${FILENAME}.gz"
             cp "${COMPACT_ASSET}.gz.enc" "${COMPACT_FILENAME}.gz"
             git add "${FILENAME}.gz" "${COMPACT_FILENAME}.gz"
-
             if git diff --staged --quiet; then
               echo "No changes to commit"
+              return 0
+            fi
+            git commit -q -m "Update ${FILENAME} from ${GITHUB_REPOSITORY#*/} build" || return 1
+            git push origin master:master
+          }
+
+          MAX_RETRIES=20
+          for ((attempt = 1; attempt <= MAX_RETRIES; attempt++)); do
+            echo "Push attempt ${attempt}/${MAX_RETRIES}"
+            if publish_attempt; then
+              echo "Search index published on attempt ${attempt}"
               break
             fi
-
-            git commit -m "Update ${FILENAME} from hacktricks-cloud build"
-
-            if git push origin master 2>&1 | tee /tmp/push_output.txt; then
-              echo "Successfully pushed on attempt ${RETRY_COUNT}"
-              break
-            fi
-
-            if [ $RETRY_COUNT -lt $MAX_RETRIES ]; then
-              if grep -q "cannot lock ref 'refs/heads/master'" /tmp/push_output.txt; then
-                echo "Concurrent update detected on remote master. Retrying..."
-              else
-                echo "Push failed. Retrying with fresh remote state..."
-              fi
-              sleep 1
-            else
-              echo "Failed to push after ${MAX_RETRIES} attempts"
+            if [ "$attempt" -eq "$MAX_RETRIES" ]; then
+              echo "Failed to push after ${MAX_RETRIES} attempts" >&2
               exit 1
             fi
+            delay=$(( 5 * (1 << (attempt < 5 ? attempt - 1 : 4)) ))
+            delay=$(( (delay > 60 ? 60 : delay) + RANDOM % 10 ))
+            echo "Push failed; retrying from fresh remote state in ${delay}s"
+            sleep "$delay"
           done
-      
+
       # Login in AWs
       - name: Configure AWS credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v6
