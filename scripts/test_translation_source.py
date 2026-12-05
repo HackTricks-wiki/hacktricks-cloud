@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_translation_source import malformed_sources, missing_local_images, visible_bold_sources
+from check_translation_source import (
+    malformed_sources, missing_local_images, punctuation_bold_sources, visible_bold_sources,
+)
 
 
 class TranslationSourceTests(unittest.TestCase):
@@ -18,6 +20,15 @@ class TranslationSourceTests(unittest.TestCase):
             guide = root / "guide.md"
             guide.write_text("Open [**guide**](guide.md)** :**.\n\n```text\n** code **\n```\n")
             self.assertEqual(visible_bold_sources(root), [(guide, 2)])
+
+    def test_punctuation_only_bold_is_reported_outside_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guide = root / "guide.md"
+            guide.write_text(
+                "Use [**objection**](o.md)**:** `run`.\n\nKeep **bold:** and `**:**`.\n\n```text\n**:**\n```\n"
+            )
+            self.assertEqual(punctuation_bold_sources(root), [(guide, 1)])
 
     def test_missing_local_image_is_reported_without_flagging_existing_assets(self):
         with tempfile.TemporaryDirectory() as directory:
