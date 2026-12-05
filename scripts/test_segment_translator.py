@@ -415,6 +415,19 @@ class SegmentTranslatorTests(unittest.TestCase):
                           if message["role"] == "system")
         self.assertIn("Keep some translated prose outside", system)
 
+    def test_wrong_language_retry_does_not_echo_rejected_foreign_prose(self):
+        segment = plan_page("The operator opened a shell in the container.\n").segments[0]
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        rejected = "Käyttäjä avasi komentotulkin säiliössä."
+        request_segments(client, "gpt-6-luna", "Italian", [segment],
+                         feedback="wrong language", previous=rejected)
+        messages = completions.requests[0]["messages"]
+        system = " ".join(message["content"] for message in messages if message["role"] == "system")
+        self.assertIn("afresh into Italian", system)
+        self.assertNotIn(rejected, system)
+        self.assertNotIn("Previous response:", system)
+
     def test_retry_names_missing_bold_and_punctuation_only_tags(self):
         source = ("Use **@import** with **blind page CSS** "
                   "[**blind-css-exfiltration**](https://example.test/tool)**.**")
