@@ -2302,14 +2302,22 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             "<aN> pair, and translate the link label separately."
             if "emptied prose in Markdown paragraphs" in feedback else ""
         )
+        # Echoing a rejected foreign-language answer can anchor the next attempt
+        # in that language. For this failure, start fresh from the English row.
+        language_guidance = (
+            f"Translate the source text afresh into {language}, not the language of the rejected answer. "
+            if feedback == "wrong language" else ""
+        )
+        previous_response = "" if feedback == "wrong language" else f"Previous response: {(previous or '')[:500]}"
         messages.append({"role": "system", "content": (
             f"A previous translation failed validation: {feedback[:300]}. "
+            f"{language_guidance}"
             "Correct only that segment. Keep every protected tag and Markdown delimiter, preserving the "
             "exact source nesting hierarchy of paired tags even when you reorder sibling phrases; do not "
             "move a nested tag outside its source parent or nest sibling pairs. Keep inline code and link "
             "targets attached to their source phrases. "
             f"{missing_guidance}{link_guidance} "
-            f"Previous response: {(previous or '')[:500]}"
+            f"{previous_response}"
         )})
     if review_copies:
         messages.append({"role": "system", "content": COPY_REVIEW.format(language=language)})
