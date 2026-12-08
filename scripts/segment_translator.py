@@ -407,7 +407,9 @@ COMMAND_PLACEHOLDER = re.compile(r"(?:--?[A-Za-z0-9-]+=)?\\?<[A-Za-z0-9_./-]+>")
 COMMAND_OPTIONAL = re.compile(r"\\?\[[A-Za-z0-9_./-]+\\?\]")
 
 
-REFERENCE_LEAF = re.compile(r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://[^\s()]+)\)")
+REFERENCE_LEAF = re.compile(
+    r"\[[0-9]+\] \[(?P<label>[^\]]+)\]\((?P<url>https?://(?:[^\s()]|\([^()\s]*\))+)\)"
+)
 FILE_NAME = re.compile(r"(?<![\w.])[A-Za-z0-9_-]+\.[A-Za-z][A-Za-z0-9]{0,5}(?![\w.])")
 # An API operation name such as CreateProcessingJob: two or more capitalized parts.
 API_OPERATION = re.compile(r"(?<![\w.])[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?![\w.])")
@@ -461,7 +463,17 @@ def cited_command_reference(segment: Segment) -> bool:
     still needs a translation.
     """
     match = REFERENCE_LEAF.fullmatch(segment.original.strip())
-    if not match or not re.fullmatch(rf"(?:{CLI_PROGRAMS})(?: [a-z0-9][a-z0-9-]*)+", match["label"]):
+    if not match:
+        return False
+    # Older Microsoft command manuals use opaque article IDs and even a
+    # parenthesized version suffix. The command cannot be checked against the
+    # URL slug, but these exact net subcommands are syntax, not English prose.
+    net_command = (r"Microsoft Learn - Net (?:accounts|computer|config|continue|file|group|help|"
+                   r"localgroup|pause|session|share|start|statistics|stop|time|use|user|view)")
+    if (re.fullmatch(net_command, match["label"], re.I)
+            and re.match(r"https://learn\.microsoft\.com/", match["url"], re.I)):
+        return True
+    if not re.fullmatch(rf"(?:{CLI_PROGRAMS})(?: [a-z0-9][a-z0-9-]*)+", match["label"]):
         return False
     last = match["url"].split("#", 1)[0].split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
     words = re.split(r"[ _-]+", match["label"])

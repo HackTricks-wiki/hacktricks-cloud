@@ -1191,6 +1191,26 @@ class SegmentTranslatorTests(unittest.TestCase):
         source = "- [9] [gcloud workstations configs create](https://example.test/gcloud)\n"
         self.assertEqual(plan_page(source).segments, ())
 
+    def test_legacy_microsoft_net_command_citation(self):
+        url = ("https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/"
+               "windows-server-2012-r2-and-2012/cc725622(v=ws.11)")
+        source = f"[7] [Microsoft Learn - Net localgroup]({url})"
+        segment = plan_page(source).segments[0]
+        for language in ("af", "es", "ja"):
+            self.assertEqual(validate_segment(segment, segment.masked, language), (True, ""))
+        completions = FakeCompletions(lambda _ident, text, _attempt: text)
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, stats = translate_page(source, "af", "test-model", client)
+        self.assertEqual(output, source)
+        self.assertEqual(stats["retried"], 0)
+        for label in ("Microsoft Learn - Net localgroup security guide",
+                      "Microsoft Learn - Managing local groups"):
+            prose = plan_page(f"[7] [{label}]({url})").segments[0]
+            self.assertEqual(validate_segment(prose, prose.masked, "af"),
+                             (False, "English prose copied"))
+        other = plan_page("[7] [Microsoft Learn - Net localgroup](https://example.test/a)").segments[0]
+        self.assertEqual(validate_segment(other, other.masked, "af"), (False, "English prose copied"))
+
     def test_bare_technical_identifier_is_not_sent_as_english_prose(self):
         self.assertEqual(plan_page("roles/iam.serviceAccountTokenCreator\n").segments, ())
         self.assertEqual(plan_page("compute.instances.get\n").segments, ())
