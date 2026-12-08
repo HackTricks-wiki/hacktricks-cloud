@@ -12,7 +12,6 @@ critical_exact:
 - backup:PutBackupVaultAccessPolicy
 - batch:SubmitJob
 - codebuild:StartCommandExecution
-- codeartifact:GetAuthorizationToken
 - cognito-identity:UpdateIdentityPool
 - docdb-elastic:UpdateCluster
 - dsql:PutClusterPolicy
@@ -113,6 +112,7 @@ critical_exact:
 medium_override_exact:
 - ecr:GetAuthorizationToken
 - ecr-public:GetAuthorizationToken
+- codeartifact:GetAuthorizationToken
 - ecs-mcp:InvokeReadOnlyTools
 - ecs-mcp:UseMcp
 - eks-mcp:CallPrivilegedTool
@@ -546,7 +546,6 @@ high_override_exact:
 - cloudfront:ListDistributions
 - cloudtrail:LookupEvents
 - ce:GetCostAndUsage
-- codeartifact:GetAuthorizationToken
 - codeartifact:GetPackageVersionAsset
 - codecommit:GetBlob
 - codecommit:GetCommit
@@ -1138,6 +1137,7 @@ severity_overrides:
   cloudwatch:StopMetricStreams: medium
   cloudwatch:UpdateAlert: medium
   cloudwatch:UpdateIntegration: medium
+  codeartifact:GetAuthorizationToken: medium
   codeartifact:PutRepositoryPermissionsPolicy: high
   codebuild:DeleteProject: medium
   codebuild:DeleteSourceCredentials: medium
@@ -12289,6 +12289,7 @@ permission_categories:
   - codeartifact:DeleteRepositoryPermissionsPolicy
   - codeartifact:DisassociateExternalConnection
   - codeartifact:DisposePackageVersions
+  - codeartifact:GetAuthorizationToken
   - codeartifact:PublishPackageVersion
   - codeartifact:PutDomainPermissionsPolicy
   - codeartifact:PutPackageMetadata
@@ -21655,7 +21656,6 @@ permission_categories:
   - cloudwatch:GetSpaceCredentialsForOrganization
   - cloudwatch:Link
   - cloudwatch:SetAlarmState
-  - codeartifact:GetAuthorizationToken
   - codeartifact:GetPackageVersionAsset
   - codeartifact:PutRepositoryPermissionsPolicy
   - codebuild:BatchGetBuilds
@@ -22857,8 +22857,6 @@ combinations:
   - - sts:AssumeRole
   - - sts:AssumeRoleWithSAML
   - - sts:AssumeRoleWithWebIdentity
-  - - codeartifact:GetAuthorizationToken
-    - sts:GetServiceBearerToken
   - - bedrock-agentcore:GetWorkloadAccessTokenForUserId
     - bedrock-agentcore:GetResourceApiKey
     - secretsmanager:GetSecretValue
@@ -22894,6 +22892,12 @@ combinations:
   - - sts:AssumeRoot
   - - bedrock-agentcore:InvokeAgentRuntimeCommand
   high:
+  - - codeartifact:GetAuthorizationToken
+    - sts:GetServiceBearerToken
+    - codeartifact:ReadFromRepository
+  - - codeartifact:GetAuthorizationToken
+    - sts:GetServiceBearerToken
+    - codeartifact:PublishPackageVersion
   - - partnercentral:GetBenefitAllocation
   - - securityagent:BatchGetFindings
   - - redshift-data:GetStatementResult

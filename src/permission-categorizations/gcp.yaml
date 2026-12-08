@@ -213,6 +213,7 @@ high_exact:
 - vmwareengine.privateClouds.showVcenterCredentials
 medium_exact:
 - alloydb.instances.executeSql
+- dataproc.operations.setIamPolicy
 - apikeys.keys.undelete
 - artifactregistry.files.download
 - backupdr.bvdataSources.fetchAccessToken
@@ -285,6 +286,9 @@ medium_exact:
 - storage.objects.update
 - transferappliance.credentials.get
 low_exact:
+- compute.globalOperations.setIamPolicy
+- compute.regionOperations.setIamPolicy
+- compute.zoneOperations.setIamPolicy
 - cloudasset.assets.listSecretManagerSecretVersions
 - cloudasset.assets.listSecretManagerSecrets
 - iam.googleapis.com/oauthClientCredentials.get
@@ -395,6 +399,10 @@ sensitive_read_keywords: []
 severity_overrides:
   agentidentity.authProviders.retrieveCredentials: high
   agentidentity.authProviders.update: high
+  compute.globalOperations.setIamPolicy: low
+  compute.regionOperations.setIamPolicy: low
+  compute.zoneOperations.setIamPolicy: low
+  dataproc.operations.setIamPolicy: medium
   clouddeploy.deployPolicies.setIamPolicy: critical
   contactcenterinsights.datasetConversations.list: high
   geminicloudassist.investigationRevisions.list: high
@@ -2707,6 +2715,7 @@ permission_categories:
   - compute.globalNetworkEndpointGroups.listTagBindings
   - compute.globalOperations.get
   - compute.globalOperations.getIamPolicy
+  - compute.globalOperations.setIamPolicy
   - compute.globalOperations.list
   - compute.globalPublicDelegatedPrefixes.get
   - compute.globalPublicDelegatedPrefixes.list
@@ -2827,6 +2836,7 @@ permission_categories:
   - compute.regionNotificationEndpoints.list
   - compute.regionOperations.get
   - compute.regionOperations.getIamPolicy
+  - compute.regionOperations.setIamPolicy
   - compute.regionOperations.list
   - compute.regionSecurityPolicies.get
   - compute.regionSecurityPolicies.list
@@ -2946,6 +2956,7 @@ permission_categories:
   - compute.vpnTunnels.listTagBindings
   - compute.zoneOperations.get
   - compute.zoneOperations.getIamPolicy
+  - compute.zoneOperations.setIamPolicy
   - compute.zoneOperations.list
   - compute.zones.get
   - compute.zones.list
@@ -8314,6 +8325,7 @@ permission_categories:
   - dataproc.nodeGroups.update
   - dataproc.operations.cancel
   - dataproc.operations.delete
+  - dataproc.operations.setIamPolicy
   - dataproc.sessionTemplates.delete
   - dataproc.sessionTemplates.update
   - dataproc.sessions.delete
@@ -11229,7 +11241,6 @@ permission_categories:
   - compute.disks.setIamPolicy
   - compute.firewallPolicies.setIamPolicy
   - compute.futureReservations.setIamPolicy
-  - compute.globalOperations.setIamPolicy
   - compute.images.setIamPolicy
   - compute.instanceTemplates.setIamPolicy
   - compute.instances.osAdminLogin
@@ -11249,14 +11260,12 @@ permission_categories:
   - compute.recoverableSnapshots.setIamPolicy
   - compute.regionBackendServices.setIamPolicy
   - compute.regionFirewallPolicies.setIamPolicy
-  - compute.regionOperations.setIamPolicy
   - compute.resourcePolicies.setIamPolicy
   - compute.securityPolicies.setIamPolicy
   - compute.serviceAttachments.setIamPolicy
   - compute.snapshots.setIamPolicy
   - compute.storagePools.setIamPolicy
   - compute.subnetworks.setIamPolicy
-  - compute.zoneOperations.setIamPolicy
   - config.deployments.setIamPolicy
   - connectors.connections.setIamPolicy
   - connectors.customConnectorVersions.setIamPolicy
@@ -11321,7 +11330,6 @@ permission_categories:
   - dataproc.autoscalingPolicies.setIamPolicy
   - dataproc.clusters.setIamPolicy
   - dataproc.jobs.setIamPolicy
-  - dataproc.operations.setIamPolicy
   - dataproc.workflowTemplates.setIamPolicy
   - datastream.connectionProfiles.setIamPolicy
   - datastream.privateConnections.setIamPolicy
