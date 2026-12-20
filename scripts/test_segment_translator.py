@@ -14,7 +14,7 @@ from segment_translator import (
     normalize_edge_whitespace, normalize_fragment_boundaries, render_translated_segment,
     restore_tag_boundary_spaces, url_identifier_title, tag_inline, translate_page, unmask_inline,
     validate_segment, request_segments, technical_literal_copy, foreign_quoted_names, IMAGE_ALT_CHANGED,
-    SPANISH_LEAF, spanish_leaf, identifier_name_copy, identifier_token,
+    SPANISH_LEAF, spanish_leaf, identifier_name_copy, identifier_token, keep_reference_number,
 )
 from translation_quality import copied_prose, copied_reader_labels, markdown_problems, reader_text
 from translator import check_page_structure
@@ -2130,6 +2130,19 @@ class InsistedUnchangedCopyTests(unittest.TestCase):
                     .replace("Tool", "Інструмент").replace("Use", "Використання"))
                 label = re.search(r"\]? ?\[([^\]]+)\]\(http", source)[1]
                 self.assertIn(f"[{label}](http", output)
+
+    def test_reference_number_in_native_digits_is_written_back(self):
+        # Hindi wave 50628835702: retries wrote "[9]" as "[९]", so the reference check
+        # rejected the unchanged name on every attempt.
+        source = "## References\n\n- [9] [John the Ripper](https://github.com/openwall/john)\n"
+        completions = FakeCompletions(lambda _ident, text, attempt: text.replace("References", "संदर्भ")
+                                      if attempt == 1 else text.replace(">9<", ">९<"))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+        output, _stats = translate_page(source, "hi", "gpt-6-luna", client)
+        self.assertIn("- [9] [John the Ripper](https://github.com/openwall/john)", output)
+        segment = plan_page("- [9] [John the Ripper](https://github.com/openwall/john)\n").segments[0]
+        self.assertEqual(keep_reference_number(segment, "<x0/>१०<x1/> <a2>John the Ripper</a2>"),
+                         "<x0/>10<x1/> <a2>John the Ripper</a2>")
 
     def test_linked_english_titles_are_not_kept_unchanged(self):
         for source in ("- [Managing the protected branches](https://docs.github.com/x)\n",

@@ -1958,6 +1958,27 @@ def normalize_edge_whitespace(segment: Segment, masked: str) -> str:
     return leading + masked.strip() + trailing
 
 
+def keep_reference_number(segment: Segment, masked: str) -> str:
+    """Write the "[N]" number of a references entry back in ASCII digits.
+
+    On retries the Hindi model wrote "[9] [John the Ripper](...)" as
+    "<x0/>९<x1/> ...", so the reference check rejected an otherwise unchanged
+    entry on every attempt (HackTricks wave 50628835702). The number is part
+    of the citation anchor, so it is never translated; int() reads any
+    Unicode decimal digits. A different number is still rejected.
+    """
+    if not segment.tagged or not REFERENCE_SEGMENT.fullmatch(segment.original.strip()):
+        return masked
+    match = re.match(r"\s*<x\d+/>([^<]+)<x\d+/>", masked)
+    if not match:
+        return masked
+    try:
+        number = str(int(match[1].strip()))
+    except ValueError:
+        return masked
+    return masked[:match.start(1)] + number + masked[match.end(1):]
+
+
 def keep_terminal_hard_break(segment: Segment, masked: str) -> str:
     """Put a leaf's closing hard break back at the end of the translation.
 
@@ -2463,6 +2484,7 @@ def review_unchanged_copies(client, model: str, language: str, copies: list[Segm
         candidate = normalize_edge_whitespace(segment, answers[segment.ident])
         candidate = restore_tag_boundary_spaces(segment, candidate)
         candidate = escape_new_block_marker(segment, candidate)
+        candidate = keep_reference_number(segment, candidate)
         if not validate_segment(segment, candidate, language)[0]:
             continue
         translated[segment.ident] = render_translated_segment(segment, candidate)
@@ -2529,6 +2551,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                 candidate = normalize_edge_whitespace(segment, candidate)
                 candidate = restore_tag_boundary_spaces(segment, candidate)
                 candidate = escape_new_block_marker(segment, candidate)
+                candidate = keep_reference_number(segment, candidate)
                 valid, reason = validate_segment(segment, candidate, language)
                 if not valid:
                     attempts.append((reason, candidate[:500]))
@@ -2546,6 +2569,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = normalize_edge_whitespace(segment, candidate)
                         candidate = restore_tag_boundary_spaces(segment, candidate)
                         candidate = escape_new_block_marker(segment, candidate)
+                        candidate = keep_reference_number(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
                             attempts.append((reason, candidate[:500]))
@@ -2565,6 +2589,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                         candidate = normalize_edge_whitespace(segment, candidate)
                         candidate = restore_tag_boundary_spaces(segment, candidate)
                         candidate = escape_new_block_marker(segment, candidate)
+                        candidate = keep_reference_number(segment, candidate)
                         valid, reason = validate_segment(segment, candidate, language)
                         if not valid:
                             attempts.append((reason, candidate[:500]))
@@ -2593,6 +2618,7 @@ def translate_page(source: str, language: str, model: str, client, *, fallback_m
                     candidate = normalize_edge_whitespace(plain_segment, candidate)
                     candidate = restore_tag_boundary_spaces(plain_segment, candidate)
                     candidate = escape_new_block_marker(plain_segment, candidate)
+                    candidate = keep_reference_number(plain_segment, candidate)
                     valid, reason = validate_segment(plain_segment, candidate, language)
                 except (ValueError, KeyError) as error:
                     valid, reason = False, str(error)
