@@ -2384,6 +2384,38 @@ def returned_unchanged(segment: Segment, masked: str | None) -> bool:
     return syntax.sub("", segment.masked).strip() == syntax.sub("", masked).strip()
 
 
+# A leaf that is only one link, optionally after a "[N]" reference number and
+# before citation markers: "<a0>John the Ripper jumbo</a0>",
+# "<x0/>9<x1/> <a2>John the Ripper</a2>", "<a0>IBM X-Force Exchange</a0> <x2/>".
+LINKED_NAME_LEAF = re.compile(r"(?:<x\d+/>\d+<x\d+/>\s*)?<a(\d+)>([^<>]+)</a\1>(?:\s*<x\d+/>)*")
+
+
+def linked_name_leaf(segment: Segment) -> bool:
+    """Return True when the leaf is a short link label written like a name.
+
+    Tool and product links such as "[John the Ripper](...)" or "[IBM X-Force
+    Exchange](...)" contain English function words or common words, so the
+    names-only rule in insisted_unchanged() rejected them in every language
+    (HackTricks main waves since 49125681323). A label of at most five words
+    whose first word and most of its content words start with a capital
+    letter or digit is a name. A lower-case title such as "Managing the
+    protected branches" or a sentence still needs a translation.
+    """
+    if not segment.tagged:
+        return False
+    match = LINKED_NAME_LEAF.fullmatch(segment.masked.strip())
+    if not match:
+        return False
+    label = match[2].strip()
+    # Numbers and dashes ("RFC 9110, section 7.6.1 — Connection") are not words.
+    words = [word.strip(",()\"'") for word in label.split() if re.search(r"[^\W\d_]", word)]
+    if not 1 <= len(words) <= 5 or not label[0].isupper() or re.search(r"[.!?:;]$", label):
+        return False
+    content = [word for word in words if word.casefold() not in ENGLISH_FUNCTION_WORDS]
+    named = [word for word in content if word[:1].isupper() or word[:1].isdigit()]
+    return bool(content and 2 * len(named) > len(content))
+
+
 def insisted_unchanged(segment: Segment, masked: str | None, language: str, attempts) -> bool:
     """Accept a leaf the model returned unchanged on every attempt.
 
@@ -2392,14 +2424,16 @@ def insisted_unchanged(segment: Segment, masked: str | None, language: str, atte
     names-only rule. When at least three attempts all return the source
     unchanged and that is their only problem, the leaf is kept if it reads as
     names: no English function words and mostly words that are not common
-    English, so "Hello wonderful world" is still rejected. Every other
-    copied-English check still applies.
+    English, so "Hello wonderful world" is still rejected. A leaf that is
+    only a short linked name (see linked_name_leaf) skips the word rule.
+    Every other copied-English check still applies.
     """
     syntax = TAG_TOKEN if segment.tagged else MARKER
     visible = re.sub(r"<c(\d+)>.*?</c\1>", " ", segment.masked, flags=re.S) if segment.tagged else segment.masked
     words = [word.casefold() for word in re.findall(r"[A-Za-z]{2,}", syntax.sub(" ", visible))]
-    if (not words or not ENGLISH_FUNCTION_WORDS.isdisjoint(words)
-            or 2 * sum(word in COMMON_ENGLISH_WORDS for word in words) >= len(words)):
+    if not words or (not linked_name_leaf(segment)
+                     and (not ENGLISH_FUNCTION_WORDS.isdisjoint(words)
+                          or 2 * sum(word in COMMON_ENGLISH_WORDS for word in words) >= len(words))):
         return False
     return (len(attempts) >= 3 and returned_unchanged(segment, masked)
             and all(returned_unchanged(segment, text) for _reason, text in attempts
