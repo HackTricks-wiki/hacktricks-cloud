@@ -2112,6 +2112,32 @@ class InsistedUnchangedCopyTests(unittest.TestCase):
             source, lambda _ident, text, attempt: text if attempt == 1 else "# Привіт, чудовий світе")
         self.assertIn("Привіт", output)
 
+    def test_linked_tool_names_returned_unchanged_on_every_attempt_are_kept(self):
+        # HackTricks main waves 49125681323 to 50624954750 rejected these leaves in every
+        # language: "the", "Exchange" and "Force" made the linked names look like English prose.
+        for source in ("| Tool | Use |\n| --- | --- |\n"
+                       "| [John the Ripper jumbo](https://github.com/openwall/john) | Passwort |\n",
+                       "## References\n\n- [9] [John the Ripper](https://github.com/openwall/john)\n",
+                       "- [IBM X-Force Exchange](https://exchange.xforce.ibmcloud.com/) "
+                       "<sup>[[16]](#references)</sup>\n",
+                       "## References\n\n- [3] [Have I Been Pwned](https://haveibeenpwned.com/)\n",
+                       "- [Hak5 WiFi Pineapple](https://docs.hak5.org/wifi-pineapple/)\n",
+                       "## References\n\n- [2] [RFC 9110, section 7.6.1 — Connection]"
+                       "(https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1)\n"):
+            with self.subTest(source=source):
+                (output, _stats), _ = self.translate(
+                    source, lambda _ident, text, _attempt: text.replace("References", "Посилання")
+                    .replace("Tool", "Інструмент").replace("Use", "Використання"))
+                label = re.search(r"\]? ?\[([^\]]+)\]\(http", source)[1]
+                self.assertIn(f"[{label}](http", output)
+
+    def test_linked_english_titles_are_not_kept_unchanged(self):
+        for source in ("- [Managing the protected branches](https://docs.github.com/x)\n",
+                       "- [Read the logs for the target account](https://example.com/)\n",
+                       "- [See the docs.](https://example.com/)\n"):
+            with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "failed after targeted retries"):
+                self.translate(source)
+
     def test_common_english_words_are_never_kept_unchanged(self):
         for source in ("# Hello wonderful world\n", "## Useful Network Commands\n",
                        "Read the logs for the target account\n"):
