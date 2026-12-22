@@ -34,7 +34,9 @@
     "src/pentesting-cloud/gcp-security/gcp-basic-information/README.md": "b72a417178a8d36d87d5eb4dc5256a61cd7b1061",
     "src/pentesting-cloud/gcp-security/gcp-persistence/gcp-non-svc-persistence.md": "9b0a3693355b2718c7ee715bd81ea76b3439a05d",
     "src/pentesting-cloud/gcp-security/gcp-privilege-escalation/gcp-certificate-authority-service-privesc.md": "25b6f902ba078ac1be6463d3160c0c392d82bcf1",
-    "src/pentesting-cloud/kubernetes-security/kubernetes-hardening/README.md": "4772d2d2f68245e3a62d303c2b8453ef44578f86"
+    "src/pentesting-cloud/kubernetes-security/kubernetes-hardening/README.md": "4772d2d2f68245e3a62d303c2b8453ef44578f86",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/node-post-exploitation.md": "074687f3c629bac156209c27495ceae6cacfa89c",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-unauthenticated-access/README.md": "a9e2c69f4cab5dae4f1af9d5f7462670da0f58a7"
   },
   "sources": {
     "src/README.md": "d917793c01a666a29ec65dbe9f128e069827373d",
@@ -1801,7 +1803,7 @@
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/kubernetes-namespace-escalation.md": "e774e280264f6e7633834d9d363a82397bb537d5",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/kubernetes-pivoting-to-clouds.md": "d37c07dc2b06a21d277d441717ae33973ebb9377",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/kyverno-bypass.md": "9d2e16fb5e33a169cb281357237f63534f0cce31",
-    "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/node-post-exploitation.md": "280fa1e5355a546fcbba18466ba8cc4baee2ffab",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/node-post-exploitation.md": "2205571f5a99ea50288ac946b704d1630327e6ed",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/opa-gatekeeper-bypass.md": "ecb4b702bbcc4ebabf93d1dccee5b783c80f9eb0",
     "src/pentesting-cloud/kubernetes-security/kubernetes-post-exploitation/secrets-and-configmaps.md": "a4da1cea2276b588e763ae4b81a3dc8391b8a5dc",
     "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/README.md": "a1daabbde07377d0c8bee515754527c1a40d9b98",
@@ -1821,7 +1823,7 @@
     "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/storage-and-networking.md": "058d59de078d144190576ca98311a1d808621d22",
     "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/validating-admission-policies.md": "dc5eeb6ab9c8b339b90962aae6c3d8078dda3756",
     "src/pentesting-cloud/kubernetes-security/kubernetes-privilege-escalation/workload-and-pod-access.md": "f9c5d1b37b756e7969bc638551bc8e3abfa1cb79",
-    "src/pentesting-cloud/kubernetes-security/kubernetes-unauthenticated-access/README.md": "6b55839ff404ee39e7c5ffd85bd8e74031c9a3b2",
+    "src/pentesting-cloud/kubernetes-security/kubernetes-unauthenticated-access/README.md": "a794e2a0fef3f091228bb0d6f1a385d2f30c15a2",
     "src/pentesting-cloud/kubernetes-security/kubernetes-unauthenticated-access/kubelet-authentication-and-authorization.md": "40cc86cc8a5a98a69041c44e8a9858e591dc97b4",
     "src/pentesting-cloud/kubernetes-security/permission-risk-categorizations.md": "6558177107f1490cb19be1975c16ed8078f99d07",
     "src/pentesting-cloud/kubernetes-security/spiffe-spire-workload-identity-spoofing.md": "9bc2525ba1e0bade361effe9cd41bd5149ec76de",
