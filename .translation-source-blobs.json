@@ -88,7 +88,6 @@
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-kubernetes-privesc.md": "c6316a8ad5cfe53b48240e00532fc2fa9039a253",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-logic-apps-privesc.md": "723cb3e5090b436e2365f6cd74bcad7c9439afd9",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-machine-learning-privesc.md": "6c4690f0eacfe6b5d1b9fa4e51ae14e08056f99e",
-    "src/pentesting-cloud/azure-security/az-privilege-escalation/az-postgresql-privesc.md": "9ac7417026fccf8fdf807c8085a426af471cca1a",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-purview-privesc.md": "95edb4b73b148084bae2092803e56eab37a44460",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-service-fabric-privesc.md": "ffd2386f97572204a85b46698f03fbc3d846249b",
     "src/pentesting-cloud/azure-security/az-privilege-escalation/az-video-indexer-privesc.md": "856397fab4938724849e96565b404804a6434dcd",
