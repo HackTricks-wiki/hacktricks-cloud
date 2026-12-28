@@ -1809,6 +1809,15 @@ class IdentifierNameCopyTests(unittest.TestCase):
 
 
 class WaveRejectShapeTests(unittest.TestCase):
+    def test_literal_operands_and_model_labels(self):
+        for source in ('dd if=input.txt of=output.txt bs=1 skip="$offset"', 'Nice Flo 12bit_433'):
+            segment = plan_page(source + "\n").segments[0]
+            self.assertEqual(validate_segment(segment, segment.masked, "it"), (True, ""), source)
+        for source in ("dd if=input.txt to copy the file", "dd if=input.txt note=details",
+                       "Nice Flo 12bit_433 is the name of the device", "Nice weather today"):
+            segment = plan_page(source + "\n").segments[0]
+            self.assertFalse(validate_segment(segment, segment.masked, "it")[0], source)
+
     # Rejected leaves from main wave 47147961975.
     def test_bold_ending_in_ascii_symbol_before_hangul_particle_gets_a_space(self):
         source = ("On **glibc 2.32+**, if you finish with tcache poisoning, remember that "

@@ -394,6 +394,12 @@ def command_line_copy(visible: str) -> bool:
     tokens = re.findall(r"\"[^\"\n]*\"|'[^'\n]*'|\S+", visible.strip())
     if tokens[:1] == ["sudo"]:
         tokens = tokens[1:]
+    # dd uses name=value operands instead of option flags. Require a file
+    # operand and match every token so surrounding instructions stay translatable.
+    if tokens[:1] == ["dd"]:
+        return (any(token.startswith(("if=", "of=")) for token in tokens[1:])
+                and all(re.fullmatch(r"(?:if|of|bs|ibs|obs|count|skip|seek|conv|iflag|oflag|status)=\S+", token)
+                        for token in tokens[1:]))
     if len(tokens) < 2 or tokens[0] not in CLI_PROGRAM_NAMES:
         return False
     if not any(COMMAND_OPTION.fullmatch(token) for token in tokens[1:]):
@@ -850,6 +856,7 @@ def cited_url_title_copy(segment: Segment) -> bool:
 # 47201127921, Cloud run 47197637792). They are not English words, so they
 # stay unchanged in every language.
 REVIEWED_NAMES = frozenset({
+    "Nice Flo 12bit_433",             # model identifier
     "Merlin Transformers4Rec",        # NVIDIA Merlin Transformers4Rec (AI-Models-RCE.md)
     "joblib",                         # Python package (AI-Models-RCE.md)
     "Bettercap",                      # network tool (pentesting-network/README.md)
