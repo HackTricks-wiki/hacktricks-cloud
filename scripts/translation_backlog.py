@@ -1225,15 +1225,18 @@ def pending(branch: str, source_ref: str, extras: set[str], initial_ref=None, *,
         source = {path: blob for path, blob in source.items() if path in changed}
     existing = markdown_blobs(branch)
     if push_range is not None:
-        # A narrow push still needs to leave a buildable sidebar. Catch up linked
-        # chapters missing from older runs, and refresh a sidebar that links to a
-        # chapter no longer present in the English source.
+        # A narrow push still needs the CURRENT sidebar structure. Earlier
+        # cancelled/rejected runs can leave missing links or old ordering even
+        # when this push changes only prose. Plan that repair before the strict
+        # build gate, and include chapters required by the repaired sidebar.
         summary = git("show", f"{branch}:{SUMMARY_PATH}").decode("utf-8")
+        current_summary = git("show", f"{source_ref}:{SUMMARY_PATH}").decode("utf-8")
         linked = set(sidebar_chapters(summary))
-        if linked - all_source.keys():
+        if (linked - all_source.keys()
+                or summary_structure(summary_parts(summary)) != summary_structure(summary_parts(current_summary))):
             source[SUMMARY_PATH] = all_source[SUMMARY_PATH]
         if SUMMARY_PATH in source:
-            linked = set(sidebar_chapters(git("show", f"{source_ref}:{SUMMARY_PATH}").decode("utf-8")))
+            linked = set(sidebar_chapters(current_summary))
         for path in (linked & all_source.keys()) - existing.keys():
             source[path] = all_source[path]
     state = load_state(branch, existing.keys(), initial_ref)

@@ -467,6 +467,33 @@ class TranslationBacklogTests(unittest.TestCase):
             backlog.main()
         self.assertIn("src/old.md", output.read_text().splitlines())
 
+    def test_push_plan_catches_sidebar_change_from_an_earlier_push(self):
+        summary = Path(backlog.SUMMARY_PATH)
+        summary.write_text(summary.read_text() + "- [New chapter](new.md)\n")
+        self.git("commit", "-am", "Earlier push whose sidebar translation was interrupted")
+        before = self.git("rev-parse", "HEAD")
+        Path("src/old.md").write_text("Edited unrelated English prose\n")
+        self.git("commit", "-am", "Later push does not change the sidebar")
+        after = self.git("rev-parse", "HEAD")
+        planned = backlog.pending("af", "master", set(), push_range=(before, after))
+        self.assertIn(backlog.SUMMARY_PATH, planned)
+        self.assertIn("src/new.md", planned)
+
+    def test_push_plan_catches_sidebar_reorder_without_missing_destinations(self):
+        summary = Path(backlog.SUMMARY_PATH)
+        summary.write_text(summary.read_text() + "- [New chapter](new.md)\n")
+        self.git("commit", "-am", "Add another sidebar link")
+        self.git("checkout", "af")
+        summary.write_text("# Summary\n\n# Welkom!\n\n- [Nuwe hoofstuk](new.md)\n- [Oor die skrywer](old.md)\n")
+        self.git("commit", "-am", "Publish sidebar links in stale order")
+        self.git("checkout", "master")
+        before = self.git("rev-parse", "HEAD")
+        Path("src/old.md").write_text("Edited unrelated English prose\n")
+        self.git("commit", "-am", "Later prose-only push")
+        after = self.git("rev-parse", "HEAD")
+        self.assertIn(backlog.SUMMARY_PATH,
+                      backlog.pending("af", "master", set(), push_range=(before, after)))
+
     def test_push_plan_checks_planned_sidebar_and_chapter_together(self):
         before = self.git("rev-parse", "HEAD")
         summary = Path(backlog.SUMMARY_PATH)
