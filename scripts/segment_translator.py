@@ -2274,12 +2274,18 @@ def unchanged_reader_copy(segment: Segment, masked: str, language: str) -> bool:
 def request_segments(client, model: str, language: str, segments: list[Segment], *, usage=None,
                      feedback=None, previous=None, effort=None, review_copies=False):
     """Ask for a numbered JSON array; fall back if the model lacks json_schema."""
+    from translation_matrix import LANGUAGES, TRANSLATION_LOCALES
+
+    # Validators and memory use locale codes, but prompts need unambiguous names:
+    # "into it" reads as an English pronoun, not necessarily Italian.
+    language_name = TRANSLATION_LOCALES.get(language, dict((code, name) for name, code in LANGUAGES).get(language, language))
+    target_language = f"{language_name} (locale {language})" if language_name != language else language
     request = [{**{"id": segment.ident, "text": segment.masked},
                 **({"context": segment.context} if segment.context else {})}
                for segment in segments]
     messages = [
         {"role": "system", "content": (
-            f"Translate the text values into {language}. Return a JSON object with a segments array "
+            f"Translate the text values into {target_language}. Return a JSON object with a segments array "
             "containing exactly the same id values. Translate all reader-visible English prose. "
             "When a row has context, it is the full source sentence shared by neighboring rows. "
             "Translate only that row's text fragment; the translated fragments will be concatenated "
@@ -2339,7 +2345,7 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
         # Echoing a rejected foreign-language answer can anchor the next attempt
         # in that language. For this failure, start fresh from the English row.
         language_guidance = (
-            f"Translate the source text afresh into {language}, not the language of the rejected answer. "
+            f"Translate the source text afresh into {target_language}, not the language of the rejected answer. "
             if feedback == "wrong language" else ""
         )
         previous_response = "" if feedback == "wrong language" else f"Previous response: {(previous or '')[:500]}"
@@ -2354,7 +2360,7 @@ def request_segments(client, model: str, language: str, segments: list[Segment],
             f"{previous_response}"
         )})
     if review_copies:
-        messages.append({"role": "system", "content": COPY_REVIEW.format(language=language)})
+        messages.append({"role": "system", "content": COPY_REVIEW.format(language=target_language)})
     messages.append({"role": "user", "content": json.dumps({"segments": request}, ensure_ascii=False)})
     arguments = {"model": model, "messages": messages, "temperature": 1}
     if model == "gpt-6-luna":
