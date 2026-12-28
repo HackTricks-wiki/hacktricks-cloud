@@ -447,6 +447,24 @@ def introduces_spanish_prose(source, localized, branch):
     return bool(localized_blocks - spanish_blocks(source))
 
 
+def unexpected_reader_script(source, localized, branch):
+    """Reject new Georgian/Armenian prose, never source examples or code.
+
+    Neither script belongs to a configured edition. Short foreign headings
+    evade statistical paragraph checks, so inspect reader-visible words.
+    Require a phrase rather than one foreign product/person name.
+    """
+    if branch not in LANGUAGE_CODES:
+        return False
+    words = re.compile(r"[ა-ჿԱ-Ֆա-և]+")
+    known = set(words.findall(source))
+    for block in prose_text_segments(localized, include_quotes=False):
+        introduced = [word for word in words.findall(block) if word not in known]
+        if len(introduced) >= 2 and sum(map(len, introduced)) >= 12:
+            return True
+    return False
+
+
 def foreign_prose_blocks(text, branch):
     """Return the prose blocks written in a language other than the edition's or English.
 

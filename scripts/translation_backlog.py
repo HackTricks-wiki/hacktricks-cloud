@@ -29,7 +29,7 @@ from translation_quality import (
     copied_heading_count, copied_html_table_cells, copied_reader_labels, fenced_code_blocks, fenced_code_spans, fenced_reader_label_deficit, html_code_differences, missing_markdown_blocks, suspected_english_blocks, unchanged_summary_label, wrong_language,
     PARAGRAPH_DIRECTIVES, copied_english_prose_locations, mixed_english_prose, mixed_english_prose_locations, cyrillic_prose_locations, introduces_foreign_prose, introduces_spanish_prose, spanish_prose_locations, suspected_spanish_blocks,
     ChapterHTML, malformed_tab_directive, parsed_markdown, rendered_chapter_bookmarks, rendered_chapter_main,
-    translation_request_locations,
+    translation_request_locations, unexpected_reader_script,
 )
 
 INSTALLATION_COMMENTS = {
@@ -290,7 +290,8 @@ def chapter_validation_problems(original, localized, language, *, segment_output
             or mixed_english_prose(original, localized, language)
             or copied_reader_labels(original, localized, language) or copied_heading_count(original, localized, language)
             or wrong_language(localized, language) or introduces_spanish_prose(original, localized, language)
-            or introduces_foreign_prose(original, localized, language)):
+            or introduces_foreign_prose(original, localized, language)
+            or unexpected_reader_script(original, localized, language)):
         problems.append("untranslated or wrong-language reader text")
     if translation_request_locations(original, localized):
         problems.append("model request for source text in reader prose")
