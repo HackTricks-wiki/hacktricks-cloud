@@ -856,7 +856,7 @@ def cited_url_title_copy(segment: Segment) -> bool:
 # 47201127921, Cloud run 47197637792). They are not English words, so they
 # stay unchanged in every language.
 REVIEWED_NAMES = frozenset({
-    "Nice Flo 12bit_433",             # model identifier
+    "Nice Flo",                      # product family followed by a model identifier
     "Merlin Transformers4Rec",        # NVIDIA Merlin Transformers4Rec (AI-Models-RCE.md)
     "joblib",                         # Python package (AI-Models-RCE.md)
     "Bettercap",                      # network tool (pentesting-network/README.md)
