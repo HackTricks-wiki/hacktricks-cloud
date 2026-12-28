@@ -1810,7 +1810,8 @@ class IdentifierNameCopyTests(unittest.TestCase):
 
 class WaveRejectShapeTests(unittest.TestCase):
     def test_literal_operands_and_model_labels(self):
-        for source in ('dd if=input.txt of=output.txt bs=1 skip="$offset"', 'Nice Flo 12bit_433'):
+        for source in ('dd if=input.txt of=output.txt bs=1 skip="$offset"',
+                       'Nice Flo 12bit_433', 'Nice Flo 24bit_433'):
             segment = plan_page(source + "\n").segments[0]
             self.assertEqual(validate_segment(segment, segment.masked, "it"), (True, ""), source)
         for source in ("dd if=input.txt to copy the file", "dd if=input.txt note=details",
