@@ -2448,6 +2448,17 @@ def emphasis_nesting_changed(source, translated, *, allow_inline_reorder=False):
 def markdown_problems(source, translated, *, allow_source_aliases=False, allow_inline_reorder=False,
                       allow_code_reorder=False, allow_link_reorder=False):
     """Return actionable diagnostics without including any prose or code in logs."""
+    if allow_source_aliases:
+        # Publishing preserves orphaned historical bookmarks in a leading block.
+        # That invisible block is not reader prose: counting it as a paragraph
+        # shifts every later link/emphasis ordinal and rejects unchanged pages.
+        # Only the exact generated empty spans at the document start are ignored;
+        # never remove arbitrary HTML, anchors in code, or text-bearing spans.
+        aliases = re.compile(
+            r'\A(?:<span class="translation-source-anchor" id="[^"<>\r\n]+"></span>\r?\n)+\r?\n'
+        )
+        source = aliases.sub("", source, count=1)
+        translated = aliases.sub("", translated, count=1)
     original = markdown_inventory(source)
     localized = markdown_inventory(translated)
     problems = []
